@@ -1,1 +1,198 @@
 /* Glas: Overblik: anlægstegning, termostat, trin og funktioner. Kun det, som de fælles værdier i ../glass.css ikke dækker. */
+
+:root[data-skin="glass"] .ov-card { --ov-edge: inset 0 1px 0 rgb(255 255 255 / 8%); }
+:root[data-skin="glass"][data-theme="light"] .ov-card { --ov-edge: 0 8px 20px -18px rgb(22 48 110 / 55%), inset 0 1px 0 #fff; }
+:root[data-skin="glass"][data-theme] .ov-card:is(.ovx) :is(.ovx-status > div, .ovx-fn, .unit-readback, .climate-metric, .thermostat-readings > div, .afterheat-level, .hch-control-panel, .active-decision) { box-shadow: var(--ov-edge); }
+:root[data-skin="glass"][data-theme] .ov-card .ovx-board > :is(.pro-control-card, .afterheat-setpoint-card, .climate-panel) { border-color: var(--fd-border); }
+
+/* ---------- Anlægstegningen: blåt lys bag anlægget og mærkater i samme glas som menuen ---------- */
+/* Stål med et stik af menuens blå (mørkt) */
+:root[data-skin="glass"][data-theme="dark"] #metalFace stop:nth-child(1) { stop-color: #5d7199; }
+:root[data-skin="glass"][data-theme="dark"] #metalFace stop:nth-child(2) { stop-color: #2b3c63; }
+:root[data-skin="glass"][data-theme="dark"] #metalFace stop:nth-child(3) { stop-color: #16223f; }
+:root[data-skin="glass"][data-theme="dark"] #metalTop stop:nth-child(1) { stop-color: #8296bd; }
+:root[data-skin="glass"][data-theme="dark"] #metalTop stop:nth-child(2) { stop-color: #44587f; }
+:root[data-skin="glass"][data-theme="dark"] #metalTop stop:nth-child(3) { stop-color: #293b60; }
+:root[data-skin="glass"][data-theme="dark"] #metalSide stop:nth-child(1) { stop-color: #6d82ab; }
+:root[data-skin="glass"][data-theme="dark"] #metalSide stop:nth-child(2) { stop-color: #3c5079; }
+:root[data-skin="glass"][data-theme="dark"] #metalSide stop:nth-child(3) { stop-color: #23345a; }
+:root[data-skin="glass"][data-theme="dark"] #exchangerMetal stop:nth-child(1) { stop-color: #97a8ca; }
+:root[data-skin="glass"][data-theme="dark"] #exchangerMetal stop:nth-child(2) { stop-color: #4c5f88; }
+:root[data-skin="glass"][data-theme="dark"] #exchangerMetal stop:nth-child(3) { stop-color: #273760; }
+:root[data-skin="glass"][data-theme="dark"] #ductPipe stop:nth-child(1) { stop-color: #8296bd; }
+:root[data-skin="glass"][data-theme="dark"] #ductPipe stop:nth-child(2) { stop-color: #44587f; }
+:root[data-skin="glass"][data-theme="dark"] #ductPipe stop:nth-child(3) { stop-color: #1c2b4d; }
+:root[data-skin="glass"][data-theme="dark"] #rearDuctMetal stop:nth-child(1) { stop-color: #90a3c8; }
+:root[data-skin="glass"][data-theme="dark"] #rearDuctMetal stop:nth-child(2) { stop-color: #4d618a; }
+:root[data-skin="glass"][data-theme="dark"] #rearDuctMetal stop:nth-child(3) { stop-color: #17243f; }
+:root[data-skin="glass"][data-theme="dark"] #cavityFloor stop:nth-child(1) { stop-color: #0a1530; }
+:root[data-skin="glass"][data-theme="dark"] #cavityFloor stop:nth-child(2) { stop-color: #192c55; }
+:root[data-skin="glass"][data-theme="dark"] #cavityWall stop:nth-child(1) { stop-color: #0b1632; }
+:root[data-skin="glass"][data-theme="dark"] #cavityWall stop:nth-child(2) { stop-color: #1e3160; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual .hch-exchanger .core-face-top, :root[data-skin="glass"][data-theme="dark"] .hch5-visual .hch-filter .filter-face-top { fill: #7f93bd; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual .hch-exchanger .core-face-side, :root[data-skin="glass"][data-theme="dark"] .hch5-visual .hch-filter .filter-face-side { fill: #374a74; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual :is(.hch-cabinet, .hch-top-panel, .hch-side-panel) { stroke: #86a0d4; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual .hch-inner { fill: #081127; stroke: #35507f; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual .hch-cavity-edge { stroke: #2b4170; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual .hch-service-box { fill: #14234a; stroke: #4a659c; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual .hch-bus-cable { stroke: #30426b; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual :is(.hch-part-label, .hch-channel-label, .hch-core-port, .hch-exchanger-title, .hch-bus-label, .hch-temp-port-title, .hch-temp-port-value) { stroke: #0b1633; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual :is(.hch-part-label, .hch-channel-label) { fill: #d6deef; }
+
+:root[data-skin="glass"] .hch5-visual .hch-temp-port-plate { stroke-width: 1.5; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual .hch-temp-port-plate { fill: rgb(24 47 102 / 90%); stroke: rgb(168 194 255 / 48%); filter: drop-shadow(0 8px 14px rgb(0 0 0 / 45%)); }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual :is(.hch-sensor-pin rect, .hch-water-callout > rect, .hch-device .device-body) { fill: #182f66; stroke: rgb(168 194 255 / 44%); }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual .hch-water-reading rect { fill: transparent; stroke: none; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual :is(.hch-temp-port-title, .hch-sensor-pin text, .hch-water-callout text, .hch-device .device-sub) { fill: #cfdaf2; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual :is(.hch-sensor-pin .pin-value, .hch-water-callout .water-value, .hch-water-callout .water-title, .hch-device text:not(.device-sub)) { fill: #fff; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual .hch-water-callout .water-delta { fill: #74ecab; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual .hch-frost-lock-badge rect { fill: rgb(22 47 108 / 95%); stroke: #7cb4ff; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual .hch-frost-lock-badge text { fill: #e2ecff; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual .hch-pi .pi-board { fill: #10402c; stroke: #4ccf8c; }
+
+:root[data-skin="glass"][data-theme="light"] .hch5-visual .hch-temp-port-plate { fill: rgb(255 255 255 / 96%); stroke: #9db6e4; filter: drop-shadow(0 8px 12px rgb(22 48 110 / 22%)); }
+:root[data-skin="glass"][data-theme="light"] .hch5-visual :is(.hch-sensor-pin rect, .hch-water-callout > rect, .hch-device .device-body) { fill: #fff; stroke: #9db6e4; }
+:root[data-skin="glass"][data-theme="light"] .hch5-visual .hch-water-reading rect { fill: transparent; stroke: none; }
+:root[data-skin="glass"][data-theme="light"] .hch5-visual .hch-water-reading:is(:hover, :focus-visible) rect { fill: rgb(45 108 240 / 14%); }
+:root[data-skin="glass"][data-theme="light"] .hch5-visual :is(.hch-temp-port-title, .hch-sensor-pin text, .hch-water-callout text, .hch-device .device-sub) { fill: #33415f; }
+:root[data-skin="glass"][data-theme="light"] .hch5-visual :is(.hch-sensor-pin .pin-value, .hch-water-callout .water-value, .hch-water-callout .water-title, .hch-device text:not(.device-sub)) { fill: #0c1730; }
+:root[data-skin="glass"][data-theme="light"] .hch5-visual :is(.hch-temp-port-title, .hch-temp-port-value) { stroke: #fff; }
+:root[data-skin="glass"][data-theme="light"] .hch5-visual .hch-temp-port.tone-cold .hch-temp-port-value { fill: #0b68c8; }
+:root[data-skin="glass"][data-theme="light"] .hch5-visual .hch-temp-port.tone-warm .hch-temp-port-value { fill: #b4500a; }
+:root[data-skin="glass"][data-theme="light"] .hch5-visual .hch-temp-port.tone-green .hch-temp-port-value { fill: #12733a; }
+:root[data-skin="glass"][data-theme="light"] .hch5-visual .hch-water-callout .water-delta { fill: #12733a; }
+:root[data-skin="glass"][data-theme="light"] .hch5-visual .hch-bus-label { fill: #7d4c00; stroke: #fff; }
+:root[data-skin="glass"][data-theme="light"] .hch5-visual .hch-frost-lock-badge rect { fill: #17449f; stroke: #fff; }
+:root[data-skin="glass"][data-theme="light"] .hch5-visual .hch-frost-lock-badge text { fill: #fff; }
+:root[data-skin="glass"][data-theme="light"] .hch5-visual .hch-lockout-badge:not(.hch-frost-lock-badge) text { fill: #7d4c00; }
+/* Veksleren er mørkt metal i begge temaer: lys skrift med mørk kant */
+:root[data-skin="glass"][data-theme="light"] .hch5-visual :is(.hch-exchanger-title, .hch-recovery, .hch-recovery-secondary, .hch-core-port, .hch-bypass-countdown) { fill: #fff; stroke: #22315a; stroke-width: 3px; paint-order: stroke; stroke-linejoin: round; text-shadow: none; }
+
+:root[data-skin="glass"][data-theme="light"] #exchangerMetal stop:nth-child(1) { stop-color: #6f84b4; }
+:root[data-skin="glass"][data-theme="light"] #exchangerMetal stop:nth-child(2) { stop-color: #3f5488; }
+:root[data-skin="glass"][data-theme="light"] #exchangerMetal stop:nth-child(3) { stop-color: #2a3b69; }
+:root[data-skin="glass"][data-theme="light"] .hch5-visual .hch-exchanger .core-face-top { fill: #5d72a3; }
+
+/* Mus og tastatur: tydelig kant på de mærkater, der kan åbnes */
+:root[data-skin="glass"][data-theme] .hch5-visual .hch-temp-port[role="button"]:is(:hover, :focus-visible) .hch-temp-port-plate, :root[data-skin="glass"][data-theme] .hch5-visual .hch-sensor-pin[role="button"]:is(:hover, :focus-visible) rect { stroke: var(--primary); stroke-width: 2.5; }
+:root[data-skin="glass"][data-theme="dark"] .hch5-visual .hch-water-reading:is(:hover, :focus-visible) rect { fill: rgb(168 194 255 / 22%); }
+
+/* "Styring nu" */
+:root[data-skin="glass"][data-theme] .ov-card .hch-control-panel { background: linear-gradient(120deg, color-mix(in srgb, var(--primary) 18%, var(--fd-tile)), var(--fd-tile) 60%); }
+:root[data-skin="glass"][data-theme] .ov-card .hch-control-panel.tone-paused { border-style: dashed; border-color: var(--fd-warn); }
+:root[data-skin="glass"][data-theme] .ov-card .hch-control-title { color: var(--bright); }
+:root[data-skin="glass"][data-theme] .ov-card.ovx .hch-control-reason { color: var(--text); -webkit-line-clamp: 2; }
+:root[data-skin="glass"][data-theme] .ov-card :is(.hch-control-eyebrow, .hch-control-footer) { color: var(--dimmed); }
+:root[data-skin="glass"][data-theme] .ov-card .hch-control-title em { padding: 2px 10px; border-radius: 999px; background: var(--green-l); color: var(--green-lc); }
+:root[data-skin="glass"][data-theme] .ov-card .hch-control-panel.tone-boost .hch-control-title em { background: var(--orange-l); color: var(--orange-lc); }
+:root[data-skin="glass"][data-theme] .ov-card .hch-control-panel.tone-reduced .hch-control-title em { background: var(--blue-l); color: var(--blue-lc); }
+
+/* Aflæsninger under tegningen */
+@media (min-width: 681px) { :root[data-skin="glass"][data-theme] .ov-card .unit-readback { grid-template-columns: 38px minmax(0, 1fr); gap: 10px; padding: 10px 12px; } :root[data-skin="glass"][data-theme] .ov-card .unit-readback em { white-space: normal; } }
+:root[data-skin="glass"][data-theme] .ov-card .readback-icon { border-color: var(--fd-border); background: var(--primary-light); }
+:root[data-skin="glass"][data-theme] .ov-card .readback-icon::before { color: var(--primary-lc); }
+:root[data-skin="glass"][data-theme] .ov-card .readback-icon.heater.active { background: var(--orange-l); }
+:root[data-skin="glass"][data-theme] .ov-card .readback-icon.heater.active::before { color: var(--orange-lc); text-shadow: none; }
+:root[data-skin="glass"][data-theme] .ov-card .readback-icon.damper.active { background: var(--green-l); }
+:root[data-skin="glass"][data-theme] .ov-card .readback-icon.damper.active::before { color: var(--green-lc); }
+
+/* ---------- Drift og styring: samme skinne med hvid pille som menuen ---------- */
+:root[data-skin="glass"][data-theme] .ov-card.ovx .ovx-drift .pro-levels { gap: 4px; padding: 4px; border-radius: 999px; background: var(--sc-root); box-shadow: var(--gl-tabs); }
+:root[data-skin="glass"][data-theme] .ov-card.ovx .ovx-drift .pro-levels button:not(.active) { border-color: transparent; background: transparent; color: var(--sc-label); }
+:root[data-skin="glass"][data-theme] .ov-card.ovx .ovx-drift .pro-levels button:not(.active, :disabled):hover { background: var(--menu-hover); color: var(--bright); }
+:root[data-skin="glass"][data-theme] .ov-card.ovx .ovx-drift .pro-levels button { border-radius: 999px; min-width: 0; padding-inline: 2px; }
+:root[data-skin="glass"][data-theme] .ov-card.ovx .ovx-drift .pro-levels .level-off:not(.active) { color: var(--red-lc); }
+:root[data-skin="glass"][data-theme] .ov-card.ovx .ovx-drift .pro-levels .level-off.active { border-color: transparent; background: var(--gl-danger); color: #fff; box-shadow: var(--sc-ind-shadow); }
+:root[data-skin="glass"][data-theme] .ov-card.ovx .ovx-drift .pro-segment button { overflow-wrap: normal; word-break: normal; hyphens: manual; min-width: min-content; }
+
+/* ---------- Termostaten ---------- */
+:root[data-skin="glass"] .ov-card .thermostat-track { stroke: rgb(168 194 255 / 15%); }
+:root[data-skin="glass"] .ov-card .thermostat-tick { stroke: rgb(168 194 255 / 34%); }
+:root[data-skin="glass"] .ov-card .thermostat-tick.major { stroke: rgb(168 194 255 / 58%); }
+:root[data-skin="glass"][data-theme="light"] .ov-card .thermostat-track { stroke: rgb(30 64 140 / 13%); }
+:root[data-skin="glass"][data-theme="light"] .ov-card .thermostat-tick { stroke: rgb(30 64 140 / 30%); }
+:root[data-skin="glass"][data-theme="light"] .ov-card .thermostat-tick.major { stroke: rgb(30 64 140 / 55%); }
+:root[data-skin="glass"][data-theme] .ov-card .thermostat-tick.lit { stroke: var(--tone); }
+:root[data-skin="glass"][data-theme] .ov-card .thermostat-knob { fill: #fff; }
+:root[data-skin="glass"] .ov-card .thermostat-scale { fill: var(--dimmed); }
+:root[data-skin="glass"][data-theme="dark"] .ov-card .thermostat-floor { stroke: #8fc0ff; }
+:root[data-skin="glass"][data-theme="light"] .ov-card .thermostat-floor { stroke: #1f57cf; }
+:root[data-skin="glass"][data-theme] .ov-card .thermostat-center strong small { color: var(--dimmed); }
+:root[data-skin="glass"] .ov-card .thermostat-sub { color: var(--text); font-size: 12.5px; }
+:root[data-skin="glass"] .ov-card .thermostat-state { font-size: 12.5px; background: var(--blue-l); color: var(--blue-lc); }
+:root[data-skin="glass"] .ov-card .tone-heating .thermostat-state { background: var(--orange-l); color: var(--orange-lc); }
+:root[data-skin="glass"] .ov-card .tone-lockout .thermostat-state { background: var(--yellow-l); color: var(--yellow-lc); }
+:root[data-skin="glass"] .ov-card .tone-off .thermostat-state { background: var(--gray-l); color: var(--gray-lc); }
+:root[data-skin="glass"][data-theme] .thermostat-note { border-color: transparent; background: var(--yellow-l); color: var(--yellow-lc); }
+:root[data-skin="glass"][data-theme] .thermostat-note.frost { border-color: color-mix(in srgb, var(--primary) 40%, transparent); background: var(--blue-l); color: var(--blue-lc); }
+:root[data-skin="glass"] .ov-card .thermostat-actions button { border-radius: 999px; }
+:root[data-skin="glass"] .ov-card .thermostat-actions button:disabled { opacity: .62; }
+:root[data-skin="glass"][data-theme] .ov-card .thermostat-actions .thermostat-power.on { background: var(--primary-light); border-color: transparent; color: var(--primary-lc); }
+/* Plads til teksten inde i ringen */
+@container (min-width: 480px) { :root[data-skin="glass"][data-theme] .ov-card.ovx .ovx-heat .afterheat-thermostat { grid-template-columns: minmax(176px, 218px) minmax(0, 1fr); gap: 18px; } :root[data-skin="glass"] .ov-card.ovx .ovx-heat .thermostat-dial { max-width: 218px; } }
+@container (max-width: 560px) { :root[data-skin="glass"] .ov-card.ovx .ovx-heat .thermostat-readings > div { padding-inline: 12px; } }
+/* Bekræftelsen ligger oven på termostaten: tæt flade uden sløring */
+:root[data-skin="glass"][data-theme] .thermostat-confirm { border-radius: var(--r-lg); background: color-mix(in srgb, var(--body) 78%, transparent); -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-skin="glass"][data-theme] .thermostat-confirm-box { border-color: var(--gl-line-strong); border-radius: var(--r-lg); background: var(--default); box-shadow: var(--shadow-md); }
+:root[data-skin="glass"][data-theme] .thermostat-confirm :is(.thermostat-confirm-title, .thermostat-confirm-values, .thermostat-confirm-values em) { color: var(--dimmed); }
+:root[data-skin="glass"][data-theme] .thermostat-confirm-values strong { color: var(--bright); }
+:root[data-skin="glass"][data-theme] .thermostat-confirm button { min-height: 44px; border-radius: 999px; border-color: var(--fd-border); background: var(--fd-chip); color: var(--default-color); }
+:root[data-skin="glass"][data-theme] .thermostat-confirm .thermostat-ok { border-color: transparent; background: var(--gl-fill); color: #fff; }
+
+/* Eftervarmens trin */
+:root[data-skin="glass"] .ov-card .afterheat-level { padding: 14px 16px; gap: 10px; }
+:root[data-skin="glass"] .ov-card .afterheat-level-who { background: var(--orange-l); color: var(--orange-lc); }
+:root[data-skin="glass"] .ov-card :is(.tone-native, .tone-unknown) .afterheat-level-who { background: var(--blue-l); color: var(--blue-lc); }
+:root[data-skin="glass"] .ov-card .tone-fallback .afterheat-level-who { background: var(--yellow-l); color: var(--yellow-lc); }
+:root[data-skin="glass"][data-theme] .ov-card .afterheat-level-bar i { border-radius: 999px; }
+:root[data-skin="glass"][data-theme="light"] .ov-card .afterheat-level:not(.tone-native, .tone-unknown) { --lvl: #e8681a; }
+:root[data-skin="glass"][data-theme="dark"] .ov-card .afterheat-level-marker { background: #fff; box-shadow: 0 0 0 2px #14244c; }
+
+/* ---------- Funktioner ---------- */
+:root[data-skin="glass"] .ov-card.ovx .ovx-fn { border-radius: 20px; }
+:root[data-skin="glass"][data-theme] .ov-card.ovx .ovx-fn.active { background: linear-gradient(165deg, color-mix(in srgb, var(--primary) 22%, var(--fd-tile)), var(--fd-tile) 70%); border-color: color-mix(in srgb, var(--primary) 60%, var(--fd-border)); }
+:root[data-skin="glass"][data-theme] .ov-card.ovx .ovx-fn.active .status-action-icon:not(.flame, .smoke) { background: var(--gl-fill); color: #fff; box-shadow: inset 0 1px 0 rgb(255 255 255 / 26%); }
+:root[data-skin="glass"][data-theme] .ov-card.ovx .ovx-fn-buttons button { border-radius: 999px; }
+
+/* ---------- Nøgletal ---------- */
+:root[data-skin="glass"][data-theme] .ov-card.ovx .climate-metric { isolation: isolate; grid-template-rows: auto auto minmax(min-content, 1fr) auto; }
+:root[data-skin="glass"][data-theme] .ov-card.ovx .climate-metric em { margin-bottom: 8px; }
+:root[data-skin="glass"][data-theme] .ov-card.ovx .climate-metric > i { border-radius: 999px; background: linear-gradient(90deg, var(--gl-accent-b), var(--primary)); }
+:root[data-skin="glass"][data-theme] .ov-card.ovx .climate-metric::after { border-radius: 999px; background: var(--fd-chip); }
+:root[data-skin="glass"][data-theme] .ov-card.ovx .climate-metric > :is(svg, .metric-drop, .metric-filter, .metric-heat) { color: var(--primary); }
+:root[data-skin="glass"][data-theme] .ov-card.ovx .climate-metric strong { font-size: 18px; }
+:root[data-skin="glass"][data-theme] .ov-card.ovx .climate-metric > :is(span:not(.metric-drop, .metric-filter, .metric-heat), em) { color: var(--dimmed); font-size: 12px; line-height: 1.35; }
+:root[data-skin="glass"][data-theme] .ov-card .climate-metric strong small { color: var(--dimmed); }
+
+/* ---------- Telefonens felter under tegningen ---------- */
+:root[data-skin="glass"][data-theme] .ov-card .hch-mobile-flow { padding: 0; border: 0; gap: 8px; }
+:root[data-skin="glass"][data-theme] .ov-card :is(.hch-mobile-reading, .hch-mobile-subreadings button, .hch-mobile-core) { border-radius: var(--r-md); box-shadow: var(--ov-edge); }
+:root[data-skin="glass"][data-theme] .ov-card .hch-mobile-subreadings { gap: 8px; }
+:root[data-skin="glass"][data-theme] .ov-card .hch-mobile-subreadings button { min-height: 52px; padding: 8px 10px; align-content: center; color: var(--dimmed); }
+:root[data-skin="glass"][data-theme] .ov-card .hch-mobile-subreadings strong { font-size: 16px; }
+:root[data-skin="glass"][data-theme] .ov-card .hch-mobile-reading { padding: 10px; }
+:root[data-skin="glass"][data-theme] .ov-card .hch-mobile-core { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 10px 12px; background: linear-gradient(120deg, color-mix(in srgb, var(--primary) 18%, var(--fd-tile)), var(--fd-tile) 70%); }
+:root[data-skin="glass"][data-theme] .ov-card .hch-mobile-core > :nth-child(even) { text-align: right; }
+:root[data-skin="glass"][data-theme] .ov-card .hch-mobile-core span { font-size: 12.5px; font-weight: 600; }
+:root[data-skin="glass"][data-theme] .ov-card .hch-mobile-core strong { font-size: 18px; }
+:root[data-skin="glass"][data-theme] .ov-card .hch-mobile-core .bypass-open { color: var(--primary); }
+@media (min-width: 681px) { :root[data-skin="glass"][data-theme] .ov-card .hch-mobile-flow { display: none; } }
+@media (max-width: 48em) {
+  :root[data-skin="glass"][data-theme] .ov-card.ovx :is(.ovx-fn-buttons button, .ovx-drift .pro-levels button, .ovx-drift .pro-segment button, .thermostat-actions button) { min-height: 44px; }
+  :root[data-skin="glass"][data-theme] .ov-card.ovx .ovx-drift .pro-segment button { padding-inline: 8px; }
+  :root[data-skin="glass"][data-theme] .ov-card.ovx .ovx-drift .pro-levels { padding: 3px; gap: 1px; }
+  :root[data-skin="glass"] .ov-card .afterheat-level { padding: 12px; }
+}
+
+@media (max-width: 22.5em) { :root[data-skin="glass"][data-theme] .ov-card.ovx .ovx-drift .pro-levels .level-off { font-size: 12px; letter-spacing: 0; } }
+
+/* ---------- Dialoger (sluk anlægget, køl) ---------- */
+:root[data-skin="glass"] .standby-dialog { padding: 18px; gap: 14px; }
+:root[data-skin="glass"] .standby-dialog-lead { color: var(--text); }
+:root[data-skin="glass"][data-theme] .standby-choices { gap: 8px; }
+:root[data-skin="glass"][data-theme] .standby-choices button:not(.active) { background: var(--fd-chip); border-color: var(--fd-border); }
+:root[data-skin="glass"][data-theme] .standby-choices button { border-radius: 18px; padding: 11px 13px; align-content: start; }
+:root[data-skin="glass"][data-theme] .standby-choices small { font-size: 13px; }
+:root[data-skin="glass"][data-theme] .standby-choices button:not(.active):hover { background: var(--menu-hover); border-color: var(--gl-line-strong); }
+:root[data-skin="glass"] .standby-on-action { min-height: 44px; }
+@media (max-width: 48em) { :root[data-skin="glass"] .standby-dialog .sensor-history-heading button { width: 44px; height: 44px; } }
