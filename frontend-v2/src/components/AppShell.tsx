@@ -368,7 +368,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   </>;
 
   return (
-    <div className="app-shell fd-app" data-collapsed={collapsed && nav === "side" ? "" : undefined}>
+    <div className="app-shell fd-app" data-collapsed={collapsed && nav === "side" ? "" : undefined} data-glass-rail={collapsed && nav === "glass" ? "" : undefined}>
       <header className="fd-header topbar-v2 pro-topbar" data-update={updateCount ? "" : undefined}>
         <span className="only-mobile"><span className="fd-mobile-brand"><Logo size={26}/><strong>{title}</strong></span></span>
         {nav === "top"

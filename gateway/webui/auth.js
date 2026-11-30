@@ -1,4 +1,14 @@
 "use strict";
+// Udseendet "Glas" er gemt i browseren af selve siden. Sættes før første billede, så loginsiden ikke blinker.
+try {
+  if (localStorage.getItem("hch5-v2-look") === "glass") {
+    const theme = localStorage.getItem("hch5-v2-glass-theme") ?? localStorage.getItem("hch5-v2-theme") ?? "dark";
+    const dark = theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.look = "glass";
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0a1330" : "#dde8fb");
+  }
+} catch (_error) { /* privat tilstand: den klassiske loginside */ }
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
 const token = params.get("token") || "";
@@ -63,6 +73,7 @@ async function post(url, body) {
   return p;
 }
 
+document.addEventListener("DOMContentLoaded", () => {
 render(false);
 $("#auth-form").addEventListener("submit", async e => {
   e.preventDefault();
@@ -90,3 +101,4 @@ $("#auth-form").addEventListener("submit", async e => {
   }
 });
 status();
+}, { once: true });

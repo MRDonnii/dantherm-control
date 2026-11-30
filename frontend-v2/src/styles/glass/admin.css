@@ -1,1 +1,8 @@
 /* Glas: System, Opdateringer, Adgang, Home Assistant, Diagnostik og dialoger. Kun det, som de fælles værdier i ../glass.css ikke dækker. */
+:root[data-skin="glass"] .update-progress-panel .update-stage { color: var(--dimmed); }
+:root[data-skin="glass"] .update-progress-panel .update-progress-meta > span { color: var(--primary); }
+:root[data-skin="glass"] .fd-main .ak-tile strong { color: var(--bright); }
+:root[data-skin="glass"] :is(.ak-scope, .ak-field input, .ak-field select) { border-radius: var(--r-md); }
+:root[data-skin="glass"] .ak-scope[data-selected] { border-color: var(--primary); background: var(--primary-light); }
+:root[data-skin="glass"] :is(.ak-icon, .quick-icon) { border-radius: 12px; }
+:root[data-skin="glass"] :is(.ak-dialog, .ak-page) code, :root[data-skin="glass"] .fd-main .ha-address { border-radius: 10px; }
