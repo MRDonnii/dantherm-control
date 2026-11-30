@@ -1,1 +1,84 @@
 /* Glas: Historik, Teknik, Ugerapport, Eftervarmens styring og grafer. Kun det, som de fælles værdier i ../glass.css ikke dækker. */
+/* Kortoverskrift: lidt luft mellem undertekst og indhold */
+:root[data-skin="glass"][data-theme] .fd-main :is(.history-card, .hx-stat-wrap, .panel-card) > .pro-card-head { margin-bottom: 10px; }
+:root[data-skin="glass"][data-theme] .fd-main .pro-card-head p { margin-top: 4px; }
+/* Statistikfelter */
+:root[data-skin="glass"][data-theme] .hx-stat { border-radius: var(--r-md); background: var(--fd-card); border: 1px solid var(--fd-border); box-shadow: var(--fd-shadow); }
+:root[data-skin="glass"][data-theme] .hx-stat strong { color: var(--bright); }
+/* Værktøjslinje og vælgere */
+:root[data-skin="glass"][data-theme] .hx-toolbar { align-items: center; }
+:root[data-skin="glass"][data-theme] .fd-main :is(.heat-context-select, .health-context-select) { display: grid; gap: 6px; align-content: start; color: var(--dimmed); font-size: 13px; font-weight: 650; }
+:root[data-skin="glass"][data-theme] .fd-main :is(.heat-context-select, .health-context-select) select { width: 100%; min-height: 44px; padding: 0 14px; color: var(--default-color); font-weight: 500; }
+:root[data-skin="glass"][data-theme] .fd-main :is(.history-card, .panel-card) label:has(> select) { display: inline-grid; gap: 6px; align-items: center; color: var(--dimmed); font-size: 13px; font-weight: 650; }
+:root[data-skin="glass"][data-theme] .fd-main :is(.history-card, .panel-card) label:has(> select) select { min-height: 44px; padding: 0 14px; color: var(--default-color); font-weight: 500; }
+@media (min-width: 48.01em) { :root[data-skin="glass"][data-theme] .fd-main :is(.history-card, .panel-card) label:has(> select) { grid-auto-flow: column; gap: 10px; } :root[data-skin="glass"][data-theme] .fd-main :is(.history-card, .panel-card) label:has(> select) select { min-height: 40px; } }
+/* Graf: akser, gitter, tooltip, sigtekorn */
+:root[data-skin="glass"][data-theme] .hx-grid { stroke: var(--fd-border); }
+:root[data-skin="glass"][data-theme] .hx-tick { fill: var(--dimmed); }
+:root[data-skin="glass"][data-theme] .hx-line { stroke-linecap: round; stroke-linejoin: round; }
+:root[data-skin="glass"][data-theme] :is(.hx-ref, .hx-threshold line) { stroke: var(--dimmed); }
+:root[data-skin="glass"][data-theme] .hx-threshold text { fill: var(--dimmed); }
+:root[data-skin="glass"][data-theme] .hx-strip rect { fill: var(--primary); opacity: .55; }
+:root[data-skin="glass"][data-theme] .hx-strip rect.hx-strip-track { fill: var(--fd-border); opacity: 1; }
+:root[data-skin="glass"][data-theme] .hx-key-strip { background: var(--primary); opacity: .7; }
+:root[data-skin="glass"][data-theme] .hx-cross line { stroke: var(--bright); stroke-opacity: .5; }
+:root[data-skin="glass"][data-theme] .hx-cross circle { stroke: var(--default); }
+:root[data-skin="glass"][data-theme] .hx-cross rect { fill: var(--default); stroke: var(--gl-line-strong); stroke-width: 1; }
+:root[data-skin="glass"][data-theme] .hx-cross text { fill: var(--default-color); }
+:root[data-skin="glass"][data-theme] .hx-legend { color: var(--text); }
+:root[data-skin="glass"][data-theme] .hx-legend strong { color: var(--bright); }
+:root[data-skin="glass"][data-theme] .hx-view { min-height: 32px; border-color: var(--fd-border); background: var(--fd-chip); color: var(--text); }
+:root[data-skin="glass"][data-theme] .hx-view:hover { background: var(--menu-hover); color: var(--bright); }
+:root[data-skin="glass"][data-theme] .hx-view[aria-pressed="true"] { background: var(--gl-on); border-color: var(--gl-on-edge); color: var(--gl-on-ink); box-shadow: var(--sc-ind-shadow); }
+:root[data-skin="glass"][data-theme] .hx-note { color: var(--dimmed); }
+/* Tabelvisning */
+:root[data-skin="glass"][data-theme] .hx-table-wrap { border-color: var(--fd-border); }
+:root[data-skin="glass"][data-theme] .hx-table th { background: var(--default); color: var(--dimmed); border-bottom-color: var(--gl-line-strong); }
+:root[data-skin="glass"][data-theme] .hx-table td { border-bottom-color: var(--fd-border); }
+:root[data-skin="glass"][data-theme] .hx-table tbody tr:hover td { background: var(--table-hover); }
+/* Lister: begivenheder, alarmer, beslutninger, ændringer */
+:root[data-skin="glass"][data-theme] :is(.decision-list, .alarm-log, .change-log) li { border-radius: var(--r-sm); background: var(--fd-tile); border: 1px solid var(--fd-border); }
+:root[data-skin="glass"][data-theme] :is(.decision-list, .alarm-log, .change-log) :is(time, em) { color: var(--dimmed); }
+:root[data-skin="glass"][data-theme] :is(.decision-list, .alarm-log, .change-log) { scrollbar-width: thin; }
+:root[data-skin="glass"][data-theme] .decision-who { color: var(--bright); }
+:root[data-skin="glass"][data-theme] .decision-reason { color: var(--text); }
+:root[data-skin="glass"][data-theme] button.decision-more { min-height: 44px; padding: 0 20px; border: 1px solid var(--fd-border); border-radius: 999px; background: var(--fd-chip); color: var(--default-color); font-weight: 650; }
+:root[data-skin="glass"][data-theme] button.decision-more:hover:not(:disabled) { background: var(--menu-hover); }
+:root[data-skin="glass"][data-theme] .alarm-active > span { border-radius: var(--r-md); }
+:root[data-skin="glass"][data-theme] .alarm-active > span:not(.sev-critical, .sev-warning, .sev-info) { color: var(--fd-ok); background: var(--green-l); border-color: transparent; }
+:root[data-skin="glass"][data-theme] .alarm-filter button { min-height: 36px; background: var(--fd-chip); border-color: var(--fd-border); color: var(--text); }
+:root[data-skin="glass"][data-theme] .alarm-badge { color: var(--gray-lc); background: var(--gray-l); }
+:root[data-skin="glass"][data-theme] .alarm-log .tone-critical .alarm-badge { color: var(--red-lc); background: var(--red-l); }
+:root[data-skin="glass"][data-theme] .alarm-log .tone-warning .alarm-badge { color: var(--orange-lc); background: var(--orange-l); }
+:root[data-skin="glass"][data-theme] .alarm-log .tone-info .alarm-badge { color: var(--blue-lc); background: var(--blue-l); }
+:root[data-skin="glass"][data-theme] .alarm-log .tone-ok .alarm-badge { color: var(--green-lc); background: var(--green-l); }
+/* Eftervarmens styring */
+:root[data-skin="glass"][data-theme] .fd-main :is(.control-notice, .settings-warning, .settings-inline-notice, .health-basis-warning) { border-radius: var(--r-md); }
+:root[data-skin="glass"][data-theme] .ac-cards > section { border-radius: var(--r-md); border-color: var(--fd-border); background: var(--fd-tile); padding: 14px 16px; }
+:root[data-skin="glass"][data-theme] .ac-cards h3 { color: var(--bright); }
+:root[data-skin="glass"][data-theme] .ac-cards .ac-short { color: var(--fd-warn); }
+:root[data-skin="glass"][data-theme] .ac-strip { border-radius: 999px; background: var(--fd-border); }
+:root[data-skin="glass"][data-theme] .ac-strip > b { background: var(--fd-bad); }
+:root[data-skin="glass"][data-theme] .ac-forecast .ac-target { stroke: var(--hx-3); }
+/* Sensorhistorik-dialog */
+:root[data-skin="glass"][data-theme] .hx-dialog .hx-stat { box-shadow: none; background: var(--fd-tile); }
+:root[data-skin="glass"][data-theme] .sensor-history-message { color: var(--dimmed); }
+:root[data-skin="glass"][data-theme] .hx-dialog-range { width: 100%; }
+/* Eftervarme: besked, badge, prognose */
+:root[data-skin="glass"][data-theme] .ac-safety { padding: 10px 16px; border: 0; border-radius: var(--r-md); background: var(--fd-chip); color: var(--text); }
+:root[data-skin="glass"][data-theme] .ac-safety.is-active { background: var(--orange-l); color: var(--orange-lc); }
+:root[data-skin="glass"][data-theme] .ac-badge { border-color: var(--fd-border); background: var(--fd-chip); color: var(--text); }
+:root[data-skin="glass"][data-theme] .ac-badge.tone-ok { color: var(--green-lc); background: var(--green-l); border-color: transparent; }
+:root[data-skin="glass"][data-theme] .ac-badge.tone-warn { color: var(--orange-lc); background: var(--orange-l); border-color: transparent; }
+:root[data-skin="glass"][data-theme] .ac-badge.tone-neutral { color: var(--dimmed); }
+:root[data-skin="glass"][data-theme] .ac-forecast text { fill: var(--dimmed); }
+:root[data-skin="glass"][data-theme] .ac-forecast .ac-grid { stroke: var(--fd-border); }
+:root[data-skin="glass"][data-theme] .ac-legend { color: var(--dimmed); }
+:root[data-skin="glass"][data-theme] .ac-segment { border-radius: 999px; }
+@media (max-width: 48em) {
+  :root[data-skin="glass"][data-theme] .fd-main :is(.history-card, .panel-card) label:has(> select) { display: grid; width: 100%; }
+  :root[data-skin="glass"][data-theme] .fd-main :is(.history-card, .panel-card) label:has(> select) select { width: 100%; }
+  :root[data-skin="glass"][data-theme] .ac-forecast text { font-size: 17px; }
+  :root[data-skin="glass"][data-theme] .alarm-filter button, :root[data-skin="glass"][data-theme] .hx-view { min-height: 44px; }
+  :root[data-skin="glass"][data-theme] .ac-cards > section { padding: 12px 14px; }
+}
