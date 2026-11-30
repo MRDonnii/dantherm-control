@@ -1,11 +1,11 @@
 /* Udseendet "Glas": ét sæt værdier (farver, flader, hjørner, skygger), som alle sider og komponenter deler.
    Slås til med html[data-skin="glass"] (lib/appearance.ts). Klassisk bruger data-skin command/aurora og rammes aldrig herfra.
-   Kort er halvgennemsigtige farver uden sløring; kun menuen, bundbjælken og "Mere" slører det, der ligger bag. */
+   Kort er halvgennemsigtige farver uden sløring; kun bundbjælken, "Mere" og en menu, der ligger oven på siden, slører det bag sig. */
 
 :root[data-skin="glass"] {
   --r-xs: 8px; --r-sm: 12px; --r-md: 16px; --r-lg: 22px; --r-xl: 28px; --r-default: var(--r-lg); --r-btn: 14px; --r-badge: 999px;
   --gl-ease-out: cubic-bezier(.22,.8,.24,1); --gl-spring: cubic-bezier(.32,1.28,.42,1);
-  --gl-white: #fff; --gl-ink: #10203f; --gl-ink-soft: #5d6b87; --gl-soft: rgb(255 255 255 / 80%); --gl-amber: #ffc24b;
+  --gl-white: #fff; --gl-ink: #10203f; --gl-ink-soft: #5d6b87; --gl-soft: rgb(255 255 255 / 88%); --gl-amber: #ffc24b;
   --gl-pill: rgb(255 255 255 / 11%); --gl-pill-hover: rgb(255 255 255 / 20%); --gl-pill-edge: rgb(255 255 255 / 17%);
   --gl-accent-a: #4a86ff; --gl-accent-b: #1d55cf; --gl-accent-glow: rgb(29 85 207 / 60%);
   --fd-logo-a: #4a86ff; --fd-logo-b: #1d55cf;
@@ -25,7 +25,7 @@
   --fd-ok: #3ddc84; --fd-warn: #fbb03b; --fd-bad: #ff6b6b; --fd-off: #7f8db0;
   --gray-l: rgb(168 194 255 / 13%); --gray-lc: #e6ecfa; --red-l: rgb(255 92 92 / 22%); --red-lc: #ffd9d9; --orange-l: rgb(255 150 60 / 22%); --orange-lc: #ffe3c7; --yellow-l: rgb(255 200 60 / 20%); --yellow-lc: #fff0c2;
   --green-l: rgb(61 220 132 / 18%); --green-lc: #c9f7dc; --teal-l: rgb(45 212 191 / 18%); --teal-lc: #c4f5ec; --blue-l: rgb(88 140 255 / 24%); --blue-lc: #dbe7ff; --grape-l: rgb(217 119 255 / 18%); --grape-lc: #f1d9ff;
-  --gl-panel: linear-gradient(176deg, rgb(43 100 200 / 94%), rgb(24 54 120 / 92%) 40%, rgb(11 18 42 / 94%) 78%); --gl-panel-edge: rgb(150 186 255 / 34%); --gl-panel-shadow: 0 26px 60px -22px rgb(0 0 0 / 80%); --gl-badge-ring: #14244c;
+  --gl-panel: linear-gradient(176deg, rgb(37 88 182 / 94%), rgb(24 54 120 / 92%) 40%, rgb(11 18 42 / 94%) 78%); --gl-panel-edge: rgb(150 186 255 / 34%); --gl-panel-shadow: 0 26px 60px -22px rgb(0 0 0 / 80%); --gl-badge-ring: #14244c;
   --gl-bar: linear-gradient(100deg, rgb(37 84 170 / 94%), rgb(17 33 74 / 95%)); --gl-sheet: linear-gradient(rgb(30 72 150 / 97%), rgb(11 18 42 / 98%) 62%);
   --gl-line-strong: rgb(168 194 255 / 42%);
 }
@@ -44,7 +44,7 @@
   --fd-ok: #12733a; --fd-warn: #b45309; --fd-bad: #c81e1e; --fd-off: #7d8aa5;
   --gray-l: rgb(30 64 140 / 9%); --gray-lc: #26334f; --red-l: #ffe0e0; --red-lc: #a81616; --orange-l: #ffe6cb; --orange-lc: #9a3f06; --yellow-l: #fff0bd; --yellow-lc: #7d4c00; --green-l: #d2f5dd; --green-lc: #146c34; --teal-l: #c9f5ea; --teal-lc: #0a6455; --blue-l: #d8e6ff; --blue-lc: #143f9b;
   --red-t: #c81e1e; --orange-t: #b04a08; --yellow-t: #8a5a00; --green-t: #12733a; --teal-t: #0c7a66; --blue-t: #1f57cf; --grape-t: #8b2fa3;
-  --gl-panel: linear-gradient(176deg, rgb(38 94 204 / 95%), rgb(29 74 170 / 95%) 45%, rgb(20 47 112 / 96%)); --gl-panel-edge: rgb(255 255 255 / 60%); --gl-panel-shadow: 0 26px 50px -24px rgb(16 44 120 / 75%); --gl-badge-ring: #2350ab;
+  --gl-panel: linear-gradient(176deg, rgb(33 84 190 / 96%), rgb(29 74 170 / 95%) 45%, rgb(20 47 112 / 96%)); --gl-panel-edge: rgb(255 255 255 / 60%); --gl-panel-shadow: 0 26px 50px -24px rgb(16 44 120 / 75%); --gl-badge-ring: #2350ab;
   --gl-bar: linear-gradient(100deg, rgb(37 90 196 / 95%), rgb(22 55 130 / 96%)); --gl-sheet: linear-gradient(rgb(36 90 196 / 98%), rgb(19 46 110 / 99%) 70%);
   --gl-line-strong: rgb(30 64 140 / 42%);
 }
@@ -55,8 +55,8 @@
 :root[data-skin="glass"] body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--gl-backdrop); pointer-events: none; }
 
 @media (prefers-reduced-transparency: reduce) {
-  :root[data-skin="glass"][data-theme="dark"] { --fd-card: #131d3a; --fd-chip: #202c4e; --fd-tile: #19244a; --input: #0c142c; --gl-panel: linear-gradient(176deg, #2b64c8, #183678 40%, #0b122a 78%); --gl-bar: #1c3f86; --gl-sheet: linear-gradient(#1e4896, #0b122a 62%); }
-  :root[data-skin="glass"][data-theme="light"] { --fd-card: #fff; --fd-chip: #e2e9f5; --fd-tile: #f7f9fd; --input: #fff; --gl-panel: linear-gradient(176deg, #265ecc, #1d4aaa 45%, #142f70); --gl-bar: #2353b3; --gl-sheet: linear-gradient(#245ac4, #132e6e 70%); }
+  :root[data-skin="glass"][data-theme="dark"] { --fd-card: #131d3a; --fd-chip: #202c4e; --fd-tile: #19244a; --input: #0c142c; --gl-panel: linear-gradient(176deg, #2558b6, #183678 40%, #0b122a 78%); --gl-bar: #1c3f86; --gl-sheet: linear-gradient(#1e4896, #0b122a 62%); }
+  :root[data-skin="glass"][data-theme="light"] { --fd-card: #fff; --fd-chip: #e2e9f5; --fd-tile: #f7f9fd; --input: #fff; --gl-panel: linear-gradient(176deg, #2154be, #1d4aaa 45%, #142f70); --gl-bar: #2353b3; --gl-sheet: linear-gradient(#245ac4, #132e6e 70%); }
 }
 
 /* ---------- Fælles byggeklodser ---------- */
@@ -65,7 +65,6 @@
   --shadow-md: 0 30px 70px -20px rgb(0 0 0 / 55%), 0 8px 20px -10px rgb(0 0 0 / 35%); }
 :root[data-skin="glass"][data-theme="light"] { --gl-on-edge: rgb(31 87 207 / 85%); --gl-tabs: inset 0 1px 2px rgb(22 48 110 / 12%); --shadow-md: 0 30px 60px -24px rgb(22 48 110 / 45%), 0 8px 20px -12px rgb(22 48 110 / 30%); }
 
-:root[data-skin="glass"] ::selection { background: rgb(88 140 255 / 45%); }
 :root[data-skin="glass"] { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--primary) 45%, transparent) transparent; }
 :root[data-skin="glass"] :is(.fd-main, .fd-header, .fd-drop, .fd-sheet, .standby-dialog, .sensor-history-dialog, .ak-dialog) :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
@@ -104,7 +103,7 @@
 :root[data-skin="glass"] .secondary-action { background: var(--fd-chip); border-color: var(--fd-border); color: var(--default-color); }
 :root[data-skin="glass"] .secondary-action:hover:not(:disabled) { background: var(--menu-hover); }
 :root[data-skin="glass"] .fd-main .icon-button { border-radius: 50%; background: var(--fd-chip); border-color: var(--fd-border); }
-:root[data-skin="glass"] .fd-main :is(.danger-action, .ak-danger, .fd-btn-danger, .ak-btn.is-danger, button.danger) { background: var(--gl-danger); color: #fff; border-radius: 999px; }
+:root[data-skin="glass"] :is(.fd-main, .ak-dialog) :is(.danger-action, .ak-danger, .fd-btn-danger, .ak-btn.is-danger, button.danger) { background: var(--gl-danger); color: #fff; border-radius: 999px; }
 :root[data-skin="glass"] :is(.pro-levels, .mini-buttons, .fireplace-actions, .function-buttons, .setpoint-stepper, .thermostat-actions) button, :root[data-skin="glass"] .status-action-card > button { background: var(--fd-chip); border-color: var(--fd-border); }
 
 /* Det valgte er altid hvidt, som i menuen */
@@ -129,8 +128,9 @@
 /* Felter */
 :root[data-skin="glass"] :is(.fd-main, .standby-dialog, .ak-dialog) :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { border-radius: 16px; background-color: var(--input); border-color: var(--input-bd); min-height: 40px; }
 :root[data-skin="glass"] :is(.fd-main, .standby-dialog, .ak-dialog) :is(input, textarea)::placeholder { color: var(--placeholder); opacity: 1; }
+:root[data-skin="glass"][data-theme][data-nav][data-nav] :is(.fd-main, .standby-dialog, .ak-dialog) select:not([multiple], [size]) { appearance: none; -webkit-appearance: none; padding-right: 36px; text-overflow: ellipsis; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%237f93bd' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 13px center; }
 :root[data-skin="glass"] select option { background: var(--default); color: var(--default-color); }
-:root[data-skin="glass"] :is(.fd-main, .ak-dialog, .standby-dialog) input:is([type="checkbox"], [type="radio"]):not(.schedule-switch input, .ak-switch input, .room-switch input) { appearance: none; -webkit-appearance: none; flex: none; width: 20px; height: 20px; margin: 0; border: 1.5px solid var(--gl-line-strong); border-radius: 7px; background: var(--input); display: inline-grid; place-items: center; vertical-align: middle; cursor: pointer; }
+:root[data-skin="glass"] :is(.fd-main, .ak-dialog, .standby-dialog) input:is([type="checkbox"], [type="radio"]):not(.schedule-switch input, .ak-switch input, .room-switch input) { appearance: none; -webkit-appearance: none; flex: none; width: 20px; min-width: 20px; height: 20px; min-height: 20px; margin: 0; padding: 0; border: 1.5px solid var(--gl-line-strong); border-radius: 7px; background: var(--input); display: inline-grid; place-items: center; vertical-align: middle; cursor: pointer; }
 :root[data-skin="glass"] :is(.fd-main, .ak-dialog, .standby-dialog) input[type="radio"]:not(.schedule-switch input) { border-radius: 50%; }
 :root[data-skin="glass"] :is(.fd-main, .ak-dialog, .standby-dialog) input:is([type="checkbox"], [type="radio"]):checked:not(.schedule-switch input, .ak-switch input, .room-switch input) { border-color: #2f6bea; background: #2f6bea; }
 :root[data-skin="glass"] :is(.fd-main, .ak-dialog, .standby-dialog) input[type="checkbox"]:checked:not(.schedule-switch input, .ak-switch input, .room-switch input)::after { content: ""; width: 5px; height: 10px; margin-top: -3px; border: solid #fff; border-width: 0 2.2px 2.2px 0; transform: rotate(45deg); }
@@ -162,6 +162,6 @@
 :root[data-skin="glass"] .schedule-switch span::after { background: #fff; }
 :root[data-skin="glass"] .schedule-switch input:checked + span { background: var(--fd-ok); border-color: transparent; }
 :root[data-skin="glass"] .fd-avatar { background: linear-gradient(150deg, #ffd9b8, #f59e62); color: #3a1a05; box-shadow: inset 0 1px 0 rgb(255 255 255 / 55%); }
-:root[data-skin="glass"] .fd-search input:focus-visible { outline: 0; }
+:root[data-skin="glass"][data-theme] .fd-header .fd-search input:focus-visible { outline: 0; }
 /* Telefon: gemmelinjen ligger over bundbjælken */
 @media (max-width: 48em) { :root[data-skin="glass"] .fd-main .settings-savebar { bottom: calc(82px + env(safe-area-inset-bottom)); } }

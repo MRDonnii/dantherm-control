@@ -3,3 +3,14 @@
 .logo img{display:block;width:48px;height:48px}.logo{border:0;background:none}
 
 [hidden]{display:none!important}.auth-links{display:flex;justify-content:space-between;gap:12px;margin:14px 0 0;font-size:12px}.auth-links a{color:#8cc4ec;text-decoration:none}.auth-links a:hover{text-decoration:underline}#message.ok{color:#8fdcae}
+
+/* Udseendet "Glas" (samme farver som resten af siden) */
+html[data-look="glass"]{background:#070b18}html[data-look="glass"] body{background:radial-gradient(min(1100px,150vw) 760px at 4% -12%,rgb(47 106 214 / 42%),transparent 68%),radial-gradient(min(900px,90vw) 700px at 104% 4%,rgb(62 70 190 / 24%),transparent 66%),linear-gradient(#0a1330,#070b18 70%);color:#d6deef}
+html[data-look="glass"] .login-card{border:1px solid rgb(150 186 255 / 34%);border-radius:32px;background:linear-gradient(176deg,rgb(43 100 200 / 94%),rgb(24 54 120 / 92%) 40%,rgb(11 18 42 / 94%) 85%);box-shadow:0 26px 60px -22px rgb(0 0 0 / 80%),inset 0 1px 0 rgb(255 255 255 / 28%);color:#fff}
+html[data-look="glass"] :is(.login-card>p,.login-brand small,label,.remember-login,.local){color:rgb(255 255 255 / 82%)!important}html[data-look="glass"] .login-brand b{color:#fff}html[data-look="glass"] .local{border-top-color:rgb(255 255 255 / 16%);font-size:11px!important}
+html[data-look="glass"] .logo{border-radius:50%;overflow:hidden;background:rgb(255 255 255 / 16%)}
+html[data-look="glass"] input:not([type="checkbox"]){min-height:48px;border:1px solid rgb(255 255 255 / 26%);border-radius:24px;padding:12px 18px;background:rgb(255 255 255 / 12%);color:#fff;font-size:16px}html[data-look="glass"] input:not([type="checkbox"]):focus{border-color:#fff;box-shadow:0 0 0 3px rgb(255 255 255 / 22%)}
+html[data-look="glass"] button{min-height:48px;border:0;border-radius:24px;background:#fff;color:#10203f;box-shadow:0 10px 24px -10px rgb(0 0 0 / 60%)}html[data-look="glass"] button:hover{background:#eaf1ff;transform:none}html[data-look="glass"] :is(button,a,input[type="checkbox"]):focus-visible{outline:2px solid #fff;outline-offset:3px}
+html[data-look="glass"] .auth-links a{color:#fff}html[data-look="glass"] #message{color:#ffd0d0}html[data-look="glass"] #message.ok{color:#c9f7dc}html[data-look="glass"] .remember-login input[type="checkbox"]{accent-color:#fff}
+html[data-look="glass"][data-theme="light"]{background:#e6edf9}html[data-look="glass"][data-theme="light"] body{background:radial-gradient(min(1100px,150vw) 760px at 4% -12%,rgb(74 134 255 / 30%),transparent 68%),radial-gradient(min(900px,90vw) 700px at 104% 4%,rgb(150 140 255 / 22%),transparent 66%),linear-gradient(#dde8fb,#eef3fb 70%)}
+html[data-look="glass"][data-theme="light"] .login-card{border-color:rgb(255 255 255 / 60%);background:linear-gradient(176deg,#265ecc,#1d4aaa 45%,#142f70);box-shadow:0 26px 50px -24px rgb(16 44 120 / 75%),inset 0 1px 0 rgb(255 255 255 / 28%)}

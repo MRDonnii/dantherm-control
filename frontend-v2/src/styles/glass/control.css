@@ -62,7 +62,7 @@
 :root[data-skin="glass"][data-theme] .settings-field-help { color: var(--dimmed); }
 :root[data-skin="glass"][data-theme] .settings-grid label { color: var(--text); }
 /* Enhed i feltet: hører til 40 px-feltet, uanset hvor mange linjer teksten over har */
-:root[data-skin="glass"][data-theme] .settings-grid label:has(> input + span:not(.period-chips)) > input { grid-row: 2; grid-column: 1; padding-right: 44px; }
+:root[data-skin="glass"][data-theme] .settings-grid label > input:is([type="number"], [inputmode]) { grid-row: 2; grid-column: 1; padding-right: 44px; }
 :root[data-skin="glass"][data-theme] .settings-grid label > input + span:not(.period-chips) { position: static; grid-row: 2; grid-column: 1; justify-self: end; align-self: center; margin-right: 14px; pointer-events: none; color: var(--dimmed); font-size: 12px; font-weight: 700; z-index: 1; }
 
 /* Gemmelinjen */

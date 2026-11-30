@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.13.0-beta.22 — Nyt udseende: Glas
+
+Nyt udseende: **Glas**. Ændret af Claude AI.
+
+### Nyt
+- **Hele WebUI'en har fået et nyt udseende, "Glas", som du kan slå til og fra.** Klassisk er stadig standard og ser ud præcis som før. Skift under Udseende (sol/måne-knappen), i "Mere" på telefonen eller under Indstillinger → Brugerflade. Siden skal ikke genindlæses, og andre åbne faneblade følger med.
+- Glas har sit eget valg af lyst, mørkt eller som systemet. Går du tilbage til Klassisk, får du din stil, dit tema og din menuplacering igen, som de var.
+- **Svævende glasmenu:** den valgte side er en hvid form, der glider med, når du skifter side. Menuen kan foldes sammen til en smal bjælke, og grupperne kan lukkes. Det bliver husket. Siderne, rettighederne og søgningen er de samme som før.
+- **Nederst i menuen:** en ring med det aktuelle trin, og om der er advarsler eller en opdatering klar. Knappen øverst i den hvide skinne henter nye data og ændrer intet på anlægget.
+- **Telefon:** bundbjælken og "Mere" har samme glasudseende.
+- Loginsiden følger det valgte udseende.
+
+### Godt at vide
+- Glas henter trin og advarsler til menuen hvert 15. sekund, kun på en computer eller tablet og kun mens siden er fremme.
+- Siden til opsætning af login fra Kontrolrum (den enkle side uden menu) har stadig det gamle udseende.
+- Se [release notes](docs/releases/1.13.0-beta.22.md).
+
 ## 1.13.0-beta.21
 
 Ændret af Claude AI.
