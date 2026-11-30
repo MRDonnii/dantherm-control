@@ -1,0 +1,167 @@
+/* Udseendet "Glas": ét sæt værdier (farver, flader, hjørner, skygger), som alle sider og komponenter deler.
+   Slås til med html[data-skin="glass"] (lib/appearance.ts). Klassisk bruger data-skin command/aurora og rammes aldrig herfra.
+   Kort er halvgennemsigtige farver uden sløring; kun menuen, bundbjælken og "Mere" slører det, der ligger bag. */
+
+:root[data-skin="glass"] {
+  --r-xs: 8px; --r-sm: 12px; --r-md: 16px; --r-lg: 22px; --r-xl: 28px; --r-default: var(--r-lg); --r-btn: 14px; --r-badge: 999px;
+  --gl-ease-out: cubic-bezier(.22,.8,.24,1); --gl-spring: cubic-bezier(.32,1.28,.42,1);
+  --gl-white: #fff; --gl-ink: #10203f; --gl-ink-soft: #5d6b87; --gl-soft: rgb(255 255 255 / 80%); --gl-amber: #ffc24b;
+  --gl-pill: rgb(255 255 255 / 11%); --gl-pill-hover: rgb(255 255 255 / 20%); --gl-pill-edge: rgb(255 255 255 / 17%);
+  --gl-accent-a: #4a86ff; --gl-accent-b: #1d55cf; --gl-accent-glow: rgb(29 85 207 / 60%);
+  --fd-logo-a: #4a86ff; --fd-logo-b: #1d55cf;
+}
+/* Mørkt */
+:root[data-skin="glass"][data-theme="dark"] {
+  --body: #070b18;
+  --gl-backdrop: radial-gradient(min(1100px, 150vw) 760px at 4% -12%, rgb(47 106 214 / 42%), transparent 68%), radial-gradient(min(900px, 90vw) 700px at 104% 4%, rgb(62 70 190 / 24%), transparent 66%), radial-gradient(900px 620px at 60% 112%, rgb(14 80 120 / 20%), transparent 70%), linear-gradient(#0a1330, #070b18 70%);
+  --fd-card: rgb(146 178 255 / 8%); --fd-side: #0d1530; --fd-border: rgb(168 194 255 / 15%); --fd-chip: rgb(168 194 255 / 11%); --fd-tile: rgb(168 194 255 / 7%);
+  --fd-shadow: 0 18px 40px -24px rgb(0 0 0 / 70%), inset 0 1px 0 rgb(214 228 255 / 9%);
+  --text: #d6deef; --bright: #fff; --dimmed: #a3b1d0; --placeholder: #8796b8;
+  --default: #16213f; --default-hover: #1f2d54; --default-color: #f1f5ff; --default-border: rgb(168 194 255 / 22%); --input: rgb(4 9 24 / 45%); --input-bd: rgb(168 194 255 / 24%);
+  --tab-border: rgb(168 194 255 / 18%); --tab-hover: rgb(168 194 255 / 10%); --table-hover: rgb(168 194 255 / 8%); --switch-off: rgb(168 194 255 / 24%); --switch-off-bd: rgb(168 194 255 / 24%); --menu-bd: rgb(168 194 255 / 20%); --menu-hover: rgb(168 194 255 / 14%);
+  --kbd-bg: rgb(168 194 255 / 12%); --kbd-bd: rgb(168 194 255 / 22%); --kbd-c: #d6deef;
+  --sc-root: rgb(168 194 255 / 11%); --sc-ind: #fff; --sc-ind-shadow: 0 4px 12px -3px rgb(0 0 0 / 50%); --sc-label: #c3cee6; --sc-active: #10203f;
+  --primary: #6f9dff; --primary-hover: #8ab0ff; --primary-light: rgb(88 140 255 / 24%); --primary-light-hover: rgb(88 140 255 / 34%); --primary-lc: #dbe7ff;
+  --fd-ok: #3ddc84; --fd-warn: #fbb03b; --fd-bad: #ff6b6b; --fd-off: #7f8db0;
+  --gray-l: rgb(168 194 255 / 13%); --gray-lc: #e6ecfa; --red-l: rgb(255 92 92 / 22%); --red-lc: #ffd9d9; --orange-l: rgb(255 150 60 / 22%); --orange-lc: #ffe3c7; --yellow-l: rgb(255 200 60 / 20%); --yellow-lc: #fff0c2;
+  --green-l: rgb(61 220 132 / 18%); --green-lc: #c9f7dc; --teal-l: rgb(45 212 191 / 18%); --teal-lc: #c4f5ec; --blue-l: rgb(88 140 255 / 24%); --blue-lc: #dbe7ff; --grape-l: rgb(217 119 255 / 18%); --grape-lc: #f1d9ff;
+  --gl-panel: linear-gradient(176deg, rgb(43 100 200 / 94%), rgb(24 54 120 / 92%) 40%, rgb(11 18 42 / 94%) 78%); --gl-panel-edge: rgb(150 186 255 / 34%); --gl-panel-shadow: 0 26px 60px -22px rgb(0 0 0 / 80%); --gl-badge-ring: #14244c;
+  --gl-bar: linear-gradient(100deg, rgb(37 84 170 / 94%), rgb(17 33 74 / 95%)); --gl-sheet: linear-gradient(rgb(30 72 150 / 97%), rgb(11 18 42 / 98%) 62%);
+  --gl-line-strong: rgb(168 194 255 / 42%);
+}
+/* Lyst */
+:root[data-skin="glass"][data-theme="light"] {
+  --body: #e6edf9;
+  --gl-backdrop: radial-gradient(min(1100px, 150vw) 760px at 4% -12%, rgb(74 134 255 / 30%), transparent 68%), radial-gradient(min(900px, 90vw) 700px at 104% 4%, rgb(150 140 255 / 22%), transparent 66%), radial-gradient(900px 620px at 60% 112%, rgb(80 190 230 / 18%), transparent 70%), linear-gradient(#dde8fb, #eef3fb 70%);
+  --fd-card: rgb(255 255 255 / 74%); --fd-side: #f5f8fe; --fd-border: rgb(30 64 140 / 14%); --fd-chip: rgb(30 64 140 / 8%); --fd-tile: rgb(255 255 255 / 62%);
+  --fd-shadow: 0 18px 40px -26px rgb(22 48 110 / 45%), inset 0 1px 0 rgb(255 255 255 / 85%);
+  --text: #1b2742; --bright: #0c1730; --dimmed: #52607d; --placeholder: #67748f;
+  --default: #fff; --default-hover: #f0f5ff; --default-color: #14213d; --default-border: rgb(30 64 140 / 22%); --input: rgb(255 255 255 / 90%); --input-bd: rgb(30 64 140 / 26%);
+  --tab-border: rgb(30 64 140 / 16%); --tab-hover: rgb(30 64 140 / 7%); --table-hover: rgb(30 64 140 / 6%); --switch-off: #b4c1d9; --switch-off-bd: #b4c1d9; --menu-bd: rgb(30 64 140 / 16%); --menu-hover: rgb(30 64 140 / 9%);
+  --kbd-bg: rgb(30 64 140 / 8%); --kbd-bd: rgb(30 64 140 / 18%); --kbd-c: #33415f;
+  --sc-root: rgb(30 64 140 / 11%); --sc-ind: #fff; --sc-ind-shadow: 0 4px 12px -4px rgb(22 48 110 / 45%); --sc-label: #43516e; --sc-active: #10203f;
+  --primary: #1f57cf; --primary-hover: #1846ad; --primary-light: rgb(45 108 240 / 15%); --primary-light-hover: rgb(45 108 240 / 24%); --primary-lc: #143f9b;
+  --fd-ok: #12733a; --fd-warn: #b45309; --fd-bad: #c81e1e; --fd-off: #7d8aa5;
+  --gray-l: rgb(30 64 140 / 9%); --gray-lc: #26334f; --red-l: #ffe0e0; --red-lc: #a81616; --orange-l: #ffe6cb; --orange-lc: #9a3f06; --yellow-l: #fff0bd; --yellow-lc: #7d4c00; --green-l: #d2f5dd; --green-lc: #146c34; --teal-l: #c9f5ea; --teal-lc: #0a6455; --blue-l: #d8e6ff; --blue-lc: #143f9b;
+  --red-t: #c81e1e; --orange-t: #b04a08; --yellow-t: #8a5a00; --green-t: #12733a; --teal-t: #0c7a66; --blue-t: #1f57cf; --grape-t: #8b2fa3;
+  --gl-panel: linear-gradient(176deg, rgb(38 94 204 / 95%), rgb(29 74 170 / 95%) 45%, rgb(20 47 112 / 96%)); --gl-panel-edge: rgb(255 255 255 / 60%); --gl-panel-shadow: 0 26px 50px -24px rgb(16 44 120 / 75%); --gl-badge-ring: #2350ab;
+  --gl-bar: linear-gradient(100deg, rgb(37 90 196 / 95%), rgb(22 55 130 / 96%)); --gl-sheet: linear-gradient(rgb(36 90 196 / 98%), rgb(19 46 110 / 99%) 70%);
+  --gl-line-strong: rgb(30 64 140 / 42%);
+}
+
+/* ---------- Rolig baggrund: én fast, stillestående flade bag alt ---------- */
+:root[data-skin="glass"] { background: var(--body); }
+:root[data-skin="glass"] body { background: transparent; }
+:root[data-skin="glass"] body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--gl-backdrop); pointer-events: none; }
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-skin="glass"][data-theme="dark"] { --fd-card: #131d3a; --fd-chip: #202c4e; --fd-tile: #19244a; --input: #0c142c; --gl-panel: linear-gradient(176deg, #2b64c8, #183678 40%, #0b122a 78%); --gl-bar: #1c3f86; --gl-sheet: linear-gradient(#1e4896, #0b122a 62%); }
+  :root[data-skin="glass"][data-theme="light"] { --fd-card: #fff; --fd-chip: #e2e9f5; --fd-tile: #f7f9fd; --input: #fff; --gl-panel: linear-gradient(176deg, #265ecc, #1d4aaa 45%, #142f70); --gl-bar: #2353b3; --gl-sheet: linear-gradient(#245ac4, #132e6e 70%); }
+}
+
+/* ---------- Fælles byggeklodser ---------- */
+/* Flere værdier: den hvide valgte pille (som i menuen) og den fyldte knap. */
+:root[data-skin="glass"] { --accent: var(--primary); --gl-on: #fff; --gl-on-ink: #10203f; --gl-on-soft: #4c5a78; --gl-on-edge: transparent; --gl-fill: linear-gradient(170deg, #3069e6, #1c4fc4); --gl-danger: #c92f2f; --gl-tabs: inset 0 1px 2px rgb(0 0 0 / 22%);
+  --shadow-md: 0 30px 70px -20px rgb(0 0 0 / 55%), 0 8px 20px -10px rgb(0 0 0 / 35%); }
+:root[data-skin="glass"][data-theme="light"] { --gl-on-edge: rgb(31 87 207 / 85%); --gl-tabs: inset 0 1px 2px rgb(22 48 110 / 12%); --shadow-md: 0 30px 60px -24px rgb(22 48 110 / 45%), 0 8px 20px -12px rgb(22 48 110 / 30%); }
+
+:root[data-skin="glass"] ::selection { background: rgb(88 140 255 / 45%); }
+:root[data-skin="glass"] { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--primary) 45%, transparent) transparent; }
+:root[data-skin="glass"] :is(.fd-main, .fd-header, .fd-drop, .fd-sheet, .standby-dialog, .sensor-history-dialog, .ak-dialog) :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* Kort: halvgennemsigtig flade med lys overkant, uden sløring */
+:root[data-skin="glass"] :is(.surface, .panel-card, .ak-intro-card, .ak-card) { border-radius: var(--r-lg); border-color: var(--fd-border); background: var(--fd-card); box-shadow: var(--fd-shadow); }
+:root[data-skin="glass"] .fd-main :is(.settings-nav, .balancing-steps button, .room-card, .system-profiles button, .system-networks button, .ak-tile, .quick-card, .room-air-list li, .bal-tile) { border-radius: var(--r-md); }
+:root[data-skin="glass"] .settings-nav { border-radius: var(--r-lg); background: var(--fd-card); box-shadow: var(--fd-shadow); border-color: var(--fd-border); top: 88px; max-height: calc(100vh - 104px); overflow: auto; }
+:root[data-skin="glass"] .ak-tile, :root[data-skin="glass"] .room-card { background: var(--fd-tile); }
+
+/* Topbjælkens knapper er piller */
+:root[data-skin="glass"] .fd-header :is(.topbar-weather-button, .topbar-update-tab) { border-radius: 999px; }
+:root[data-skin="glass"] .topbar-weather-button { background: var(--fd-card); border-color: var(--fd-border); box-shadow: inset 0 1px 0 rgb(255 255 255 / 10%); }
+:root[data-skin="glass"] .fd-header .fd-icon-btn.icon-button { border-radius: 50%; background: var(--fd-card); border-color: var(--fd-border); }
+:root[data-skin="glass"] .topbar-update-tab { background: var(--gl-amber); color: #2b1600; }
+:root[data-skin="glass"] .topbar-control-notice { border-radius: 18px; }
+:root[data-skin="glass"][data-theme="light"] .fd-header .status-chip.ok { background: #d2f5dd; color: #146c34; }
+/* Beskeder oven på siden skal være tætte */
+@media (max-width: 48em) { :root[data-skin="glass"] .topbar-control-notice { background: var(--default); border: 1px solid var(--gl-line-strong); box-shadow: var(--shadow-md); } }
+:root[data-skin="glass"] .ptr-indicator { background: var(--default); border-color: var(--gl-line-strong); }
+
+/* Rullemenuer, søgeresultater, vejrvælger, værktøjstip og dialoger: tæt glas */
+:root[data-skin="glass"] :is(.fd-drop, .topbar-weather-picker) { padding: 8px; border: 1px solid var(--gl-line-strong); border-radius: 22px; background: var(--default); box-shadow: var(--shadow-md), inset 0 1px 0 rgb(255 255 255 / 12%); }
+:root[data-skin="glass"] .fd-drop :is(a, .fd-menu-item) { min-height: 40px; border-radius: 14px; }
+:root[data-skin="glass"] .fd-drop .fd-menu-item[aria-checked="true"], :root[data-skin="glass"] .fd-search-results a[data-current] { background: var(--primary-light); color: var(--primary-lc); }
+:root[data-skin="glass"] .fd-drop .fd-menu-item[aria-checked="true"] :is(small, .fd-menu-check), :root[data-skin="glass"] .fd-search-results a[data-current] small { color: inherit; opacity: .9; }
+:root[data-skin="glass"] .fd-drop .lbl { color: var(--dimmed); }
+:root[data-skin="glass"] :is(.standby-dialog, .sensor-history-dialog, .ak-dialog) { border: 1px solid var(--gl-line-strong); border-radius: var(--r-xl); background: var(--default); box-shadow: var(--shadow-md), inset 0 1px 0 rgb(255 255 255 / 12%); }
+:root[data-skin="glass"] :is(.sensor-history-backdrop, .ak-backdrop) { background: rgb(5 10 26 / 66%); -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-skin="glass"] :is(.sensor-history-heading button, .ak-close) { border-radius: 50%; }
+:root[data-skin="glass"] .hx-tooltip { border-radius: 16px; background: var(--default); border-color: var(--gl-line-strong); }
+
+/* Knapper */
+:root[data-skin="glass"] :is(.primary-action, .secondary-action, .danger-outline, .standby-on-action, .text-action) { border-radius: 999px; }
+:root[data-skin="glass"] :is(.primary-action, .standby-on-action) { border: 1px solid rgb(255 255 255 / 14%); background: var(--gl-fill); color: #fff; box-shadow: 0 8px 18px -10px rgb(33 88 210 / 90%), inset 0 1px 0 rgb(255 255 255 / 26%); }
+:root[data-skin="glass"] :is(.primary-action, .standby-on-action):hover:not(:disabled) { background: var(--gl-fill); filter: brightness(1.08); }
+:root[data-skin="glass"] .secondary-action { background: var(--fd-chip); border-color: var(--fd-border); color: var(--default-color); }
+:root[data-skin="glass"] .secondary-action:hover:not(:disabled) { background: var(--menu-hover); }
+:root[data-skin="glass"] .fd-main .icon-button { border-radius: 50%; background: var(--fd-chip); border-color: var(--fd-border); }
+:root[data-skin="glass"] .fd-main :is(.danger-action, .ak-danger, .fd-btn-danger, .ak-btn.is-danger, button.danger) { background: var(--gl-danger); color: #fff; border-radius: 999px; }
+:root[data-skin="glass"] :is(.pro-levels, .mini-buttons, .fireplace-actions, .function-buttons, .setpoint-stepper, .thermostat-actions) button, :root[data-skin="glass"] .status-action-card > button { background: var(--fd-chip); border-color: var(--fd-border); }
+
+/* Det valgte er altid hvidt, som i menuen */
+:root[data-skin="glass"] :is(.pro-segment, .segmented-v2, .settings-segment, .hx-range) { padding: 4px; border-radius: 999px; background: var(--sc-root); box-shadow: var(--gl-tabs); }
+:root[data-skin="glass"][data-theme] .fd-main :is(.pro-segment, .segmented-v2, .settings-segment) { background: var(--sc-root); border: 0; }
+:root[data-skin="glass"] .fd-main :is(.pro-segment, .segmented-v2, .settings-segment) button { border-radius: 999px; flex: 1 1 auto; }
+:root[data-skin="glass"] .fd-main :is(.pro-segment, .segmented-v2) button:is(.active, [aria-pressed="true"]), :root[data-skin="glass"] .fd-main .settings-segment button.is-active { background: var(--sc-ind); color: var(--sc-active); box-shadow: var(--sc-ind-shadow); }
+:root[data-skin="glass"] :is(.pro-levels, .mini-buttons, .fireplace-actions, .function-buttons, .standby-choices, .period-mode, .alarm-filter) button.active:not(.stop, .level-off),
+:root[data-skin="glass"] .period-copy > button.active,
+:root[data-skin="glass"] .status-action-card > button.active,
+:root[data-skin="glass"] :is(.pro-levels, .mini-buttons, .function-buttons) button.active:hover:not(:disabled, .stop, .level-off) { background: var(--gl-on); border-color: var(--gl-on-edge); color: var(--gl-on-ink); box-shadow: var(--sc-ind-shadow); }
+:root[data-skin="glass"] .standby-choices button.active small { color: var(--gl-on-soft); opacity: 1; }
+:root[data-skin="glass"] .fd-main .settings-nav button { border-radius: 18px; }
+:root[data-skin="glass"] .fd-main .settings-nav button:hover { background: var(--menu-hover); }
+:root[data-skin="glass"] .fd-main .settings-nav button[aria-current="page"],
+:root[data-skin="glass"] .fd-main .balancing-steps button[aria-current="step"],
+:root[data-skin="glass"] .fd-main :is(.system-profiles, .system-networks) button.selected { background: var(--gl-on); border-color: var(--gl-on-edge); color: var(--gl-accent-b); box-shadow: var(--sc-ind-shadow); }
+:root[data-skin="glass"] .fd-main .settings-nav button[aria-current="page"] strong, :root[data-skin="glass"] .fd-main .balancing-steps button[aria-current="step"] strong, :root[data-skin="glass"] .fd-main :is(.system-profiles, .system-networks) button.selected strong { color: var(--gl-on-ink); }
+:root[data-skin="glass"] .fd-main .settings-nav button[aria-current="page"] small, :root[data-skin="glass"] .fd-main .balancing-steps button[aria-current="step"] small, :root[data-skin="glass"] .fd-main :is(.system-profiles, .system-networks) button.selected small { color: var(--gl-on-soft); }
+:root[data-skin="glass"] .fd-main .settings-nav :is(a, .settings-nav-link) { border-radius: 18px; }
+
+/* Felter */
+:root[data-skin="glass"] :is(.fd-main, .standby-dialog, .ak-dialog) :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { border-radius: 16px; background-color: var(--input); border-color: var(--input-bd); min-height: 40px; }
+:root[data-skin="glass"] :is(.fd-main, .standby-dialog, .ak-dialog) :is(input, textarea)::placeholder { color: var(--placeholder); opacity: 1; }
+:root[data-skin="glass"] select option { background: var(--default); color: var(--default-color); }
+:root[data-skin="glass"] :is(.fd-main, .ak-dialog, .standby-dialog) input:is([type="checkbox"], [type="radio"]):not(.schedule-switch input, .ak-switch input, .room-switch input) { appearance: none; -webkit-appearance: none; flex: none; width: 20px; height: 20px; margin: 0; border: 1.5px solid var(--gl-line-strong); border-radius: 7px; background: var(--input); display: inline-grid; place-items: center; vertical-align: middle; cursor: pointer; }
+:root[data-skin="glass"] :is(.fd-main, .ak-dialog, .standby-dialog) input[type="radio"]:not(.schedule-switch input) { border-radius: 50%; }
+:root[data-skin="glass"] :is(.fd-main, .ak-dialog, .standby-dialog) input:is([type="checkbox"], [type="radio"]):checked:not(.schedule-switch input, .ak-switch input, .room-switch input) { border-color: #2f6bea; background: #2f6bea; }
+:root[data-skin="glass"] :is(.fd-main, .ak-dialog, .standby-dialog) input[type="checkbox"]:checked:not(.schedule-switch input, .ak-switch input, .room-switch input)::after { content: ""; width: 5px; height: 10px; margin-top: -3px; border: solid #fff; border-width: 0 2.2px 2.2px 0; transform: rotate(45deg); }
+:root[data-skin="glass"] :is(.fd-main, .ak-dialog, .standby-dialog) input[type="radio"]:checked:not(.schedule-switch input)::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #fff; }
+:root[data-skin="glass"] .fd-main input:disabled:is([type="checkbox"], [type="radio"]) { opacity: .5; cursor: not-allowed; }
+:root[data-skin="glass"] .fd-main input[type="range"] { accent-color: var(--primary); }
+:root[data-skin="glass"] .settings-grid label { align-content: start; }
+
+/* Tabeller */
+:root[data-skin="glass"] .settings-table-wrap, :root[data-skin="glass"] .hx-table-wrap { border-radius: var(--r-md); background: var(--fd-tile); }
+
+/* Gemmelinjen ligger oven på siden og er derfor tæt */
+:root[data-skin="glass"] .fd-main .settings-savebar { padding: 10px 12px 10px 20px; border: 1px solid var(--gl-line-strong); border-radius: 26px; background: var(--default); box-shadow: var(--shadow-md), inset 0 1px 0 rgb(255 255 255 / 10%); -webkit-backdrop-filter: none; backdrop-filter: none; color: var(--text); }
+
+/* Mærker og beskeder */
+:root[data-skin="glass"] :is(.ak-badge, .ak-count) { border-radius: 999px; }
+:root[data-skin="glass"] :is(.control-notice, .settings-warning, .settings-inline-notice, .ak-problem, .diagnostics-alarm, .thermostat-note) { border-radius: var(--r-md); }
+:root[data-skin="glass"] .update-progress-panel { background: var(--fd-tile); border-color: var(--fd-border); border-radius: var(--r-md); }
+:root[data-skin="glass"] .info-row dd { min-width: 0; overflow-wrap: anywhere; }
+:root[data-skin="glass"] .panel-card { min-width: 0; }
+:root[data-skin="glass"] .room-air-list li { border: 1px solid var(--fd-border); background: var(--fd-tile); align-content: start; }
+:root[data-skin="glass"] .room-air-list li.decides { border-color: var(--primary); outline-width: 1px; }
+:root[data-skin="glass"] .room-air-tag { color: var(--primary); }
+:root[data-skin="glass"] .room-air-metric i { order: 1; }
+:root[data-skin="glass"] .history-chart-empty { border-radius: var(--r-md); border-color: var(--fd-border); }
+/* Grafer: farver der kan læses på blå bund */
+:root[data-skin="glass"][data-theme="dark"] { --hx-1: #6ea8ff; --hx-2: #ff8a4c; --hx-3: #3ddc97; --hx-valve: #b79bff; }
+:root[data-skin="glass"] .schedule-switch span { border-color: var(--gl-line-strong); background: var(--switch-off); }
+:root[data-skin="glass"] .schedule-switch span::after { background: #fff; }
+:root[data-skin="glass"] .schedule-switch input:checked + span { background: var(--fd-ok); border-color: transparent; }
+:root[data-skin="glass"] .fd-avatar { background: linear-gradient(150deg, #ffd9b8, #f59e62); color: #3a1a05; box-shadow: inset 0 1px 0 rgb(255 255 255 / 55%); }
+:root[data-skin="glass"] .fd-search input:focus-visible { outline: 0; }
+/* Telefon: gemmelinjen ligger over bundbjælken */
+@media (max-width: 48em) { :root[data-skin="glass"] .fd-main .settings-savebar { bottom: calc(82px + env(safe-area-inset-bottom)); } }

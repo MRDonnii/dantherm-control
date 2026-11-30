@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { NAV_KEY, SKIN_KEY, SKIN_PRESETS, readNav, readSkin, type NavPosition, type Skin } from "../lib/appearance";
+import { SKIN_PRESETS, readLook, readNav, readSkin, readTheme, saveAppearance, type Look, type NavPosition, type Skin, type ThemeMode } from "../lib/appearance";
 import { Activity, DoorOpen, Droplets, Fan, Flame, Gauge, House, Mail, Monitor, Moon, RotateCcw, Save, Scale, ShieldCheck, ShowerHead, Snowflake, Thermometer, Timer, Users, Wind } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { postJson, requestJson } from "../lib/api";
@@ -373,7 +373,8 @@ export function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [section, setSection] = useState<SectionId>(initialSection);
-  const [theme, setTheme] = useState(() => localStorage.getItem("hch5-v2-theme") ?? "dark");
+  const [theme, setTheme] = useState<ThemeMode>(() => readTheme());
+  const [look, setLook] = useState<Look>(readLook);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("hch5-v2-sidebar") === "1");
   const [motion, setMotion] = useState(() => localStorage.getItem("hch5-v2-motion") ?? "normal");
   const [skin, setSkin] = useState<Skin>(readSkin);
@@ -415,11 +416,11 @@ export function SettingsPage() {
     finally { setBusy(false); }
   };
   const uiSave = () => {
-    localStorage.setItem("hch5-v2-theme", theme); localStorage.setItem("hch5-v2-sidebar", collapsed ? "1" : "0");
+    localStorage.setItem("hch5-v2-sidebar", collapsed ? "1" : "0");
     localStorage.setItem("hch5-v2-motion", motion); localStorage.setItem(LANG_KEY, language);
-    localStorage.setItem(SKIN_KEY, skin); localStorage.setItem(NAV_KEY, navPosition);
     document.documentElement.dataset.motion = motion; document.documentElement.lang = language;
-    window.dispatchEvent(new Event("hch5-ui-preferences"));
+    // Stil og menu hører til Klassisk; i Glas bliver de klassiske valg stående urørt.
+    saveAppearance(look === "glass" ? { look, theme } : { look, skin, nav: navPosition, theme });
     setNotice(language === "en" ? T.uiSaved.en : T.uiSaved.da);
   };
 
@@ -803,9 +804,10 @@ export function SettingsPage() {
     ui: <Card title={t(sectionInfo("ui").title)} lead={lang === "da" ? "Gemmes kun i denne browser" : "Stored in this browser only"} icon={Monitor}>
       <div className="settings-grid">
         <label>{lang === "da" ? "Sprog" : "Language"}<select value={language} onChange={e => setLanguage(e.target.value === "en" ? "en" : "da")}><option value="da">Dansk</option><option value="en">English</option></select><Help>{lang === "da" ? "Indstillinger og forklaringer vises på det valgte sprog." : "Settings and explanations are shown in the chosen language."}</Help></label>
-        <label>{lang === "da" ? "Stil" : "Style"}<select value={skin} onChange={e => { const next = e.target.value === "aurora" ? "aurora" : "command"; setSkin(next); setTheme(SKIN_PRESETS[next].theme); setNavPosition(SKIN_PRESETS[next].nav); }}><option value="command">{lang === "da" ? "Command – mørk med sidemenu" : "Command – dark, side menu"}</option><option value="aurora">{lang === "da" ? "Aurora – lys med topmenu" : "Aurora – light, top menu"}</option></select><Help>{lang === "da" ? "Samme to stilarter som Fleetdeck. Tema og menu kan bagefter vælges hver for sig." : "The same two styles as Fleetdeck. Theme and menu can then be changed separately."}</Help></label>
-        <label>{lang === "da" ? "Menu" : "Menu"}<select value={navPosition} onChange={e => setNavPosition(e.target.value === "top" ? "top" : "side")}><option value="side">{lang === "da" ? "I siden" : "At the side"}</option><option value="top">{lang === "da" ? "I toppen" : "At the top"}</option></select></label>
-        <label>{lang === "da" ? "Tema" : "Theme"}<select value={theme} onChange={e => setTheme(e.target.value)}><option value="system">System</option><option value="light">{lang === "da" ? "Lyst" : "Light"}</option><option value="dark">{lang === "da" ? "Mørkt" : "Dark"}</option></select></label>
+        <label>{lang === "da" ? "Udseende" : "Look"}<select value={look} onChange={e => { const next: Look = e.target.value === "glass" ? "glass" : "classic"; setLook(next); setTheme(readTheme(next)); }}><option value="classic">{lang === "da" ? "Klassisk – som du kender det" : "Classic – as you know it"}</option><option value="glass">{lang === "da" ? "Glas – svævende menu og glasflader" : "Glass – floating menu and glass surfaces"}</option></select><Help>{lang === "da" ? "Skift frem og tilbage, når du vil. Klassisk husker dine valg af stil, menu og tema." : "Switch back and forth whenever you like. Classic remembers your style, menu and theme."}</Help></label>
+        {look === "classic" && <label>{lang === "da" ? "Stil" : "Style"}<select value={skin} onChange={e => { const next = e.target.value === "aurora" ? "aurora" : "command"; setSkin(next); setTheme(SKIN_PRESETS[next].theme); setNavPosition(SKIN_PRESETS[next].nav); }}><option value="command">{lang === "da" ? "Command – mørk med sidemenu" : "Command – dark, side menu"}</option><option value="aurora">{lang === "da" ? "Aurora – lys med topmenu" : "Aurora – light, top menu"}</option></select><Help>{lang === "da" ? "Samme to stilarter som Fleetdeck. Tema og menu kan bagefter vælges hver for sig." : "The same two styles as Fleetdeck. Theme and menu can then be changed separately."}</Help></label>}
+        {look === "classic" && <label>{lang === "da" ? "Menu" : "Menu"}<select value={navPosition} onChange={e => setNavPosition(e.target.value === "top" ? "top" : "side")}><option value="side">{lang === "da" ? "I siden" : "At the side"}</option><option value="top">{lang === "da" ? "I toppen" : "At the top"}</option></select></label>}
+        <label>{lang === "da" ? "Tema" : "Theme"}<select value={theme} onChange={e => setTheme(e.target.value as ThemeMode)}><option value="system">System</option><option value="light">{lang === "da" ? "Lyst" : "Light"}</option><option value="dark">{lang === "da" ? "Mørkt" : "Dark"}</option></select></label>
         <label>{lang === "da" ? "Sidemenu" : "Sidebar"}<select value={collapsed ? "collapsed" : "expanded"} onChange={e => setCollapsed(e.target.value === "collapsed")}><option value="expanded">{lang === "da" ? "Udvidet" : "Expanded"}</option><option value="collapsed">{lang === "da" ? "Sammenfoldet" : "Collapsed"}</option></select></label>
         <label>{lang === "da" ? "Animation" : "Animation"}<select value={motion} onChange={e => setMotion(e.target.value)}><option value="normal">Normal</option><option value="reduced">{lang === "da" ? "Reduceret" : "Reduced"}</option></select></label>
         <button className="secondary-action" onClick={uiSave}>{t(T.saveUi)}</button>

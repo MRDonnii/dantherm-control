@@ -7,12 +7,13 @@ import { usePollHealth } from "../lib/connection";
 import { TopbarNoticeContext } from "../lib/topbar-notice";
 import { haLinkText, readHaLink } from "../lib/haLink";
 import { ROLE_NAMES, SessionContext, sessionCan, type AuthStatus, type Permission } from "../lib/session";
-import { PREFERENCES_EVENT, chooseSkin, readNav, readSkin, readTheme, saveAppearance, type NavPosition, type Skin, type ThemeMode } from "../lib/appearance";
+import { applyAppearance, chooseSkin, onAppearance, readLook, readNav, readSkin, readTheme, saveAppearance, writeTheme, type Look, type NavPosition, type Skin, type ThemeMode } from "../lib/appearance";
 import { TopbarWeather, type WeatherSummary } from "./TopbarWeather";
 import { TablerIcon, type TablerName } from "./TablerIcon";
+import { GlassSidebar } from "./GlassSidebar";
 import { PullToRefresh } from "./PullToRefresh";
 
-type NavItem = readonly [to: string, label: string, icon: TablerName, permission: Permission | null, group: string | null, short?: string];
+export type NavItem = readonly [to: string, label: string, icon: TablerName, permission: Permission | null, group: string | null, short?: string];
 
 // Fleetdeck-menuen: tre faste punkter til daglig brug, derefter grupperne
 // "Opsætning" (alt der styrer anlægget), "Teknik og drift" (se hvad det gør)
@@ -108,8 +109,8 @@ function Logo({ size }: { size: number }) {
   return <span className="fd-logo" style={{ width: size, height: size }} aria-hidden="true"><TablerIcon name="propeller" size={Math.round(size * .62)} stroke={2.2}/></span>;
 }
 
-/** Fleetdecks menu "Udseende": stil, tema og menuens placering. */
-function AppearanceChoices({ skin, theme, nav, onDone }: { skin: Skin; theme: ThemeMode; nav: NavPosition; onDone?: () => void }) {
+/** Menuen "Udseende": Klassisk eller Glas, temaet, og i Klassisk også stil og menuens placering. */
+function AppearanceChoices({ look, skin, theme, nav, onDone }: { look: Look; skin: Skin; theme: ThemeMode; nav: NavPosition; onDone?: () => void }) {
   const item = (active: boolean, label: ReactNode, onClick: () => void, icon?: TablerName) => (
     <button type="button" role="menuitemradio" aria-checked={active} className="fd-menu-item" onClick={() => { onClick(); onDone?.(); }}>
       {icon ? <TablerIcon name={icon} size={14}/> : <span className="fd-menu-check">{active && <TablerIcon name="check" size={14}/>}</span>}
@@ -118,18 +119,22 @@ function AppearanceChoices({ skin, theme, nav, onDone }: { skin: Skin; theme: Th
     </button>
   );
   return <>
-    <div className="lbl">Stil</div>
+    <div className="lbl">Udseende</div>
+    {item(look === "classic", <>Klassisk <small>– som du kender det</small></>, () => saveAppearance({ look: "classic" }), "layout-sidebar")}
+    {item(look === "glass", <>Glas <small>– svævende menu og glasflader</small></>, () => saveAppearance({ look: "glass" }), "sparkles")}
+    <div className="fd-menu-divider"/>
+    {look === "classic" && <><div className="lbl">Stil</div>
     {item(skin === "command", <>Command <small>– mørk med sidemenu</small></>, () => chooseSkin("command"))}
     {item(skin === "aurora", <>Aurora <small>– lys med topmenu</small></>, () => chooseSkin("aurora"))}
-    <div className="fd-menu-divider"/>
+    <div className="fd-menu-divider"/></>}
     <div className="lbl">Tema</div>
     {item(theme === "light", "Lyst", () => saveAppearance({ theme: "light" }), "sun")}
     {item(theme === "dark", "Mørkt", () => saveAppearance({ theme: "dark" }), "moon")}
     {item(theme === "system", "Som systemet", () => saveAppearance({ theme: "system" }), "palette")}
-    <div className="fd-menu-divider"/>
+    {look === "classic" && <><div className="fd-menu-divider"/>
     <div className="lbl">Menu</div>
     {item(nav === "side", "I siden", () => saveAppearance({ nav: "side" }), "layout-sidebar")}
-    {item(nav === "top", "I toppen", () => saveAppearance({ nav: "top" }), "layout-navbar")}
+    {item(nav === "top", "I toppen", () => saveAppearance({ nav: "top" }), "layout-navbar")}</>}
   </>;
 }
 
@@ -150,9 +155,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(() => readStored("hch5-v2-sidebar", "0") === "1");
-  const [theme, setTheme] = useState<ThemeMode>(readTheme);
+  const [look, setLook] = useState<Look>(readLook);
+  const [theme, setTheme] = useState<ThemeMode>(() => readTheme());
   const [skin, setSkin] = useState<Skin>(readSkin);
-  const [nav, setNav] = useState<NavPosition>(readNav);
+  const [classicNav, setNav] = useState<NavPosition>(readNav);
+  const nav = look === "glass" ? "glass" : classicNav;
   const [menu, setMenu] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
   const [query, setQuery] = useState("");
@@ -215,16 +222,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [title, subtitle] = routeTitles[location.pathname] ?? ["HCH5 Control", "Local ventilation controller"];
 
   useEffect(() => {
-    const root = document.documentElement;
-    root.dataset.theme = effectiveTheme;
-    root.dataset.skin = skin;
-    root.dataset.nav = nav;
-    try { localStorage.setItem("hch5-v2-theme", theme); } catch {}
+    applyAppearance(document.documentElement, look, skin, classicNav, effectiveTheme);
+    if (look === "classic") writeTheme(theme, look);
     syncThemeColor();
-  }, [theme, effectiveTheme, skin, nav]);
+  }, [look, theme, effectiveTheme, skin, classicNav]);
 
   useEffect(() => {
     const syncPreferences = () => {
+      setLook(readLook());
       setTheme(readTheme());
       setSkin(readSkin());
       setNav(readNav());
@@ -232,8 +237,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       document.documentElement.dataset.motion = readStored("hch5-v2-motion", "normal");
     };
     syncPreferences();
-    window.addEventListener(PREFERENCES_EVENT, syncPreferences);
-    return () => window.removeEventListener(PREFERENCES_EVENT, syncPreferences);
+    return onAppearance(syncPreferences);
   }, []);
 
   useEffect(() => {
@@ -252,7 +256,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") { setMenu(null); setSheet(false); }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); searchRef.current?.focus(); setMenu("search"); }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); flushSync(() => setMenu("search")); searchRef.current?.focus(); }
     };
     const onDown = (event: MouseEvent) => { if (!(event.target as Element | null)?.closest?.("[data-menu-root]")) setMenu(null); };
     window.addEventListener("keydown", onKey);
@@ -355,6 +359,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   const footer = `Dantherm Control ${version !== "—" ? version : ""} · ${unitLabel}`.replace("  ", " ");
   const appearanceIcon = effectiveTheme === "dark" ? "moon" : "sun";
 
+  const appearanceChoices = <AppearanceChoices look={look} skin={skin} theme={theme} nav={classicNav} onDone={() => setMenu(null)}/>;
+  const userMenu = <>
+    <div className="fd-user-head"><strong>{auth.username}</strong>{auth.role && <small>{ROLE_NAMES[auth.role].da}</small>}</div>
+    <div className="fd-menu-divider"/>
+    <NavLink to="/settings?section=security" role="menuitem" onClick={() => setMenu(null)}><TablerIcon name="user"/>Min konto</NavLink>
+    {auth.enabled !== false && <button type="button" role="menuitem" className="fd-menu-item danger" onClick={() => void logout()}><TablerIcon name="logout" size={14}/><span>Log ud</span></button>}
+  </>;
+
   return (
     <div className="app-shell fd-app" data-collapsed={collapsed && nav === "side" ? "" : undefined}>
       <header className="fd-header topbar-v2 pro-topbar" data-update={updateCount ? "" : undefined}>
@@ -381,6 +393,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               {searchBox}
             </>
           : searchBox}
+        {nav === "glass" && <div className="gl-title only-desktop" aria-hidden="true"><strong>{title}</strong><span>{subtitle}</span></div>}
         <div className="spacer"/>
         <div className="topbar-actions">
           <span className="fd-menu-root only-mobile" data-menu-root>
@@ -398,15 +411,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             <button className="fd-icon-btn icon-button" type="button" aria-label="Udseende" aria-haspopup="menu" aria-expanded={menu === "appearance"} onClick={() => setMenu(menu === "appearance" ? null : "appearance")}>
               <TablerIcon name={appearanceIcon} size={17}/>
             </button>
-            {menu === "appearance" && <div className="fd-drop fd-drop-right" role="menu"><AppearanceChoices skin={skin} theme={theme} nav={nav} onDone={() => setMenu(null)}/></div>}
+            {menu === "appearance" && <div className="fd-drop fd-drop-right" role="menu">{appearanceChoices}</div>}
           </span>
           {auth.username && <span className="fd-menu-root topbar-user" data-menu-root title={auth.role ? ROLE_NAMES[auth.role].da : undefined}>
             <button type="button" className="fd-avatar" aria-label={`Konto: ${auth.username}`} aria-haspopup="menu" aria-expanded={menu === "user"} onClick={() => setMenu(menu === "user" ? null : "user")}>{initials(auth.username)}</button>
             {menu === "user" && <div className="fd-drop fd-drop-right" role="menu">
-              <div className="fd-user-head"><strong>{auth.username}</strong>{auth.role && <small>{ROLE_NAMES[auth.role].da}</small>}</div>
-              <div className="fd-menu-divider"/>
-              <NavLink to="/settings?section=security" role="menuitem" onClick={() => setMenu(null)}><TablerIcon name="user"/>Min konto</NavLink>
-              {auth.enabled !== false && <button type="button" role="menuitem" className="fd-menu-item danger" onClick={() => void logout()}><TablerIcon name="logout" size={14}/><span>Log ud</span></button>}
+              {userMenu}
             </div>}
           </span>}
         </div>
@@ -431,6 +441,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           {!collapsed && <span><strong>{online ? "Anlæg online" : "Forbindelse afventer"}</strong><br/>{footer}</span>}
         </div>
       </aside>}
+      {nav === "glass" && <GlassSidebar topItems={topItems} groups={groups} path={location.pathname} title={title} updates={updateCount}
+        collapsed={collapsed} setCollapsed={setCollapsed} online={online} unitLabel={unitLabel} version={version} logo={<Logo size={40}/>}
+        canDiagnose={session.can("diagnostics")} menu={menu} setMenu={setMenu} openSearch={openSearch}
+        user={auth.username ? { name: auth.username, role: auth.role ? ROLE_NAMES[auth.role].da : "", initials: initials(auth.username) } : null}
+        userMenu={userMenu} appearance={appearanceChoices} appearanceIcon={appearanceIcon}/>}
 
       <SessionContext.Provider value={session}>
         <TopbarNoticeContext.Provider value={noticeContext}>
@@ -448,7 +463,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           return items.length ? <div key={group.label}><div className="fd-group">{group.label}</div>{items.map(item => navLink(item, () => setSheet(false)))}</div> : null;
         })}
         <div className="fd-group">Udseende</div>
-        <div className="fd-sheet-appearance" role="menu"><AppearanceChoices skin={skin} theme={theme} nav={nav}/></div>
+        <div className="fd-sheet-appearance" role="menu"><AppearanceChoices look={look} skin={skin} theme={theme} nav={classicNav}/></div>
         {auth.username && <>
           <div className="fd-group">Konto</div>
           <NavLink to="/settings?section=security" className="fd-nav" onClick={() => setSheet(false)}><TablerIcon name="user" size={18} stroke={1.6}/><span>Min konto · {auth.username}</span></NavLink>
