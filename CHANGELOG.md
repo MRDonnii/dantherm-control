@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.13.0-beta.24
+
+Ændret af Claude AI.
+
+- **Udseendet Glas har fået dybde.** Det valgte menupunkt, striben langs kanten og de valgte knapper er hvælvede med lys foroven og skygge under. Knappen til at hente nye data er rund. Klassisk er ikke ændret.
+
 ## 1.13.0-beta.23
 
 Ændret af Claude AI.

@@ -5,7 +5,8 @@
 :root[data-skin="glass"] {
   --r-xs: 8px; --r-sm: 12px; --r-md: 16px; --r-lg: 22px; --r-xl: 28px; --r-default: var(--r-lg); --r-btn: 14px; --r-badge: 999px;
   --gl-ease-out: cubic-bezier(.22,.8,.24,1); --gl-spring: cubic-bezier(.32,1.28,.42,1);
-  --gl-white: #434b5c; --gl-ink: #fff; --gl-ink-soft: #c0c9da; --gl-active-ico: #a9c8ff; --gl-soft: rgb(255 255 255 / 88%); --gl-amber: #ffc24b;
+  --gl-white: #434b5c; --gl-ink: #fff; --gl-ink-soft: #c0c9da; --gl-active-ico: #a9c8ff;
+  --gl-gloss3d: linear-gradient(180deg, rgb(255 255 255 / 25%), rgb(255 255 255 / 7%) 42%, rgb(0 0 0 / 4%) 58%, rgb(0 0 0 / 26%)); --gl-bevel: inset 0 1px 0 rgb(255 255 255 / 38%), inset 0 -1px 1px rgb(0 0 0 / 42%); --gl-soft: rgb(255 255 255 / 88%); --gl-amber: #ffc24b;
   --gl-pill: rgb(255 255 255 / 11%); --gl-pill-hover: rgb(255 255 255 / 20%); --gl-pill-edge: rgb(255 255 255 / 17%);
   --gl-accent-a: #4a86ff; --gl-accent-b: #1d55cf; --gl-accent-glow: rgb(29 85 207 / 60%);
   --fd-logo-a: #4a86ff; --fd-logo-b: #1d55cf;
@@ -20,7 +21,7 @@
   --default: #16213f; --default-hover: #1f2d54; --default-color: #f1f5ff; --default-border: rgb(168 194 255 / 22%); --input: rgb(4 9 24 / 45%); --input-bd: rgb(168 194 255 / 24%);
   --tab-border: rgb(168 194 255 / 18%); --tab-hover: rgb(168 194 255 / 10%); --table-hover: rgb(168 194 255 / 8%); --switch-off: rgb(168 194 255 / 24%); --switch-off-bd: rgb(168 194 255 / 24%); --menu-bd: rgb(168 194 255 / 20%); --menu-hover: rgb(168 194 255 / 14%);
   --kbd-bg: rgb(168 194 255 / 12%); --kbd-bd: rgb(168 194 255 / 22%); --kbd-c: #d6deef;
-  --sc-root: rgb(168 194 255 / 11%); --sc-ind: #4a5365; --sc-ind-shadow: 0 4px 12px -3px rgb(0 0 0 / 50%); --sc-label: #c3cee6; --sc-active: #fff;
+  --sc-root: rgb(168 194 255 / 11%); --sc-ind: linear-gradient(180deg, #636e85, #4b5467 48%, #3b4354); --sc-ind-shadow: 0 5px 12px -3px rgb(0 0 0 / 60%), inset 0 1px 0 rgb(255 255 255 / 32%), inset 0 -1px 1px rgb(0 0 0 / 35%); --sc-label: #c3cee6; --sc-active: #fff;
   --primary: #6f9dff; --primary-hover: #8ab0ff; --primary-light: rgb(88 140 255 / 24%); --primary-light-hover: rgb(88 140 255 / 34%); --primary-lc: #dbe7ff;
   --fd-ok: #3ddc84; --fd-warn: #fbb03b; --fd-bad: #ff6b6b; --fd-off: #7f8db0;
   --gray-l: rgb(168 194 255 / 13%); --gray-lc: #e6ecfa; --red-l: rgb(255 92 92 / 22%); --red-lc: #ffd9d9; --orange-l: rgb(255 150 60 / 22%); --orange-lc: #ffe3c7; --yellow-l: rgb(255 200 60 / 20%); --yellow-lc: #fff0c2;
@@ -61,9 +62,9 @@
 
 /* ---------- Fælles byggeklodser ---------- */
 /* Flere værdier: den grå valgte pille (hvid i lyst tema) (som i menuen) og den fyldte knap. */
-:root[data-skin="glass"] { --accent: var(--primary); --gl-on: #4a5365; --gl-sel-accent: #a9c8ff; --gl-on-ink: #fff; --gl-on-soft: #cfd6e4; --gl-on-edge: transparent; --gl-fill: linear-gradient(170deg, #3069e6, #1c4fc4); --gl-danger: #c92f2f; --gl-tabs: inset 0 1px 2px rgb(0 0 0 / 22%);
+:root[data-skin="glass"] { --accent: var(--primary); --gl-on: linear-gradient(180deg, #636e85, #4b5467 48%, #3b4354); --gl-sel-accent: #a9c8ff; --gl-on-ink: #fff; --gl-on-soft: #cfd6e4; --gl-on-edge: transparent; --gl-fill: linear-gradient(170deg, #3069e6, #1c4fc4); --gl-danger: #c92f2f; --gl-tabs: inset 0 1px 2px rgb(0 0 0 / 22%);
   --shadow-md: 0 30px 70px -20px rgb(0 0 0 / 55%), 0 8px 20px -10px rgb(0 0 0 / 35%); }
-:root[data-skin="glass"][data-theme="light"] { --gl-on: #fff; --gl-sel-accent: #1d55cf; --gl-on-ink: #10203f; --gl-on-soft: #4c5a78; --gl-on-edge: rgb(31 87 207 / 85%); --gl-tabs: inset 0 1px 2px rgb(22 48 110 / 12%); --shadow-md: 0 30px 60px -24px rgb(22 48 110 / 45%), 0 8px 20px -12px rgb(22 48 110 / 30%); }
+:root[data-skin="glass"][data-theme="light"] { --gl-on: linear-gradient(180deg, #fff, #f1f5fc); --gl-sel-accent: #1d55cf; --gl-on-ink: #10203f; --gl-on-soft: #4c5a78; --gl-on-edge: rgb(31 87 207 / 85%); --gl-tabs: inset 0 1px 2px rgb(22 48 110 / 12%); --shadow-md: 0 30px 60px -24px rgb(22 48 110 / 45%), 0 8px 20px -12px rgb(22 48 110 / 30%); }
 
 :root[data-skin="glass"] { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--primary) 45%, transparent) transparent; }
 :root[data-skin="glass"] :is(.fd-main, .fd-header, .fd-drop, .fd-sheet, .standby-dialog, .sensor-history-dialog, .ak-dialog) :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
