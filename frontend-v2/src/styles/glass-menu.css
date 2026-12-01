@@ -55,7 +55,7 @@
 .gl-round:hover { background: var(--gl-pill-hover); }
 
 /* ---------- Den hvide skinne ---------- */
-.gl-strip { position: absolute; z-index: 1; top: 6px; right: 6px; bottom: 6px; width: var(--gl-strip); border-radius: 30px; background: linear-gradient(90deg, var(--gl-white) 26%, #5d677c 64%, #4a5365 84%, #343b4a); box-shadow: inset -1px 0 1px rgb(0 0 0 / 35%), inset 0 1px 0 rgb(255 255 255 / 26%), inset 0 -2px 3px rgb(0 0 0 / 34%); color: var(--gl-ink); overflow: hidden;
+.gl-strip { position: absolute; z-index: 1; top: 6px; right: 6px; bottom: 6px; width: var(--gl-strip); border-radius: 30px; background: linear-gradient(90deg, var(--gl-white) 18%, #566074 62%, #4a5365 84%, #343b4a); box-shadow: inset -1px 0 0 rgb(0 0 0 / 28%), inset 0 1px 0 rgb(255 255 255 / 22%), inset 0 -1px 0 rgb(0 0 0 / 30%); color: var(--gl-ink); overflow: hidden;
   display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 8px 0 20px; transition: opacity .2s ease .1s, transform .36s var(--gl-ease-out); }
 .gl[data-rail] .gl-strip { opacity: 0; visibility: hidden; transform: scaleX(.2); transform-origin: right; transition: opacity .1s ease, transform .36s var(--gl-ease-out), visibility 0s .2s; }
 .gl-quick { width: min(44px, 100% - 4px); height: auto; aspect-ratio: 1; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: radial-gradient(circle at 34% 24%, #86b1ff, var(--gl-accent-a) 34%, var(--gl-accent-b) 82%); color: #fff; box-shadow: 0 8px 16px -6px var(--gl-accent-glow), inset 0 1px 0 rgb(255 255 255 / 30%); transition: filter .16s ease; }
@@ -107,14 +107,18 @@
 .gl[data-rail] .gl-item .gl-badge { position: absolute; top: -2px; right: -3px; min-width: 14px; width: 14px; height: 14px; padding: 0; border: 2px solid var(--gl-badge-ring); font-size: 0; }
 
 .gl-group { display: flex; flex-direction: column; }
-.gl-head { position: relative; z-index: 1; width: calc(100% - 12px); height: 44px; display: flex; align-items: center; gap: 8px; padding: 6px 12px 0 14px; border: 0; border-radius: 22px; background: transparent; color: var(--gl-soft); font-size: 11.5px; font-weight: 650; letter-spacing: .07em; text-align: left; text-transform: uppercase; transition: height .3s var(--gl-ease-out), color .16s; }
-.gl-head span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gl-head { position: relative; z-index: 1; width: calc(100% - 12px); height: 44px; display: flex; align-items: center; padding: 0 12px 0 0; border: 1px solid var(--gl-pill-edge); border-radius: 22px; background: var(--gl-pill); box-shadow: inset 0 1px 0 rgb(255 255 255 / 13%); color: rgb(255 255 255 / 94%); font: 500 14px/1.2 var(--font); text-align: left; transition: height .3s var(--gl-ease-out), color .16s, background .16s; }
+.gl-head .gl-ico { margin-left: -1px; flex: 0 0 43px; }
+.gl-group:not([data-closed]) .gl-head { margin-bottom: 4px; }
+.gl:not([data-rail]) .gl-fold .gl-label { padding-left: 2px; }
+.gl-head > span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gl-head svg { flex: none; transition: rotate .3s var(--gl-ease-out); }
 .gl-group[data-closed] .gl-head svg { rotate: -90deg; }
-.gl-head:hover { color: #fff; }
-.gl .gl-head[data-active] { padding-top: 0; color: var(--gl-ink); }
+.gl-head:hover { color: #fff; background: var(--gl-pill-hover); }
+.gl .gl-head[data-active] { background: transparent; border-color: transparent; box-shadow: none; color: var(--gl-ink); font-weight: 650; }
+.gl .gl-head[data-active] .gl-ico { color: var(--gl-active-ico); }
 .gl .gl-head[data-active]:focus-visible { outline-color: var(--gl-active-ico); outline-offset: -3px; }
-.gl[data-rail] .gl-head { height: 17px; padding: 0; cursor: default; }
+.gl[data-rail] .gl-head { height: 17px; margin: 0; padding: 0; border-color: transparent; background: none; box-shadow: none; cursor: default; }
 .gl[data-rail] .gl-head > * { opacity: 0; }
 .gl-head::after { content: ""; position: absolute; left: 10px; top: 50%; width: 24px; height: 2px; border-radius: 1px; background: rgb(255 255 255 / 26%); opacity: 0; transition: opacity .2s; }
 .gl[data-rail] .gl-head::after { opacity: 1; }
@@ -128,15 +132,15 @@
 .gl-anchor { position: absolute; top: 0; left: var(--gl-pad); right: 0; height: 0; }
 .gl-shape { position: absolute; left: 0; right: 0; border-radius: 22px 0 0 22px; background: var(--gl-white); scale: var(--gl-m, 1); filter: drop-shadow(0 5px 6px rgb(0 0 0 / 38%)); transition: scale .14s ease-out, right .36s var(--gl-ease-out), border-radius .3s ease; }
 /* Lys foroven og skygge forneden, så formen ser hvælvet ud. Toner ud mod skinnen, så overgangen er glat. */
-.gl-shape > b { position: absolute; inset: 0; border-radius: inherit; background: var(--gl-gloss3d); box-shadow: var(--gl-bevel); -webkit-mask-image: linear-gradient(90deg, #000 52%, transparent 94%); mask-image: linear-gradient(90deg, #000 52%, transparent 94%); }
+.gl-shape > b { position: absolute; inset: 0; border-radius: inherit; background: var(--gl-gloss3d); box-shadow: var(--gl-bevel); -webkit-mask-image: linear-gradient(90deg, #000 34%, rgb(0 0 0 / 55%) 62%, transparent 88%); mask-image: linear-gradient(90deg, #000 34%, rgb(0 0 0 / 55%) 62%, transparent 88%); }
 .gl[data-rail] .gl-shape > b { -webkit-mask-image: none; mask-image: none; }
 .gl-shape[hidden] { display: none; }
 /* Kanten i bevægelsens retning løber lidt forrest, den anden kommer fjedrende efter. */
 .gl-shape[data-move="down"] { transition: bottom .36s var(--gl-spring), top .44s var(--gl-spring), scale .14s ease-out, right .36s var(--gl-ease-out), border-radius .3s ease; }
 .gl-shape[data-move="up"] { transition: top .36s var(--gl-spring), bottom .44s var(--gl-spring), scale .14s ease-out, right .36s var(--gl-ease-out), border-radius .3s ease; }
-.gl-shape::before, .gl-shape::after { content: ""; position: absolute; right: 1px; width: 22px; height: 22px; transition: opacity .12s ease .2s; }
-.gl-shape::before { bottom: 100%; background: radial-gradient(circle at 0 0, transparent 21.6px, var(--gl-white) 22.2px); }
-.gl-shape::after { top: 100%; background: radial-gradient(circle at 0 100%, transparent 21.6px, var(--gl-white) 22.2px); }
+.gl-shape::before, .gl-shape::after { content: ""; position: absolute; right: 0; width: 44px; height: 44px; background: var(--gl-white); pointer-events: none; transition: opacity .12s ease .2s; }
+.gl-shape::before { bottom: calc(100% - .5px); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44' preserveAspectRatio='none'%3E%3Cpath d='M44 0C43 25 30 43 0 44H44Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44' preserveAspectRatio='none'%3E%3Cpath d='M44 0C43 25 30 43 0 44H44Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; }
+.gl-shape::after { top: calc(100% - .5px); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44' preserveAspectRatio='none'%3E%3Cpath d='M44 44C43 19 30 1 0 0H44Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44' preserveAspectRatio='none'%3E%3Cpath d='M44 44C43 19 30 1 0 0H44Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; }
 .gl-shape > i { position: absolute; left: -10px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: #fff; opacity: 0; transition: opacity .2s; }
 .gl[data-rail] .gl-shape { right: calc(100% - 44px); border-radius: 22px; }
 .gl[data-rail] .gl-shape::before, .gl[data-rail] .gl-shape::after { opacity: 0; transition-delay: 0s; transition-duration: .05s; }

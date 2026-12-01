@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.13.0-beta.25
+
+Ændret af Claude AI.
+
+- **Udseendet Glas: blødere menu.** Det valgte punkt flyder nu jævnt over i striben langs kanten.
+- **Grupperne i menuen er lukkede fra start.** Tryk på en gruppe for at se siderne i den. Menuen husker, hvad der er åbent. Klassisk er ikke ændret.
+
 ## 1.13.0-beta.24
 
 Ændret af Claude AI.
