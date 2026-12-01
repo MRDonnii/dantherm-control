@@ -7,7 +7,7 @@ import { usePollHealth } from "../lib/connection";
 import { TopbarNoticeContext } from "../lib/topbar-notice";
 import { haLinkText, readHaLink } from "../lib/haLink";
 import { ROLE_NAMES, SessionContext, sessionCan, type AuthStatus, type Permission } from "../lib/session";
-import { applyAppearance, chooseSkin, onAppearance, readLook, readNav, readSkin, readTheme, saveAppearance, writeTheme, type Look, type NavPosition, type Skin, type ThemeMode } from "../lib/appearance";
+import { applyAppearance, chooseSkin, onAppearance, readLook, readNav, readSkin, readTheme, saveAppearance, usesGlass, writeTheme, type Look, type NavPosition, type Skin, type ThemeMode } from "../lib/appearance";
 import { TopbarWeather, type WeatherSummary } from "./TopbarWeather";
 import { TablerIcon, type TablerName } from "./TablerIcon";
 import { GlassSidebar } from "./GlassSidebar";
@@ -122,6 +122,7 @@ function AppearanceChoices({ look, skin, theme, nav, onDone }: { look: Look; ski
     <div className="lbl">Udseende</div>
     {item(look === "classic", <>Klassisk <small>– som du kender det</small></>, () => saveAppearance({ look: "classic" }), "layout-sidebar")}
     {item(look === "glass", <>Glas <small>– svævende menu og glasflader</small></>, () => saveAppearance({ look: "glass" }), "sparkles")}
+    {item(look === "pearl", <>Perle <small>– lys og luftig med ikonmenu</small></>, () => saveAppearance({ look: "pearl" }), "sun")}
     <div className="fd-menu-divider"/>
     {look === "classic" && <><div className="lbl">Stil</div>
     {item(skin === "command", <>Command <small>– mørk med sidemenu</small></>, () => chooseSkin("command"))}
@@ -151,6 +152,12 @@ export function syncThemeColor() {
   }
 }
 
+/** Sidste ord i overskriften får sin egen form i Perle (samme tekst i de andre udseender). */
+function titleParts(title: string) {
+  const cut = title.lastIndexOf(" ");
+  return cut < 0 ? title : <>{title.slice(0, cut + 1)}<em>{title.slice(cut + 1)}</em></>;
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -159,7 +166,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<ThemeMode>(() => readTheme());
   const [skin, setSkin] = useState<Skin>(readSkin);
   const [classicNav, setNav] = useState<NavPosition>(readNav);
-  const nav = look === "glass" ? "glass" : classicNav;
+  const nav = usesGlass(look) ? "glass" : classicNav;
+  const rail = collapsed || look === "pearl";
   const [menu, setMenu] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
   const [query, setQuery] = useState("");
@@ -368,7 +376,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   </>;
 
   return (
-    <div className="app-shell fd-app" data-collapsed={collapsed && nav === "side" ? "" : undefined} data-glass-rail={collapsed && nav === "glass" ? "" : undefined}>
+    <div className="app-shell fd-app" data-collapsed={collapsed && nav === "side" ? "" : undefined} data-glass-rail={rail && nav === "glass" ? "" : undefined}>
       <header className="fd-header topbar-v2 pro-topbar" data-update={updateCount ? "" : undefined}>
         <span className="only-mobile"><span className="fd-mobile-brand"><Logo size={26}/><strong>{title}</strong></span></span>
         {nav === "top"
@@ -393,7 +401,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               {searchBox}
             </>
           : searchBox}
-        {nav === "glass" && <div className="gl-title only-desktop" aria-hidden="true"><strong>{title}</strong><span>{subtitle}</span></div>}
+        {nav === "glass" && <div className="gl-title only-desktop" aria-hidden="true"><strong>{titleParts(title)}</strong><span>{subtitle}</span></div>}
         <div className="spacer"/>
         <div className="topbar-actions">
           <span className="fd-menu-root only-mobile" data-menu-root>
@@ -442,7 +450,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </aside>}
       {nav === "glass" && <GlassSidebar topItems={topItems} groups={groups} path={location.pathname} title={title} updates={updateCount}
-        collapsed={collapsed} setCollapsed={setCollapsed} online={online} unitLabel={unitLabel} version={version} logo={<Logo size={40}/>}
+        collapsed={rail} setCollapsed={setCollapsed} online={online} unitLabel={unitLabel} version={version} logo={<Logo size={40}/>}
         canDiagnose={session.can("diagnostics")} menu={menu} setMenu={setMenu} openSearch={openSearch}
         user={auth.username ? { name: auth.username, role: auth.role ? ROLE_NAMES[auth.role].da : "", initials: initials(auth.username) } : null}
         userMenu={userMenu} appearance={appearanceChoices} appearanceIcon={appearanceIcon}/>}

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.13.0-beta.26
+
+Ændret af Claude AI.
+
+- **Nyt valgfrit udseende: Perle.** Lyst og luftigt med en smal, mørkeblå ikonmenu, hilsen, nøgletal med kurver, en mørk måler "Anlægget lige nu" og rummene som kort med ringe. Findes også i mørkt. Vælges under Udseende; Klassisk og Glas er ikke ændret, og Klassisk er stadig standard.
+- **Rettet: rummets egen CO₂-grænse vises nu.** "Luften i rummene" viste den fælles grænse, også for rum med deres egen. Selve styringen brugte hele tiden den rigtige.
+
 ## 1.13.0-beta.25
 
 Ændret af Claude AI.

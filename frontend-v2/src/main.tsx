@@ -20,6 +20,7 @@ import "./styles/glass/overview.css";
 import "./styles/glass/data.css";
 import "./styles/glass/control.css";
 import "./styles/glass/admin.css";
+import "./styles/pearl.css";
 
 // Temaet sættes før første billede, så baggrund og statuslinje ikke blinker hvidt.
 const root = document.documentElement;
