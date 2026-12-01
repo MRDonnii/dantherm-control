@@ -69,9 +69,10 @@ describe("Udseendet Glas", () => {
     expect(document.querySelector('.gl .sidebar-nav [aria-current="page"]')?.textContent?.trim()).toBe("Overblik");
   });
 
-  it("remembers the collapsed menu and the closed groups", () => {
+  it("starts with closed groups and remembers the collapsed menu and the opened groups", () => {
     localStorage.setItem("hch5-v2-look", "glass");
     shell();
+    expect(document.querySelectorAll(".gl-group:not([data-closed])")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Teknik og drift" }));
     fireEvent.click(screen.getByRole("button", { name: "Fold menu sammen" }));
     cleanup();
@@ -81,7 +82,7 @@ describe("Udseendet Glas", () => {
     // I den smalle bjælke vises alle punkter altid.
     expect(document.querySelector(".gl-group[data-closed]")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Fold menu ud" }));
-    expect(document.querySelectorAll(".gl-group[data-closed]")).toHaveLength(1);
+    expect(document.querySelectorAll(".gl-group:not([data-closed])")).toHaveLength(1);
     expect(localStorage.getItem("hch5-v2-sidebar")).toBe("0");
   });
 

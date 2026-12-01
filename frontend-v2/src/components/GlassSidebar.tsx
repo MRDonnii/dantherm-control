@@ -7,7 +7,7 @@ import { runPullRefresh } from "../lib/pullRefresh";
 import { TablerIcon, type TablerName } from "./TablerIcon";
 import type { NavItem } from "./AppShell";
 
-const GROUPS_KEY = "hch5-v2-glass-groups";
+const GROUPS_KEY = "hch5-v2-glass-open";
 /** Her er der ikke plads til den brede menu: den ligger som smal bjælke og åbnes oven på siden. */
 const NARROW = "(max-width: 900px)";
 const DESKTOP = "(min-width: 48.0625em)";
@@ -37,7 +37,7 @@ function useMedia(query: string): boolean {
   return on;
 }
 
-function readClosed(): string[] {
+function readOpen(): string[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(GROUPS_KEY) ?? "[]");
     return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
@@ -103,7 +103,7 @@ export function GlassSidebar(props: GlassSidebarProps) {
   const desktop = useMedia(DESKTOP);
   const [peek, setPeek] = useState(false);
   const rail = narrow ? !peek : collapsed;
-  const [closed, setClosed] = useState(readClosed);
+  const [opened, setOpened] = useState(readOpen);
   const [tip, setTip] = useState<{ text: string; y: number } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshed, setRefreshed] = useState("");
@@ -114,7 +114,7 @@ export function GlassSidebar(props: GlassSidebarProps) {
   const status = plantStatus(usePlant(desktop), online, updates, props.canDiagnose);
 
   const toggleRail = () => { setTip(null); if (narrow) setPeek(rail); else setCollapsed(!collapsed); };
-  const toggleGroup = (label: string) => setClosed(current => {
+  const toggleGroup = (label: string) => setOpened(current => {
     const next = current.includes(label) ? current.filter(item => item !== label) : [...current, label];
     try { localStorage.setItem(GROUPS_KEY, JSON.stringify(next)); } catch { /* privat tilstand: gælder kun nu */ }
     return next;
@@ -151,7 +151,7 @@ export function GlassSidebar(props: GlassSidebarProps) {
     place(true);
     const list = listRef.current;
     list?.querySelector("[data-active]:not([data-hidden])")?.scrollIntoView?.({ block: "nearest" });
-  }, [path, rail, closed, place, topItems.length, groups.length]);
+  }, [path, rail, opened, place, topItems.length, groups.length]);
 
   useEffect(() => {
     const list = listRef.current;
@@ -238,11 +238,11 @@ export function GlassSidebar(props: GlassSidebarProps) {
             <div className="gl-anchor" aria-hidden="true"><span ref={shapeRef} className="gl-shape" data-move="none"><b/><i/></span></div>
             {topItems.map(item => link(item, false))}
             {groups.map(group => {
-              const isClosed = !rail && closed.includes(group.label);
+              const isClosed = !rail && !opened.includes(group.label);
               const holdsActive = isClosed && group.items.some(item => item[0] === path);
               return <div key={group.label} className="gl-group" data-closed={isClosed ? "" : undefined}>
                 <button type="button" className="gl-head" aria-expanded={!isClosed} aria-hidden={rail || undefined} disabled={rail} data-active={holdsActive ? "" : undefined} onClick={() => toggleGroup(group.label)}>
-                  <span>{group.label}</span>
+                  <i className="gl-ico" aria-hidden="true"><TablerIcon name={group.items[0][2]} size={18} stroke={1.6}/></i><span>{group.label}</span>
                   {isClosed && updates > 0 && group.items.some(item => item[0] === "/updates") && <span className="gl-badge">{updates}</span>}
                   <ChevronDown size={15}/>
                 </button>
