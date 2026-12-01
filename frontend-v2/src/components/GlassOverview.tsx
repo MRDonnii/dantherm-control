@@ -6,7 +6,7 @@ import { requestJson } from "../lib/api";
 import { clean, type Sample } from "../lib/historyData";
 import { fmt, roomAirRows, type RoomAir } from "../lib/roomAir";
 
-/** Toppen af Overblik i udseendet Perle: hilsen, nøgletal, "Anlægget lige nu" og rummene.
+/** Toppen af Overblik i udseendet Glas: hilsen, nøgletal, "Anlægget lige nu" og rummene.
  *  Alle tal kommer fra de samme kilder som resten af siden; mangler en måling, står der en streg. */
 type Data = Record<string, unknown>;
 type Range = "1h" | "6h" | "24h";
@@ -97,7 +97,7 @@ function RoomCard({ room, temperature }: { room: RoomAir; temperature: number | 
   </article>;
 }
 
-export function PearlOverview({ controller, name, live, stale, level, decision, supplyPercent, extractPercent, co2, humidity, supply, outdoor, recovery, target, onSensor }: {
+export function GlassOverview({ controller, name, live, stale, level, decision, supplyPercent, extractPercent, co2, humidity, supply, outdoor, recovery, target, onSensor }: {
   controller: Data; name: string; live: boolean; stale: boolean; level: number | null; decision: string; supplyPercent: number | null; extractPercent: number | null;
   co2: number | null; humidity: number | null; supply: number | null; outdoor: number | null; recovery: number | null; target: number | "off"; onSensor: (key: string) => void;
 }) {
@@ -172,7 +172,7 @@ export function PearlOverview({ controller, name, live, stale, level, decision, 
 }
 
 /** Rummene som kort: hvor tæt hvert rum er på den grænse, der får blæseren op. */
-export function PearlRooms({ controller }: { controller: Data }) {
+export function GlassRooms({ controller }: { controller: Data }) {
   const rooms = roomAirRows(controller);
   const raw = controller.smart_rooms as Record<string, Data> | undefined;
   if (rooms.length === 0) return null;
