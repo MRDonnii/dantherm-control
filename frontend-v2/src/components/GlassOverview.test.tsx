@@ -15,7 +15,7 @@ describe("Glas: Overblik", () => {
     expect(readLook()).toBe("glass");
   });
   it("shows a dash instead of an invented number", async () => {
-    await act(async () => { render(<MemoryRouter><GlassOverview controller={{}} name="" live={false} stale={false} level={null} decision="Afventer" supplyPercent={null} extractPercent={null} co2={null} humidity={null} supply={null} outdoor={null} recovery={null} target="off" onSensor={() => {}}/></MemoryRouter>); });
+    await act(async () => { render(<MemoryRouter><GlassOverview controller={{}} live={false} stale={false} level={null} decision="Afventer" supplyPercent={null} extractPercent={null} co2={null} humidity={null} supply={null} outdoor={null} recovery={null} target="off" onSensor={() => {}}/></MemoryRouter>); });
     expect(screen.getByText("Venter på anlægget")).toBeTruthy();
     expect(screen.getAllByText("—").length).toBeGreaterThan(3);
   });

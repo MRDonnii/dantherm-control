@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { NavLink } from "react-router-dom";
 import { Droplets, Fan, Flame, Leaf, Thermometer, Wind } from "lucide-react";
 import type { ReactNode } from "react";
 import { requestJson } from "../lib/api";
 import { clean, type Sample } from "../lib/historyData";
 import { fmt, roomAirRows, type RoomAir } from "../lib/roomAir";
 
-/** Toppen af Overblik i udseendet Glas: hilsen, nøgletal, "Anlægget lige nu" og rummene.
+/** Toppen af Overblik i udseendet Glas: nøgletal, "Anlægget lige nu" og rummene.
  *  Alle tal kommer fra de samme kilder som resten af siden; mangler en måling, står der en streg. */
 type Data = Record<string, unknown>;
 type Range = "1h" | "6h" | "24h";
@@ -16,10 +15,6 @@ const SUPPLY = "heating_coil_after_temperature";
 const num = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) ? value : null;
 const show = (value: number | null, digits = 0) => value === null ? "—" : value.toLocaleString("da-DK", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const column = (samples: Sample[], key: string) => samples.map(sample => num(sample[key]));
-
-function greeting(hour: number) {
-  return hour < 5 ? "Godnat" : hour < 10 ? "Godmorgen" : hour < 18 ? "Goddag" : "Godaften";
-}
 
 /** Tal, hvor cifrene ruller på plads. Skærmlæsere får det færdige tal. */
 function Rolling({ text }: { text: string }) {
@@ -97,8 +92,8 @@ function RoomCard({ room, temperature }: { room: RoomAir; temperature: number | 
   </article>;
 }
 
-export function GlassOverview({ controller, name, live, stale, level, decision, supplyPercent, extractPercent, co2, humidity, supply, outdoor, recovery, target, onSensor }: {
-  controller: Data; name: string; live: boolean; stale: boolean; level: number | null; decision: string; supplyPercent: number | null; extractPercent: number | null;
+export function GlassOverview({ controller, live, stale, level, decision, supplyPercent, extractPercent, co2, humidity, supply, outdoor, recovery, target, onSensor }: {
+  controller: Data; live: boolean; stale: boolean; level: number | null; decision: string; supplyPercent: number | null; extractPercent: number | null;
   co2: number | null; humidity: number | null; supply: number | null; outdoor: number | null; recovery: number | null; target: number | "off"; onSensor: (key: string) => void;
 }) {
   const [day, setDay] = useState<Sample[]>([]);
@@ -134,7 +129,6 @@ export function GlassOverview({ controller, name, live, stale, level, decision, 
   const average = (key: string, unit: string, digits = 0) => { const value = mean(key); return value === null ? "Intet gennemsnit endnu" : `Døgnets snit ${show(value, digits)}${unit}`; };
   const rooms = roomAirRows(controller);
   const over = rooms.filter(room => room.over).length;
-  const who = name ? name.charAt(0).toLocaleUpperCase("da") + name.slice(1) : "";
   const recoveryNow = num(controller.supply_recovery_percent) ?? recovery;
 
   return <div className="pe">
@@ -142,7 +136,6 @@ export function GlassOverview({ controller, name, live, stale, level, decision, 
       <div className="pe-left">
         <div className="pe-head">
           <span className="pe-pill"><i className={live ? "on" : ""}/>{live ? "Live fra anlægget" : stale ? "Ingen kontakt til anlægget" : "Venter på anlægget"}</span>
-          <h2>{greeting(new Date().getHours())}{who && <>, <em>{who}</em></>}</h2>
           <p>{decision}{rooms.length > 0 && ` · ${over === 0 ? "fin luft i alle rum" : over === 1 ? "1 rum over grænsen" : `${over} rum over grænsen`}`}</p>
         </div>
         <div className="pe-kpis">
@@ -165,7 +158,6 @@ export function GlassOverview({ controller, name, live, stale, level, decision, 
           <div className="pink"><span><Droplets size={13}/>Luftfugtighed</span><strong>{show(humidity)}<small>%</small></strong></div>
           <div className="amber"><span><Flame size={13}/>Eftervarme</span><strong>{show(num(controller.afterheat_power_w))}<small>W</small></strong></div>
         </div>
-        <NavLink to="/history" className="pe-open">Åbn historik</NavLink>
       </section>
     </div>
   </div>;

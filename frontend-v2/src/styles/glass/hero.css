@@ -1,4 +1,4 @@
-/* Glas: toppen af Overblik (hilsen, nøgletal, måler og rum), kursiv i overskrifter og hvidere kort i lyst tema. */
+/* Glas: toppen af Overblik (nøgletal, måler og rum), kursiv i overskrifter og hvidere kort i lyst tema. */
 @font-face { font-family: "Instrument Serif"; font-style: italic; font-weight: 400; font-display: swap; src: url(../fonts/instrument-serif-latin-400-italic.woff2) format("woff2"); }
 
 :root[data-skin="glass"] { --pe-serif: "Instrument Serif", Georgia, serif; }
@@ -31,15 +31,15 @@
 .pe > *, .pe-hero > *, .pe-left > * { min-width: 0; }
 .pe-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .pe-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 400px); gap: 18px; align-items: stretch; }
-.pe-left { display: flex; flex-direction: column; justify-content: space-between; gap: 18px; }
+.pe-left { display: flex; flex-direction: column; gap: 14px; }
 .pe-pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; background: var(--fd-card); border: 1px solid var(--fd-border); font-size: 13px; font-weight: 600; color: var(--bright); }
 .pe-pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--fd-warn); }
 .pe-pill i.on { background: var(--fd-ok); }
-.pe-head h2 { margin: 14px 0 6px; font-size: clamp(34px, 4.1vw, 56px); line-height: 1.04; font-weight: 700; letter-spacing: -.045em; color: var(--bright); overflow-wrap: anywhere; }
+.pe-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 .pe-head p { margin: 0; font-size: 15px; color: var(--dimmed); }
 .pe-card { border: 1px solid var(--fd-border); border-radius: 20px; background: var(--fd-card); box-shadow: var(--fd-shadow); color: var(--text); }
-.pe-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.pe-kpi { display: grid; gap: 10px; padding: 16px 18px; text-align: left; font: inherit; min-width: 0; }
+.pe-kpis { flex: 1 1 auto; display: grid; grid-auto-rows: 1fr; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.pe-kpi { display: grid; grid-template-rows: auto 1fr auto; gap: 10px; padding: 16px 18px; text-align: left; font: inherit; min-width: 0; }
 button.pe-kpi { cursor: pointer; transition: translate .16s ease; }
 button.pe-kpi:hover { translate: 0 -2px; }
 .pe-kpi-head { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; color: var(--text); }
@@ -83,8 +83,6 @@ button.pe-kpi:hover { translate: 0 -2px; }
 .pe-vitals span { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #c9d2f7; }
 .pe-vitals strong { font-size: 23px; line-height: 1.2; font-weight: 650; letter-spacing: -.02em; color: var(--c); font-variant-numeric: tabular-nums; }
 .pe-vitals small { margin-left: 4px; font-size: 13px; font-weight: 500; }
-.pe-open { display: grid; place-items: center; min-height: 40px; border-radius: 12px; background: rgb(255 255 255 / 10%); color: #fff; font-size: 14px; font-weight: 600; text-decoration: none; }
-.pe-open:hover { background: rgb(255 255 255 / 17%); }
 
 /* Rummene */
 .pe-rooms { display: block; margin: 22px 0 18px; }
@@ -116,7 +114,7 @@ button.pe-kpi:hover { translate: 0 -2px; }
 @container pe (min-width: 560px) and (max-width: 840px) { .pe-vitals { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @container pe (max-width: 520px) {
   .pe-kpis { gap: 10px; } .pe-kpi { padding: 13px 13px; gap: 8px; } .pe-kpi strong { font-size: 26px; } .pe-kpi-row { flex-wrap: wrap; } .pe-kpi-spark { flex-basis: 100%; }
-  .pe-head h2 { font-size: 38px; }
+  .pe-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 }
 @media (prefers-reduced-motion: reduce) { .pe *, .pe *::before { animation: none !important; transition: none !important; } }
 :root[data-theme="dark"] .pe-vitals > div { background: rgb(255 255 255 / 7%); }

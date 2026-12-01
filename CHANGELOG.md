@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.13.0-beta.28
+
+Ændret af Claude AI.
+
+- **Udseendet Glas: hilsenen er fjernet.** Nøgletal og måleren står nu øverst på forsiden, så anlægget kommer højere op på skærmen. Klassisk er ikke ændret.
+
 ## 1.13.0-beta.27
 
 Ændret af Claude AI.

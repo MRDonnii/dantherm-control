@@ -325,7 +325,7 @@ export function OverviewPage() {
 
   return (
     <section className={`dashboard-overview page-enter${skin === "aurora" ? " with-side" : ""}`}>
-      {look === "glass" && <GlassOverview controller={controller} name={session.auth.username ?? ""} live={online && !unitStale} stale={unitStale}
+      {look === "glass" && <GlassOverview controller={controller} live={online && !unitStale} stale={unitStale}
         level={standbyActive ? null : level} decision={standbyActive ? "Anlægget er slukket" : decision.title} supplyPercent={unitStale ? null : supplyPercent} extractPercent={unitStale ? null : extractPercent}
         co2={co2} humidity={humidity} supply={afterHeater} outdoor={outdoor} recovery={recovery} target={committedAfterheat} onSensor={setActiveSensor}/>}
       <div className="ov-layout">
