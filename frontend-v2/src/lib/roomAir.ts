@@ -55,7 +55,7 @@ export function roomAirRows(state: Record<string, unknown>): RoomAir[] {
       if (value === null || limit === null || limit <= 0) return;
       rows.push({ metric, label: LABELS[metric][0], unit: LABELS[metric][1], value, limit, share: value / limit });
     };
-    add("co2", num(raw.co2), co2Limit);
+    add("co2", num(raw.co2), num(raw.co2_limit) ?? co2Limit);
     add("humidity", num(raw.humidity), num(raw.rh_setpoint) ?? (isBathroom(name, raw) ? bathroomRh : rhLimit));
     add("pm25", num(raw.pm25), ignored.includes(name) ? null : pmLimit);
     if (rows.length === 0) continue;

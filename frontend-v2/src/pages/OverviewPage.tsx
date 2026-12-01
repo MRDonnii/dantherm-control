@@ -18,7 +18,8 @@ import { bypassTravel, formatRemaining } from "../lib/bypass";
 import { useTopbarNotice } from "../lib/topbar-notice";
 import { LEVEL_NAMES, MAX_LEVEL_HOURS, levelList, stepCount } from "../lib/fanSteps";
 import { OverviewSide } from "../components/OverviewSide";
-import { useSkin } from "../lib/appearance";
+import { useLook, useSkin } from "../lib/appearance";
+import { PearlOverview, PearlRooms } from "../components/PearlOverview";
 import "../styles/overview.css";
 import { usePullRefresh } from "../lib/pullRefresh";
 
@@ -116,6 +117,7 @@ function FunctionTile({ active, icon, tone, label, state, hint, children }: { ac
 export function OverviewPage() {
   const session = useSession();
   const skin = useSkin();
+  const look = useLook();
   const [unit, setUnit] = useState<Data>({});
   const [controller, setController] = useState<Data>({});
   const [csrf, setCsrf] = useState("");
@@ -323,6 +325,9 @@ export function OverviewPage() {
 
   return (
     <section className={`dashboard-overview page-enter${skin === "aurora" ? " with-side" : ""}`}>
+      {look === "pearl" && <PearlOverview controller={controller} name={session.auth.username ?? ""} live={online && !unitStale} stale={unitStale}
+        level={standbyActive ? null : level} decision={standbyActive ? "Anlægget er slukket" : decision.title} supplyPercent={unitStale ? null : supplyPercent} extractPercent={unitStale ? null : extractPercent}
+        co2={co2} humidity={humidity} supply={afterHeater} outdoor={outdoor} recovery={recovery} target={committedAfterheat} onSensor={setActiveSensor}/>}
       <div className="ov-layout">
       {/* Dantherm Live-kortet er forsidens hovedelement; i Aurora står en oversigtskolonne til højre. */}
       <div className="ov-card ovx">
@@ -473,6 +478,7 @@ export function OverviewPage() {
       {skin === "aurora" && <OverviewSide controller={controller} busHealthy={busHealthy} haLabel={haInfo.label} haDetail={haInfo.detail} haTone={haInfo.tone}
         haVisible={haLink.state !== null && (haLink.state !== "never" || haLink.required)} canConfigure={canConfigure}/>}
       </div>
+      {look === "pearl" && <PearlRooms controller={controller}/>}
       {standbyDialog && createPortal(<div className="sensor-history-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setStandbyDialog(false); }}>
         <section className="standby-dialog surface" role="dialog" aria-modal="true" aria-labelledby="standby-dialog-title">
           <div className="sensor-history-heading"><div><span className="eyebrow">VENTILATION</span><h2 id="standby-dialog-title">{standbyActive ? "Anlægget er slukket" : "Sluk anlægget"}</h2></div><button type="button" aria-label="Luk" onClick={() => setStandbyDialog(false)}><X size={20}/></button></div>

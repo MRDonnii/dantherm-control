@@ -12,3 +12,8 @@ as documented by the Tvalley71/dantherm Home Assistant integration:
 
 No source files were copied; the map was re-implemented with the Python
 standard library.
+
+The web interface bundles the typeface Instrument Serif (italic, Latin subset)
+by the Instrument Serif Project Authors, licensed under the SIL Open Font
+License 1.1 (https://openfontlicense.org).
+  https://github.com/Instrument/instrument-serif
