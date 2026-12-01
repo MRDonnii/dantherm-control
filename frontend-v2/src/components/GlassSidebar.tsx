@@ -235,7 +235,7 @@ export function GlassSidebar(props: GlassSidebarProps) {
         </div>
         <div className="gl-scroll" onScroll={hideTip} onPointerMove={magnify} onPointerLeave={settle}>
           <nav ref={listRef} className="gl-list sidebar-nav" aria-label="Sider">
-            <div className="gl-anchor" aria-hidden="true"><span ref={shapeRef} className="gl-shape" data-move="none"><i/></span></div>
+            <div className="gl-anchor" aria-hidden="true"><span ref={shapeRef} className="gl-shape" data-move="none"><b/><i/></span></div>
             {topItems.map(item => link(item, false))}
             {groups.map(group => {
               const isClosed = !rail && closed.includes(group.label);

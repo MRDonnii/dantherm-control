@@ -55,10 +55,10 @@
 .gl-round:hover { background: var(--gl-pill-hover); }
 
 /* ---------- Den hvide skinne ---------- */
-.gl-strip { position: absolute; z-index: 1; top: 6px; right: 6px; bottom: 6px; width: var(--gl-strip); border-radius: 30px; background: var(--gl-white); color: var(--gl-ink); overflow: hidden;
+.gl-strip { position: absolute; z-index: 1; top: 6px; right: 6px; bottom: 6px; width: var(--gl-strip); border-radius: 30px; background: linear-gradient(90deg, var(--gl-white) 26%, #5d677c 64%, #4a5365 84%, #343b4a); box-shadow: inset -1px 0 1px rgb(0 0 0 / 35%), inset 0 1px 0 rgb(255 255 255 / 26%), inset 0 -2px 3px rgb(0 0 0 / 34%); color: var(--gl-ink); overflow: hidden;
   display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 8px 0 20px; transition: opacity .2s ease .1s, transform .36s var(--gl-ease-out); }
 .gl[data-rail] .gl-strip { opacity: 0; visibility: hidden; transform: scaleX(.2); transform-origin: right; transition: opacity .1s ease, transform .36s var(--gl-ease-out), visibility 0s .2s; }
-.gl-quick { width: 44px; height: 44px; max-width: calc(100% - 4px); display: grid; place-items: center; padding: 0; border: 0; border-radius: 16px; background: linear-gradient(160deg, var(--gl-accent-a), var(--gl-accent-b)); color: #fff; box-shadow: 0 8px 16px -6px var(--gl-accent-glow), inset 0 1px 0 rgb(255 255 255 / 30%); transition: filter .16s ease; }
+.gl-quick { width: min(44px, 100% - 4px); height: auto; aspect-ratio: 1; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: radial-gradient(circle at 34% 24%, #86b1ff, var(--gl-accent-a) 34%, var(--gl-accent-b) 82%); color: #fff; box-shadow: 0 8px 16px -6px var(--gl-accent-glow), inset 0 1px 0 rgb(255 255 255 / 30%); transition: filter .16s ease; }
 .gl-quick:hover { filter: brightness(1.1); }
 .gl .gl-quick:focus-visible { outline-color: var(--gl-ink); }
 .gl-quick[data-busy] svg { animation: gl-turn .6s var(--gl-ease-out) 1; }
@@ -124,9 +124,12 @@
 .gl-group[data-closed] .gl-fold { grid-template-rows: 0fr; }
 .gl-group[data-closed] .gl-fold > div { visibility: hidden; transition: visibility 0s .3s; }
 
-/* ---------- Den hvide form: pille til venstre, hule hjørner ind i skinnen ---------- */
+/* ---------- Den grå form: pille til venstre, hule hjørner ind i skinnen ---------- */
 .gl-anchor { position: absolute; top: 0; left: var(--gl-pad); right: 0; height: 0; }
-.gl-shape { position: absolute; left: 0; right: 0; border-radius: 22px 0 0 22px; background: var(--gl-white); scale: var(--gl-m, 1); transition: scale .14s ease-out, right .36s var(--gl-ease-out), border-radius .3s ease; }
+.gl-shape { position: absolute; left: 0; right: 0; border-radius: 22px 0 0 22px; background: var(--gl-white); scale: var(--gl-m, 1); filter: drop-shadow(0 5px 6px rgb(0 0 0 / 38%)); transition: scale .14s ease-out, right .36s var(--gl-ease-out), border-radius .3s ease; }
+/* Lys foroven og skygge forneden, så formen ser hvælvet ud. Toner ud mod skinnen, så overgangen er glat. */
+.gl-shape > b { position: absolute; inset: 0; border-radius: inherit; background: var(--gl-gloss3d); box-shadow: var(--gl-bevel); -webkit-mask-image: linear-gradient(90deg, #000 52%, transparent 94%); mask-image: linear-gradient(90deg, #000 52%, transparent 94%); }
+.gl[data-rail] .gl-shape > b { -webkit-mask-image: none; mask-image: none; }
 .gl-shape[hidden] { display: none; }
 /* Kanten i bevægelsens retning løber lidt forrest, den anden kommer fjedrende efter. */
 .gl-shape[data-move="down"] { transition: bottom .36s var(--gl-spring), top .44s var(--gl-spring), scale .14s ease-out, right .36s var(--gl-ease-out), border-radius .3s ease; }
@@ -135,7 +138,7 @@
 .gl-shape::before { bottom: 100%; background: radial-gradient(circle at 0 0, transparent 21.6px, var(--gl-white) 22.2px); }
 .gl-shape::after { top: 100%; background: radial-gradient(circle at 0 100%, transparent 21.6px, var(--gl-white) 22.2px); }
 .gl-shape > i { position: absolute; left: -10px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: #fff; opacity: 0; transition: opacity .2s; }
-.gl[data-rail] .gl-shape { right: calc(100% - 44px); border-radius: 22px; box-shadow: 0 6px 18px -4px rgb(0 0 0 / 45%); }
+.gl[data-rail] .gl-shape { right: calc(100% - 44px); border-radius: 22px; }
 .gl[data-rail] .gl-shape::before, .gl[data-rail] .gl-shape::after { opacity: 0; transition-delay: 0s; transition-duration: .05s; }
 .gl[data-rail] .gl-shape > i { opacity: 1; }
 
@@ -200,7 +203,7 @@
   :root[data-skin="glass"] .fd-tabbar { left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); bottom: calc(8px + env(safe-area-inset-bottom)); padding: 6px; border: 1px solid var(--gl-panel-edge); border-radius: 30px; background: var(--gl-bar);
     box-shadow: var(--gl-panel-shadow), inset 0 1px 0 rgb(255 255 255 / 26%); -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3); }
   :root[data-skin="glass"] .fd-tabbar :is(a, button) { min-width: 0; min-height: 48px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px 2px; border: 0; border-radius: 24px; background: transparent; color: rgb(255 255 255 / 92%); font: 500 11px/1.25 var(--font); transition: background .2s ease; }
-  :root[data-skin="glass"] .fd-tabbar [data-active] { background: var(--gl-white); color: var(--gl-ink); font-weight: 650; }
+  :root[data-skin="glass"] .fd-tabbar [data-active] { background: var(--gl-gloss3d), var(--gl-white); box-shadow: 0 4px 10px -3px rgb(0 0 0 / 45%), var(--gl-bevel); color: var(--gl-ink); font-weight: 650; }
   :root[data-skin="glass"] .fd-tabbar svg { color: inherit; }
   :root[data-skin="glass"] .fd-tabbar [data-active] svg { color: var(--gl-active-ico); }
   :root[data-skin="glass"] .fd-tabbar b[data-red] { background: var(--gl-amber); color: #2b1600; }
@@ -212,7 +215,7 @@
   :root[data-skin="glass"][data-theme] .fd-sheet[data-open] { --text: #fff; --bright: #fff; --dimmed: var(--gl-soft); --menu-hover: rgb(255 255 255 / 12%); --menu-bd: rgb(255 255 255 / 18%); --primary: #fff; --red-t: #ffb3b3; color: #fff; background: var(--gl-sheet); padding-bottom: calc(104px + env(safe-area-inset-bottom)); -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px); animation: gl-sheet var(--gl-t, .28s) var(--gl-ease-out); }
   @keyframes gl-sheet { from { opacity: 0; translate: 0 18px; } }
   :root[data-skin="glass"] .fd-sheet .fd-nav { min-height: 48px; margin-bottom: 5px; padding: 0 16px; border: 1px solid var(--gl-pill-edge); border-radius: 24px; background: var(--gl-pill); color: #fff; box-shadow: inset 0 1px 0 rgb(255 255 255 / 13%); width: 100%; font-family: inherit; text-align: left; }
-  :root[data-skin="glass"] .fd-sheet .fd-nav[data-active] { background: var(--gl-white); color: var(--gl-ink); border-color: transparent; }
+  :root[data-skin="glass"] .fd-sheet .fd-nav[data-active] { background: var(--gl-gloss3d), var(--gl-white); box-shadow: 0 5px 12px -4px rgb(0 0 0 / 45%), var(--gl-bevel); color: var(--gl-ink); border-color: transparent; }
   :root[data-skin="glass"] .fd-sheet .fd-nav[data-active] svg { color: var(--gl-active-ico); }
   :root[data-skin="glass"] .fd-sheet .fd-nav-danger { color: #ffb9b9; }
   :root[data-skin="glass"] .fd-sheet .fd-group { margin: 14px 4px 8px; color: var(--gl-soft); font-size: 12px; font-weight: 650; letter-spacing: .07em; }
