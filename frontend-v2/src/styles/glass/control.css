@@ -58,7 +58,7 @@
 :root[data-skin="glass"][data-theme] .fd-main .settings-nav .settings-nav-link strong { color: var(--text); }
 :root[data-skin="glass"][data-theme] .fd-main .settings-nav button:not([aria-current]) small, :root[data-skin="glass"][data-theme] .fd-main .settings-nav-link small { color: var(--dimmed); }
 :root[data-skin="glass"][data-theme] .settings-nav button svg, :root[data-skin="glass"][data-theme] .settings-nav-link > svg { color: var(--primary); }
-:root[data-skin="glass"][data-theme] .fd-main .settings-nav button[aria-current="page"] svg { color: var(--gl-accent-b, var(--primary)); }
+:root[data-skin="glass"][data-theme] .fd-main .settings-nav button[aria-current="page"] svg { color: var(--gl-sel-accent); }
 :root[data-skin="glass"][data-theme] .settings-field-help { color: var(--dimmed); }
 :root[data-skin="glass"][data-theme] .settings-grid label { color: var(--text); }
 /* Enhed i feltet: hører til 40 px-feltet, uanset hvor mange linjer teksten over har */
