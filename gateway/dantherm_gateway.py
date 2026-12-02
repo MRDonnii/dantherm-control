@@ -2995,6 +2995,7 @@ class Gateway:
                 proxy.stop()
             if dashboard is not None:
                 dashboard.stop()
+            self.controller.save_afterheat_store()
             transport.close()
             if ser is not None:
                 ser.close()
@@ -3194,6 +3195,9 @@ class Gateway:
                     tcp_mirror.stop()
                 if dashboard is not None:
                     dashboard.stop()
+                save_store = getattr(self.controller, "save_afterheat_store", None)
+                if save_store is not None:
+                    save_store()
         if self.mqtt_enabled:
             self.client.publish(f"{self.prefix}/availability", "offline", retain=True)
             self.client.loop_stop()

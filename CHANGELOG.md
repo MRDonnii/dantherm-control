@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.13.0-beta.29
+
+Ændret af Claude AI.
+
+- **Rettet: "Eftervarme energi i dag" faldt efter en genstart.** Dagens tal blev kun gemt hvert 10. minut, så en opdatering eller genstart kunne hente et lidt ældre tal frem, og Home Assistant så tælleren falde (fx 1,77 → 1,754 kWh). Nu gemmes tallet også, når Pi'en stopper, så det kun stiger inden for døgnet. Styringen af eftervarme og ventilation er ikke ændret.
+
 ## 1.13.0-beta.28
 
 Ændret af Claude AI.

@@ -2179,6 +2179,24 @@ class ControllerRuntime:
             self.diagnostics.save()
         except OSError:
             LOG.exception("Unable to persist diagnostics on shutdown")
+        self.save_afterheat_store()
+
+    def save_afterheat_store(self) -> None:
+        """Save the afterheat store (and today's afterheat kWh) on stop.
+
+        It is otherwise saved every 10 min, so a restart brought back an older
+        energy_today_kwh and Home Assistant saw the day's total drop (Claude AI,
+        2026-12-02). The gateway calls it again once the web server has stopped,
+        so the last total Home Assistant read is the one saved.
+        """
+        pilot = getattr(self.engine, "afterheat_pilot", None)
+        control = getattr(pilot, "control", None)
+        if control is None:
+            return
+        try:
+            control.save(time.time(), force=True)
+        except Exception:  # noqa: BLE001 - shutdown must finish
+            LOG.exception("Unable to persist the afterheat store on shutdown")
 
     def update_diagnostics(self, now: float | None = None) -> dict[str, object]:
         """Feed the diagnostics with the current snapshot and the raw unit temperatures."""

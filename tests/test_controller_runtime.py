@@ -299,3 +299,24 @@ class ExtractDuctLossCorrectionTests(unittest.TestCase):
         self.assertEqual(snapshot["extract_rooms_temperature"], 22.4)
         self.assertEqual(snapshot["extract_duct_loss_k"], 1.7)
         self.assertEqual(snapshot["extract_duct_loss_percent"], 13.7)
+
+
+class AfterheatEnergyOnStopTests(unittest.TestCase):
+    """A restart must not bring back an older afterheat energy_today_kwh (Claude AI, 2026-12-02)."""
+
+    def test_stop_saves_todays_afterheat_energy(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        path = Path(temp.name) / "controller.json"
+        runtime = ControllerRuntime(gateway_state={}, hardware=HardwareAdapter(), state_path=path)
+        control = runtime.engine.afterheat_pilot.control
+        now = time.time()
+        control.save(now, force=True)  # the last periodic save: nothing yet today
+        telemetry = control.telemetry
+        for minute in range(7):  # 6 min at 1 kW = 0.1 kWh, after that save
+            telemetry.add_power(now + 60.0 * minute, 1000.0)
+        before = telemetry.energy_today(now + 360.0)
+        self.assertAlmostEqual(before, 0.1, places=3)
+        runtime.save_afterheat_store()
+        again = ControllerRuntime(gateway_state={}, hardware=HardwareAdapter(), state_path=path)
+        self.assertEqual(again.engine.afterheat_pilot.control.telemetry.energy_today(now + 360.0), before)
