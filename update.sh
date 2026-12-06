@@ -288,7 +288,7 @@ PY
 [[ $(sha256sum "${env_file}" | awk '{print $1}') == "${env_before}" ]] || { echo "Persistent environment changed during update." >&2; false; }
 if [[ -n ${auth_before} ]]; then
   [[ -f ${auth_file} ]] || { echo "WebUI owner store disappeared during update." >&2; false; }
-  [[ $(sha256sum "${auth_file}" | awk '{print $1}') == "${auth_before}" ]] || { echo "WebUI owner store changed during update." >&2; false; }
+  [[ $(auth_fingerprint "${auth_file}") == "${auth_before}" ]] || { echo "WebUI owner store changed during update." >&2; false; }
 fi
 
 echo "[6/6] Restarting once and performing live health validation..."

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.13.0-beta.32
+
+Ændret af Antigravity.
+
+- **Rettet: begge brugerfil-tjek i `update.sh` bruger nu det normaliserede fingeraftryk.** Også tjekket før genstart bruger nu `auth_fingerprint` (uden `last_login`), så opdateringen gennemføres rent med aktivt Kontrolrum-SSO.
+
 ## 1.13.0-beta.31
 
 Ændret af Antigravity.
