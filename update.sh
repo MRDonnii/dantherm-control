@@ -25,6 +25,7 @@ required_source=(
   gateway/event_log.py
   gateway/balancing_store.py
   gateway/webui/index.html
+  gateway/webui/classic.html
   gateway/webui/controller.html
   gateway/webui/login.html
   systemd/dantherm-webui-gateway.service
@@ -168,7 +169,7 @@ fi
 config_before=$(sha256sum "${config}" | awk '{print $1}')
 env_before=$(sha256sum "${env_file}" | awk '{print $1}')
 
-required_assets=(index.html controller.html login.html dashboard.js controller.js smartcontrol.js theme.css dashboard.css)
+required_assets=(index.html classic.html controller.html login.html dashboard.js controller.js smartcontrol.js theme.css dashboard.css)
 for asset in "${required_assets[@]}"; do
   [[ -s ${stage}/webui/${asset} ]] || { echo "Staged WebUI asset missing/empty: ${asset}" >&2; exit 2; }
 done
@@ -414,17 +415,17 @@ python3 - "${app}/webui" "${source_dir}/gateway/webui" "${backup}/app-code.tar.g
 import re, sys, tarfile
 from pathlib import Path
 live, source, archive = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
-pattern = re.compile(rb"v2-[A-Za-z0-9_-]+\.[A-Za-z0-9]+")
+pattern = re.compile(rb"v[23]-[A-Za-z0-9_-]+\.[A-Za-z0-9]+")
 keep = {p.name for p in source.iterdir() if p.is_file()}
 previous = {}
 with tarfile.open(archive, "r:gz") as tar:
     for member in tar.getmembers():
         name = member.name.lstrip("./")
         if member.isfile() and name.startswith("webui/") and "/" not in name[6:]:
-            if name[6:] == "index.html" or name[6:].startswith("v2-"):
+            if name[6:] in ("index.html", "classic.html") or name[6:].startswith(("v2-", "v3-")):
                 handle = tar.extractfile(member)
                 previous[name[6:]] = handle.read() if handle else b""
-todo = ["index.html"]
+todo = ["index.html", "classic.html"]
 while todo:
     name = todo.pop()
     for found in pattern.findall(previous.get(name, b"")):
@@ -433,7 +434,7 @@ while todo:
             keep.add(found)
             todo.append(found)
 removed = 0
-for path in live.glob("v2-*"):
+for path in list(live.glob("v2-*")) + list(live.glob("v3-*")):
     if path.is_file() and path.name not in keep:
         path.unlink()
         removed += 1

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.14.0-beta.1
+
+Ændret af Antigravity.
+
+- **Nyt Dantherm Control Studio-interface (`frontend-v3`) i både mørkt og lyst tema.** Et komplet nybygget, overskueligt og hurtigt hovedinterface med:
+  - **Interaktivt HCH 5 + HAC 1-tværsnit:** levende luftstrømme, bevægelig bypass-klap, blæserhjul, eftervarmeflade og 1-Wire-vandkreds – med klikbare zoner, der åbner en slide-over inspektør med live-detaljer og forklaringer.
+  - **Direkte styringsdock & rum-ringe:** taktilt valg af Auto og trin 1–6, eftervarme-termostat med frostlås-sikring, hurtig-tilstande (Quick Boost, Pejs, Køl, Bål i haven, Standby, Ferie) samt komfortringe for alle rum.
+  - **Synkroniserede historikgrafer & beslutningstidslinje:** fire interaktive kurvepaneler med fælles markør samt tidslinjen *"Hvorfor skiftede anlægget?"* i almindeligt sprog.
+  - **Visuel ugeplan & opdelt Komfort / Tekniker-visning:** hverdagens få vigtige valg adskilt fra tekniker- og indreguleringsparametre, med diff-baseret gemmebjælke der kun sender ændrede felter.
+  - **Hurtigt `/api/live`-endpoint med ETag (`304 Not Modified`)** for lavere belastning på Raspberry Pi'en.
+- **Det tidligere Klassisk v2-interface er fuldt bevaret** og kan altid åbnes direkte fra menuen eller på `/classic` (`/v2`).
+
 ## 1.13.0-beta.32
 
 Ændret af Antigravity.

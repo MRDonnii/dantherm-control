@@ -1,0 +1,266 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  CalendarClock,
+  Cpu,
+  History,
+  Layers,
+  LayoutDashboard,
+  LogOut,
+  Monitor,
+  Moon,
+  RefreshCw,
+  SlidersHorizontal,
+  Snowflake,
+  Sun,
+  Wind,
+} from "lucide-react";
+import { applyTheme, fetchLive, postJson, readThemeChoice } from "./api";
+import { fmtInt, fmtTemp, num, str, type AlarmItem, type AuthState, type Dict, type ThemeChoice, type ViewId } from "./types";
+import { OverviewView } from "./views/OverviewView";
+import { HistoryView } from "./views/HistoryView";
+import { ScheduleView } from "./views/ScheduleView";
+import { SettingsView } from "./views/SettingsView";
+import { SystemView } from "./views/SystemView";
+
+function viewFromHash(): ViewId {
+  const h = window.location.hash.replace(/^#\/?/, "").split("?")[0];
+  if (h === "history" || h === "schedule" || h === "settings" || h === "system") return h;
+  return "overview";
+}
+
+export function App() {
+  const [view, setView] = useState<ViewId>(viewFromHash);
+  const [theme, setTheme] = useState<ThemeChoice>(readThemeChoice);
+  const [unit, setUnit] = useState<Dict>({});
+  const [controller, setController] = useState<Dict>({});
+  const [auth, setAuth] = useState<AuthState>({});
+  const [online, setOnline] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => {
+    applyTheme(theme);
+    if (theme !== "system") return;
+    const mq = window.matchMedia?.("(prefers-color-scheme: light)");
+    const listener = () => applyTheme("system");
+    mq?.addEventListener?.("change", listener);
+    return () => mq?.removeEventListener?.("change", listener);
+  }, [theme]);
+
+  useEffect(() => {
+    const onHash = () => setView(viewFromHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  const navigate = useCallback((next: ViewId) => {
+    window.location.hash = next === "overview" ? "" : `#/${next}`;
+    setView(next);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  const sync = useCallback(async (manual = false) => {
+    if (manual) setRefreshing(true);
+    try {
+      const data = await fetchLive();
+      setUnit(data.unit ?? {});
+      setController(data.controller ?? {});
+      setAuth(data.auth ?? {});
+      setOnline(true);
+      setLoaded(true);
+    } catch {
+      setOnline(false);
+    } finally {
+      if (manual) setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void sync();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") void sync();
+    }, 2500);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void sync();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [sync]);
+
+  const handleUpdated = useCallback(
+    (nextController?: Dict) => {
+      if (nextController && typeof nextController === "object") {
+        setController(prev => ({ ...prev, ...nextController }));
+      }
+      void sync();
+    },
+    [sync],
+  );
+
+  const handleLogout = async () => {
+    try {
+      await postJson("/api/auth/logout", {}, auth.csrf);
+    } catch {
+      // ignore
+    }
+    window.location.assign("/login");
+  };
+
+  const alarms = (Array.isArray(controller.diagnostics_alarms) ? controller.diagnostics_alarms : []) as AlarmItem[];
+  const rs485Ok = controller.rs485_healthy !== false;
+  const outdoor = num(controller.outdoor_temperature) ?? num(unit.outdoor_temp);
+  const supply = num(controller.actual_supply_air_temperature) ?? num(unit.heating_coil_after_temperature) ?? num(unit.supply_temp);
+  const level = num(controller.effective_level);
+  const frostLocked = controller.frost_lock_active === true;
+  const dryActive = controller.dry_protection_active === true || controller.dry_release_active === true;
+  const decisionText = str(
+    controller.effective_reason,
+    loaded ? "Overvåger luftkvalitet og temperaturer" : "Forbinder til ventilationsanlægget…",
+  );
+
+  const navItems: { id: ViewId; label: string; icon: typeof LayoutDashboard; badge?: number }[] = [
+    { id: "overview", label: "Overblik", icon: LayoutDashboard },
+    { id: "history", label: "Historik & Tidslinje", icon: History },
+    { id: "schedule", label: "Ugeplan & Rutiner", icon: CalendarClock },
+    { id: "settings", label: "Komfort & Teknik", icon: SlidersHorizontal },
+    { id: "system", label: "Sundhed & System", icon: Cpu, badge: alarms.length || undefined },
+  ];
+
+  return (
+    <div className="studio-shell">
+      <aside className="studio-rail" aria-label="Hovedmenu">
+        <div className="brand-block">
+          <div className="brand-logo" aria-hidden="true">
+            <Wind size={20} />
+          </div>
+          <div className="brand-title">
+            <strong>Dantherm Control</strong>
+            <span>HCH 5 · HAC 1 Studio</span>
+          </div>
+        </div>
+
+        <nav className="rail-nav">
+          {navItems.map(item => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`rail-btn${view === item.id ? " active" : ""}`}
+                onClick={() => navigate(item.id)}
+              >
+                <Icon size={18} />
+                <span>{item.label}</span>
+                {item.badge && <span className="rail-badge">{item.badge}</span>}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="rail-footer">
+          <div className="theme-seg" role="group" aria-label="Vælg tema">
+            <button type="button" className={theme === "light" ? "active" : ""} onClick={() => setTheme("light")} title="Lyst tema">
+              <Sun size={13} /> Lys
+            </button>
+            <button type="button" className={theme === "dark" ? "active" : ""} onClick={() => setTheme("dark")} title="Mørkt tema">
+              <Moon size={13} /> Mørk
+            </button>
+            <button type="button" className={theme === "system" ? "active" : ""} onClick={() => setTheme("system")} title="Følg enhed">
+              <Monitor size={13} /> Auto
+            </button>
+          </div>
+
+          <a className="rail-btn" href="/classic" title="Skift til det tidligere Klassisk v2-interface">
+            <Layers size={16} />
+            <span>Klassisk WebUI (v2)</span>
+          </a>
+
+          {auth.enabled && auth.username && (
+            <button type="button" className="rail-btn" onClick={() => void handleLogout()}>
+              <LogOut size={16} />
+              <span>Log ud ({auth.username})</span>
+            </button>
+          )}
+        </div>
+      </aside>
+
+      <main className="studio-main">
+        <header className="studio-topbar">
+          <div className="status-hero">
+            <span className={`live-pill${!online || !rs485Ok ? " warn" : ""}`}>
+              <span className="live-dot" />
+              {!online ? "Forbinder…" : rs485Ok ? "Live · RS485" : "Tjek RS485"}
+            </span>
+            <span style={{ fontSize: "0.9rem", fontWeight: 540 }}>
+              {level !== null && <strong className="tabular">Trin {fmtInt(level)} · </strong>}
+              <span style={{ color: "var(--text-secondary)" }}>{decisionText}</span>
+            </span>
+          </div>
+
+          <div className="topbar-chips">
+            {outdoor !== null && (
+              <span className="chip">
+                Ude <strong>{fmtTemp(outdoor)}</strong>
+              </span>
+            )}
+            {supply !== null && (
+              <span className="chip">
+                Indblæsning <strong>{fmtTemp(supply)}</strong>
+              </span>
+            )}
+            {frostLocked && (
+              <span className="chip frost" title={str(controller.frost_lock_reason, "Vandfladen beskyttes mod frost")}>
+                <Snowflake size={14} /> Frostlås aktiv
+              </span>
+            )}
+            {dryActive && (
+              <span className="chip amber" title={str(controller.dry_reason)}>
+                <Activity size={14} /> Fugtbeskyttelse
+              </span>
+            )}
+            {alarms.length > 0 && (
+              <button type="button" className="chip amber" style={{ cursor: "pointer" }} onClick={() => navigate("system")}>
+                <AlertTriangle size={14} /> {alarms.length} {alarms.length === 1 ? "advarsel" : "advarsler"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ padding: "6px 10px", borderRadius: "999px" }}
+              onClick={() => void sync(true)}
+              title="Opdatér nu"
+              aria-label="Opdatér nu"
+            >
+              <RefreshCw size={14} className={refreshing ? "spin" : ""} />
+            </button>
+          </div>
+        </header>
+
+        {view === "overview" && (
+          <OverviewView unit={unit} controller={controller} csrf={auth.csrf} onUpdated={handleUpdated} onNavigate={navigate} />
+        )}
+        {view === "history" && <HistoryView controller={controller} />}
+        {view === "schedule" && <ScheduleView controller={controller} csrf={auth.csrf} onUpdated={handleUpdated} />}
+        {view === "settings" && <SettingsView controller={controller} csrf={auth.csrf} onUpdated={handleUpdated} />}
+        {view === "system" && <SystemView unit={unit} controller={controller} csrf={auth.csrf} />}
+      </main>
+
+      <nav className="mobile-dock" aria-label="Mobilmenu">
+        {navItems.map(item => {
+          const Icon = item.icon;
+          return (
+            <button key={item.id} type="button" className={view === item.id ? "active" : ""} onClick={() => navigate(item.id)}>
+              <Icon size={19} />
+              <span>{item.label.split(" ")[0]}</span>
+            </button>
+          );
+        })}
+      </nav>
+    </div>
+  );
+}

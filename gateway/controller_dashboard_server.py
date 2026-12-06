@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import hmac
 import json
 import logging
@@ -69,7 +70,7 @@ CONTROLLER_ASSETS = {
 
 
 # Vite names these after their content, so a browser may keep them for good.
-IMMUTABLE_ASSET = re.compile(r"^/assets/v2-[A-Za-z0-9_-]+\.(?:js|css)$")
+IMMUTABLE_ASSET = re.compile(r"^/assets/v[23]-[A-Za-z0-9_-]+\.(?:js|css|woff2)$")
 COMPRESSIBLE_TYPES = ("application/json", "text/", "image/svg+xml")
 # Left out of /api/controller/state?compact=1. The History page and the
 # legacy controller page ask for the full answer.
@@ -449,6 +450,8 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
 
                 if parsed.path in ("/", "/index.html"):
                     self._file(dashboard.web_root / "index.html", "text/html; charset=utf-8")
+                elif parsed.path in ("/classic", "/classic.html", "/v2"):
+                    self._file(dashboard.web_root / "classic.html", "text/html; charset=utf-8")
                 elif parsed.path in ("/controller", "/controller.html"):
                     if self._require("configure") is not None:
                         self._file(dashboard.web_root / "controller.html", "text/html; charset=utf-8")
@@ -511,6 +514,36 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                     # The room setup and HA's sensor catalogue for the page "Rum".
                     if self._require("configure") is not None:
                         self._json(dashboard.controller_runtime.rooms_view())
+                elif parsed.path == "/api/live":
+                    session = self._session()
+                    auth_info = {
+                        "enabled": dashboard.auth.enabled(),
+                        "configured": dashboard.auth.configured(),
+                        "authenticated": session is not None or not dashboard.auth.enabled(),
+                        "username": session.get("username") if session else None,
+                        "role": session.get("role") if session else ("admin" if not dashboard.auth.enabled() else None),
+                        "csrf": session.get("csrf") if session else dashboard.open_csrf,
+                    }
+                    ctrl = self._controller_state({
+                        **dashboard.controller_runtime.snapshot(),
+                        **dashboard.ha_link(),
+                        "smart_replay_history": dashboard.control_history.status(),
+                        "history_recording": dashboard.history.status(),
+                    }, urlparse("/api/controller/state?compact=1"))
+                    unit = {
+                        **dashboard.snapshot(),
+                        **dashboard.ha_link(),
+                        "weather": dashboard.controller_runtime.weather_snapshot(),
+                    }
+                    raw = json.dumps({"unit": unit, "controller": ctrl, "auth": auth_info}, separators=(",", ":"), default=str).encode()
+                    etag = f'"{hashlib.sha1(raw).hexdigest()[:16]}"'
+                    if self.headers.get("If-None-Match") == etag:
+                        self.send_response(304)
+                        self.send_header("ETag", etag)
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        return
+                    self._body(raw, "application/json", extra_headers={"ETag": etag})
                 elif parsed.path == "/api/controller/state":
                     self._json(self._controller_state({**dashboard.controller_runtime.snapshot(), **dashboard.ha_link(),
                         "smart_replay_history": dashboard.control_history.status(),
@@ -1056,7 +1089,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                     self.send_error(404); return
                 self._body(body, content_type)
 
-            def _body(self, body, content_type):
+            def _body(self, body, content_type, extra_headers=None):
                 immutable = IMMUTABLE_ASSET.match(urlparse(self.path).path) is not None
                 compress = (
                     len(body) >= 1024 and str(content_type or "").startswith(COMPRESSIBLE_TYPES)
@@ -1067,6 +1100,9 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                 self.send_response(200)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Cache-Control", "public, max-age=31536000, immutable" if immutable else "no-store")
+                if extra_headers:
+                    for hk, hv in extra_headers.items():
+                        self.send_header(hk, hv)
                 if compress:
                     self.send_header("Content-Encoding", "gzip")
                 self.send_header("Vary", "Accept-Encoding")
