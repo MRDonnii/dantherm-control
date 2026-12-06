@@ -131,10 +131,27 @@ for section in ("serial", "raw_tcp", "dashboard", "controller"):
 print("controller.yaml: OK")
 PY
 
+auth_fingerprint() {
+  "${venv}/bin/python" - "$1" <<'PY'
+import hashlib, json, sys
+with open(sys.argv[1], encoding="utf-8") as handle:
+    data = json.load(handle)
+if isinstance(data, dict):
+    data = dict(data)
+    data.pop("last_login", None)
+    if isinstance(data.get("users"), list):
+        data["users"] = [
+            {k: v for k, v in u.items() if k != "last_login"} if isinstance(u, dict) else u
+            for u in data["users"]
+        ]
+print(hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest())
+PY
+}
+
 auth_file=${state_dir}/webui-auth.json
 auth_before=""
 if [[ -f ${auth_file} ]]; then
-  auth_before=$(sha256sum "${auth_file}" | awk '{print $1}')
+  auth_before=$(auth_fingerprint "${auth_file}")
   "${venv}/bin/python" - "${auth_file}" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as handle:
@@ -371,7 +388,7 @@ rm -f -- "${update_check}"
 [[ $(sha256sum "${config}" | awk '{print $1}') == "${config_before}" ]]
 [[ $(sha256sum "${env_file}" | awk '{print $1}') == "${env_before}" ]]
 if [[ -n ${auth_before} ]]; then
-  [[ $(sha256sum "${auth_file}" | awk '{print $1}') == "${auth_before}" ]]
+  [[ $(auth_fingerprint "${auth_file}") == "${auth_before}" ]]
 fi
 
 rollback_ready=0

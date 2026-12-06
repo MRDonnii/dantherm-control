@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.13.0-beta.31
+
+Ændret af Antigravity.
+
+- **Rettet: opdatering rullede tilbage efter soak, når Kontrolrum loggede ind undervejs.** Efter en genstart fornyer Kontrolrum automatisk sin SSO-session inden for de 5 minutters indkøring, hvilket opdaterer `last_login` i `webui-auth.json`. Opdateringsscriptet sammenlignede filens rå SHA-256 og tolkede det nye login-tidsstempel som en ændret brugerfil. Nu verificeres alle konto- og adgangskodefelter uændret, mens `last_login`-tidsstemplet ignoreres.
+
 ## 1.13.0-beta.30
 
 Ændret af Antigravity.
