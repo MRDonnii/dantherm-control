@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.14.0-beta.5
+- **To-korts mobilvisning for anlæg & eftervarme:** På mobil (`<= 720px`) deles det store anlægsdiagram nu automatisk op i to skarpe, letlæselige kort oven over hinanden: (1) zoomet **Dantherm HCH 5 MK1 · Veksler** med store klikbare temperatur-/blæserpiller og (2) **HAC 1 Eftervarme & Vandkreds** med klikbare temperaturfliser for flade, vandkreds, udsugning og bolig samt loftrum/RS485/effekt. Desktop-tværsnittet er uændret.
+
 ## 1.14.0-beta.4
 - **Mobil-fix for gem-bjælken:** `.save-bar` i Komfort & Teknik løftes nu automatisk fri over mobilens faste bundmenu (`bottom: calc(74px + env(safe-area-inset-bottom))`, `z-index: 55`) med ekstra bundmargin på `.studio-main`, så man altid kan trykke på "Gem ændringer" på mobilen.
 

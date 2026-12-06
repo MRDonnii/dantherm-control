@@ -934,6 +934,93 @@ button:disabled {
   margin-top: 5px;
 }
 
+.cutaway-desktop {
+  display: block;
+}
+.cutaway-mobile {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .cutaway-desktop {
+    display: none;
+  }
+  .cutaway-mobile {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .mobile-subcard {
+    background: var(--bg-inset);
+    border: 1px solid var(--border-subtle);
+    border-radius: 14px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .mobile-subcard-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+  .mobile-pill-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .mobile-pill {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 9px 11px;
+    border-radius: 11px;
+    background: var(--bg-surface-solid);
+    border: 1px solid var(--border-subtle);
+    text-align: left;
+    cursor: pointer;
+    color: var(--text-primary);
+  }
+  .mobile-pill-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+  .mobile-pill-value {
+    font-size: 0.98rem;
+    font-weight: 730;
+    font-variant-numeric: tabular-nums;
+  }
+  .mobile-hac-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 11px;
+    background: var(--bg-surface-solid);
+    border: 1px solid var(--border-subtle);
+    cursor: pointer;
+  }
+  .mobile-status-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: space-between;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+  }
+}
+
 /* Mobile bottom dock */
 .mobile-dock {
   display: none;

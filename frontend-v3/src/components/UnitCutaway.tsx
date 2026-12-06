@@ -439,12 +439,13 @@ export function UnitCutaway({
 
   return (
     <div className="cutaway-wrap">
-      <svg
-        viewBox="0 0 920 475"
-        className="cutaway-svg"
-        role="img"
-        aria-label="Interaktiv teknisk principskitse af Dantherm HCH 5 MK1, HAC 1 eftervarmeflade og 1-Wire vandkreds"
-      >
+      <div className="cutaway-desktop">
+        <svg
+          viewBox="0 0 920 475"
+          className="cutaway-svg"
+          role="img"
+          aria-label="Interaktiv teknisk principskitse af Dantherm HCH 5 MK1, HAC 1 eftervarmeflade og 1-Wire vandkreds"
+        >
         <defs>
           <pattern id="dtGrid" width="24" height="24" patternUnits="userSpaceOnUse">
             <path
@@ -1829,6 +1830,227 @@ export function UnitCutaway({
           {fmtInt(unitPowerW, "W")} · SFP {sfpVal !== null ? fmtInt(sfpVal, "J/m³") : "—"}
         </text>
       </svg>
+      </div>
+
+      {/* MOBILE TWO-CARD VIEW (<= 720px) */}
+      <div className="cutaway-mobile">
+        {/* Card 1: HCH 5 MK1 Ventilation & Counter-Flow Exchanger */}
+        <div className="mobile-subcard">
+          <div className="mobile-subcard-head">
+            <span>1 · Dantherm HCH 5 MK1 · Veksler</span>
+            <span style={{ color: bypassOpen ? "var(--accent-cyan)" : "var(--text-muted)" }}>
+              {bypassStatusText}
+            </span>
+          </div>
+          <svg
+            viewBox="90 38 496 372"
+            className="cutaway-svg"
+            role="img"
+            aria-label="Mobil-oversigt af Dantherm HCH 5 MK1 veksler, filtre og blæsere"
+          >
+            <rect
+              x="96"
+              y="44"
+              width="480"
+              height="358"
+              rx="20"
+              fill="var(--unit-shell-fill)"
+              stroke="var(--unit-shell-stroke)"
+              strokeWidth="2"
+            />
+            <rect
+              x="105"
+              y="53"
+              width="462"
+              height="340"
+              rx="15"
+              fill="none"
+              stroke="var(--border-subtle)"
+              strokeWidth="1.2"
+              strokeDasharray="5 3"
+            />
+            <path
+              d={
+                bypassOpen
+                  ? "M 96 333 L 204 333 C 216 333, 218 220, 224 104 L 440 104 C 452 104, 456 126, 466 126 L 576 126"
+                  : "M 96 333 L 210 333 C 238 333, 256 294, 281 269 L 383 175 C 408 150, 428 126, 466 126 L 576 126"
+              }
+              fill="none"
+              stroke="var(--accent-cyan)"
+              strokeWidth="4"
+              strokeLinecap="round"
+              className={streamClass}
+              style={streamStyle}
+            />
+            <path
+              d="M 576 333 L 456 333 C 428 333, 408 294, 383 269 L 281 175 C 256 150, 236 126, 202 126 L 96 126"
+              fill="none"
+              stroke="var(--accent-purple)"
+              strokeWidth="3.8"
+              strokeLinecap="round"
+              className={streamClass}
+              style={streamStyle}
+            />
+            <PleatedFilter
+              x={114}
+              y={290}
+              width={86}
+              height={86}
+              title="INDBLÆS · F7"
+              badge={filterBadgeText}
+              accent={filterAccent}
+              highlighted={zoneHighlight("filter", filterAccent)}
+              onSelect={() => onSelectZone(activeZone === "filter" ? null : "filter")}
+            />
+            <PleatedFilter
+              x={466}
+              y={290}
+              width={100}
+              height={86}
+              title="UDSUG · G4"
+              badge={filterBadgeText}
+              accent={filterAccent}
+              highlighted={zoneHighlight("filter", filterAccent)}
+              onSelect={() => onSelectZone(activeZone === "filter" ? null : "filter")}
+            />
+            <g {...zoneProps("exchanger", "Modstrømsveksler og bypass")}>
+              <polygon
+                points="332,128 434,222 332,316 230,222"
+                fill="var(--unit-chamber-fill)"
+                stroke="var(--accent-teal)"
+                strokeWidth="2"
+              />
+              <rect
+                x="277"
+                y="199"
+                width="110"
+                height="46"
+                rx="11"
+                fill="var(--bg-surface-solid)"
+                stroke="var(--accent-teal)"
+                strokeWidth="1.5"
+              />
+              <text x="332" y="216" textAnchor="middle" fontSize="9.5" fontWeight="680" fill="var(--text-secondary)">
+                GENVINDING
+              </text>
+              <text x="332" y="236" textAnchor="middle" fontSize="15" fontWeight="760" fill="var(--accent-teal)">
+                {fmtInt(recoveryPct, "%")}
+              </text>
+            </g>
+            <g {...zoneProps("fans", "Indblæsnings- og udsugningsblæser")}>
+              <rect x="112" y="84" width="90" height="86" rx="12" fill="var(--unit-chamber-fill)" {...zoneHighlight("fans", "var(--accent-purple)")} />
+              <ScrollFan cx={140} cy={127} r={16} duration={extractFanDur} paused={paused} color="var(--accent-purple)" outletSide="left" />
+              <text x="180" y="120" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="var(--text-secondary)">Udsug</text>
+              <text x="180" y="138" textAnchor="middle" fontSize="12.5" fontWeight="750" fill="var(--text-primary)">{fmtInt(extractPct, "%")}</text>
+
+              <rect x="466" y="84" width="100" height="86" rx="12" fill="var(--unit-chamber-fill)" {...zoneHighlight("fans", "var(--accent-blue)")} />
+              <ScrollFan cx={490} cy={127} r={17} duration={supplyFanDur} paused={paused} color="var(--accent-blue)" outletSide="right" />
+              <text x="540" y="120" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="var(--text-secondary)">Indblæs</text>
+              <text x="540" y="138" textAnchor="middle" fontSize="12.5" fontWeight="750" fill="var(--text-primary)">{fmtInt(supplyPct, "%")}</text>
+            </g>
+            <text x="332" y="376" textAnchor="middle" fontSize="10" fontWeight="650" fill={condensing ? "var(--accent-blue)" : "var(--text-muted)"}>
+              {condensing ? "Kondensafledning aktiv (< 8 °C)" : "Kondensbakke (tør)"}
+            </text>
+          </svg>
+          <div className="mobile-pill-grid">
+            <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-cyan)" }} onClick={() => onOpenChart("outdoor")}>
+              <span className="mobile-pill-label">T1 Udeluft</span>
+              <span className="mobile-pill-value">{fmtTemp(outdoorTemp)}</span>
+            </button>
+            <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-blue)" }} onClick={() => onOpenChart("exhaust")}>
+              <span className="mobile-pill-label">T4 Afkast</span>
+              <span className="mobile-pill-value">{fmtTemp(exhaustTemp)}</span>
+            </button>
+            <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-teal)" }} onClick={() => onOpenChart("recovery")}>
+              <span className="mobile-pill-label">Varmegenvinding</span>
+              <span className="mobile-pill-value">{fmtInt(recoveryPct, "%")}</span>
+            </button>
+            <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-purple)" }} onClick={() => onOpenChart("fans")}>
+              <span className="mobile-pill-label">Blæsere (Ind / Ud)</span>
+              <span className="mobile-pill-value">{fmtInt(supplyPct, "%")} / {fmtInt(extractPct, "%")}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Card 2: HAC 1 Afterheater, Water Loop & Telemetry */}
+        <div className="mobile-subcard">
+          <div className="mobile-subcard-head">
+            <span>2 · HAC 1 Eftervarme &amp; Vandkreds</span>
+            <span style={{ color: afterheatActive ? "var(--accent-amber)" : "var(--text-muted)" }}>
+              {afterheatActive
+                ? `Trin ${afterheatLevel ?? 0}/10 · ${afterheatW !== null ? fmtInt(afterheatW, "W") : "Aktiv"}`
+                : "Slukket"}
+            </span>
+          </div>
+          <div
+            className="mobile-hac-bar"
+            role="button"
+            tabIndex={0}
+            style={{
+              borderColor: afterheatActive ? "var(--accent-amber)" : "var(--border-subtle)",
+            }}
+            onClick={() => onSelectZone(activeZone === "afterheat" ? null : "afterheat")}
+            onKeyDown={e => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onSelectZone(activeZone === "afterheat" ? null : "afterheat");
+              }
+            }}
+          >
+            <div>
+              <div className="mobile-pill-label">HAC 1 Varmeflade · 0–10 V</div>
+              <div className="mobile-pill-value" style={{ color: afterheatActive ? "var(--accent-amber)" : "var(--text-primary)" }}>
+                {afterheatValvePct !== null ? `${Math.round(afterheatValvePct)}% ventil` : "Klar"}
+                {afterheatW !== null ? ` · ${fmtInt(afterheatW, "W")}` : ""}
+              </div>
+            </div>
+            <span className="chip" style={{ fontSize: "0.74rem" }}>
+              {afterheatActive ? "Varmer" : "Standby"}
+            </span>
+          </div>
+          <div className="mobile-pill-grid">
+            <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-cyan)" }} onClick={() => onOpenChart("beforeHeater")}>
+              <span className="mobile-pill-label">T2 Før flade</span>
+              <span className="mobile-pill-value">{fmtTemp(t2Temp)}</span>
+            </button>
+            <button type="button" className="mobile-pill" style={{ borderColor: afterheatActive ? "var(--accent-amber)" : "var(--accent-teal)" }} onClick={() => onOpenChart("afterHeater")}>
+              <span className="mobile-pill-label">T2AH Indblæs</span>
+              <span className="mobile-pill-value">{fmtTemp(supplyTemp)}</span>
+            </button>
+            <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-amber)" }} onClick={() => onOpenChart("flowWater")}>
+              <span className="mobile-pill-label">Vand Fremløb</span>
+              <span className="mobile-pill-value">{fmtTemp(flowTemp)}</span>
+            </button>
+            <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-blue)" }} onClick={() => onOpenChart("returnWater")}>
+              <span className="mobile-pill-label">Vand Retur (RLV 15)</span>
+              <span className="mobile-pill-value">{fmtTemp(returnTemp)}</span>
+            </button>
+            <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-teal)" }} onClick={() => onOpenChart("waterDelta")}>
+              <span className="mobile-pill-label">ΔT Afkøling</span>
+              <span className="mobile-pill-value">{waterDelta !== null ? `${fmt(waterDelta, 1)} K` : "—"}</span>
+            </button>
+            <button type="button" className="mobile-pill" style={{ borderColor: frostTemp !== null && frostTemp < 8 ? "var(--accent-red)" : "var(--accent-cyan)" }} onClick={() => onOpenChart("frost")}>
+              <span className="mobile-pill-label">T-frost Vand</span>
+              <span className="mobile-pill-value">{fmtTemp(frostTemp)}</span>
+            </button>
+            <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-purple)" }} onClick={() => onOpenChart("extract")}>
+              <span className="mobile-pill-label">T3 Udsugning</span>
+              <span className="mobile-pill-value">{fmtTemp(extractTemp)}</span>
+            </button>
+            <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-teal)" }} onClick={() => onOpenChart("indoor")}>
+              <span className="mobile-pill-label">Bolig CO₂ / RH</span>
+              <span className="mobile-pill-value">{fmtInt(co2, "ppm")} · {fmtInt(indoorRh, "%")}</span>
+            </button>
+          </div>
+          <div className="mobile-status-strip">
+            <span>Loftrum: <strong>{fmtTemp(atticTemp)}</strong></span>
+            <span style={{ color: rs485Healthy ? "var(--accent-teal)" : "var(--accent-amber)" }}>
+              {rs485Healthy ? "RS485 Aktiv" : "RS485 Tjek"}
+            </span>
+            <span>Effekt: <strong>{fmtInt(unitPowerW, "W")}</strong></span>
+          </div>
+        </div>
+      </div>
 
       <p
         style={{
