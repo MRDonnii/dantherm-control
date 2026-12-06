@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { ControlDock } from "../components/ControlDock";
 import { InspectorDrawer } from "../components/InspectorDrawer";
+import { SensorChartModal } from "../components/SensorChartModal";
 import { UnitCutaway } from "../components/UnitCutaway";
 import {
   extractRooms,
@@ -21,6 +22,7 @@ import {
   type Dict,
   type InspectorZone,
   type RoomStatusRow,
+  type SensorChartKey,
   type ViewId,
 } from "../types";
 
@@ -212,6 +214,7 @@ export function OverviewView({
   onNavigate,
 }: OverviewViewProps) {
   const [zone, setZone] = useState<InspectorZone>(null);
+  const [chartKey, setChartKey] = useState<SensorChartKey>(null);
 
   const rooms = extractRooms(controller);
 
@@ -399,6 +402,7 @@ export function OverviewView({
             controller={controller}
             activeZone={zone}
             onSelectZone={setZone}
+            onOpenChart={setChartKey}
           />
         </section>
 
@@ -456,6 +460,13 @@ export function OverviewView({
         controller={controller}
         onClose={() => setZone(null)}
         onNavigate={onNavigate}
+      />
+
+      <SensorChartModal
+        sensorKey={chartKey}
+        unit={unit}
+        controller={controller}
+        onClose={() => setChartKey(null)}
       />
     </>
   );

@@ -3,6 +3,20 @@ export type Dict = Record<string, unknown>;
 export type ViewId = "overview" | "history" | "schedule" | "settings" | "system";
 export type ThemeChoice = "dark" | "light" | "system";
 export type InspectorZone = "exchanger" | "afterheat" | "fans" | "filter" | "water" | "indoor" | null;
+export type SensorChartKey =
+  | "outdoor"
+  | "beforeHeater"
+  | "afterHeater"
+  | "frost"
+  | "flowWater"
+  | "returnWater"
+  | "waterDelta"
+  | "extract"
+  | "exhaust"
+  | "recovery"
+  | "fans"
+  | "indoor"
+  | null;
 
 export interface AuthState {
   enabled?: boolean;

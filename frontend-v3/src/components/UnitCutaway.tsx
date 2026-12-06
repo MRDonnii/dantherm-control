@@ -1,27 +1,64 @@
 import type { CSSProperties, KeyboardEvent } from "react";
-import { fmtInt, fmtTemp, num, type Dict, type InspectorZone } from "../types";
+import {
+  fmt,
+  fmtInt,
+  fmtTemp,
+  num,
+  str,
+  type Dict,
+  type InspectorZone,
+  type SensorChartKey,
+} from "../types";
 
 interface UnitCutawayProps {
   unit: Dict;
   controller: Dict;
   activeZone: InspectorZone;
   onSelectZone: (zone: InspectorZone) => void;
+  onOpenChart: (key: SensorChartKey) => void;
 }
 
 function fanSpinDuration(percent: number | null, paused: boolean): string {
   if (paused || percent === null || percent <= 0) return "0s";
   const clamped = Math.max(15, Math.min(100, percent));
-  const seconds = 2.1 - ((clamped - 15) / 85) * 1.45;
+  const seconds = 2.0 - ((clamped - 15) / 85) * 1.4;
   return `${seconds.toFixed(2)}s`;
 }
 
-function FanImpeller({
+function resolveAtticTemp(controller: Dict): number | null {
+  const direct = num(controller.attic_temperature);
+  if (direct !== null) return direct;
+  if (Array.isArray(controller.onewire_sensors)) {
+    for (const item of controller.onewire_sensors) {
+      if (item && typeof item === "object" && (item as Dict).role === "attic") {
+        const s = item as Dict;
+        return num(s.temp) ?? num(s.temperature) ?? num(s.value);
+      }
+    }
+  }
+  return null;
+}
+
+/** Mini bar-chart glyph inside clickable SVG telemetry pills. */
+function MiniChartIcon({ x, y, color }: { x: number; y: number; color: string }) {
+  return (
+    <g transform={`translate(${x}, ${y})`} opacity="0.82" aria-hidden="true">
+      <rect x="0" y="5" width="2" height="4" rx="0.6" fill={color} />
+      <rect x="3" y="2" width="2" height="7" rx="0.6" fill={color} />
+      <rect x="6" y="0" width="2" height="9" rx="0.6" fill={color} />
+    </g>
+  );
+}
+
+/** Detailed centrifugal scroll fan housing + rotating multi-blade impeller. */
+function ScrollFan({
   cx,
   cy,
   r,
   duration,
   paused,
   color,
+  outletSide,
 }: {
   cx: number;
   cy: number;
@@ -29,18 +66,31 @@ function FanImpeller({
   duration: string;
   paused: boolean;
   color: string;
+  outletSide: "left" | "right";
 }) {
   const spinning = !paused && duration !== "0s";
+  const volutePath =
+    outletSide === "right"
+      ? `M ${cx} ${cy - r - 4} L ${cx + r + 8} ${cy - r - 4} L ${cx + r + 8} ${cy - 4} A ${r + 4} ${r + 4} 0 1 1 ${cx} ${cy - r - 4} Z`
+      : `M ${cx} ${cy - r - 4} L ${cx - r - 8} ${cy - r - 4} L ${cx - r - 8} ${cy - 4} A ${r + 4} ${r + 4} 0 1 0 ${cx} ${cy - r - 4} Z`;
+
   return (
     <g>
+      <path
+        d={volutePath}
+        fill="var(--bg-inset)"
+        stroke={color}
+        strokeWidth="1.4"
+        strokeOpacity="0.65"
+      />
       <circle
         cx={cx}
         cy={cy}
         r={r}
         fill="var(--unit-chamber-fill)"
         stroke={color}
-        strokeWidth="1.6"
-        strokeOpacity="0.6"
+        strokeWidth="1.2"
+        strokeOpacity="0.5"
       />
       <g
         style={{
@@ -48,70 +98,95 @@ function FanImpeller({
           animation: spinning ? `dtFanSpin ${duration} linear infinite` : "none",
         }}
       >
-        {[0, 60, 120, 180, 240, 300].map(angle => (
+        {[0, 45, 90, 135, 180, 225, 270, 315].map(angle => (
           <path
             key={angle}
-            d={`M ${cx} ${cy} Q ${cx + r * 0.48} ${cy - r * 0.42} ${cx + r * 0.8} ${cy - r * 0.08}`}
+            d={`M ${cx} ${cy} Q ${cx + r * 0.45} ${cy - r * 0.42} ${cx + r * 0.82} ${cy - r * 0.1}`}
             fill="none"
             stroke={color}
-            strokeWidth="2.1"
+            strokeWidth="1.9"
             strokeLinecap="round"
             transform={`rotate(${angle} ${cx} ${cy})`}
-            opacity={paused ? 0.45 : 0.95}
+            opacity={paused ? 0.4 : 0.95}
           />
         ))}
-        <circle cx={cx} cy={cy} r={3.8} fill={color} />
+        <circle cx={cx} cy={cy} r={3.6} fill={color} />
       </g>
     </g>
   );
 }
 
-function TempBadge({
+/** Clickable temperature/sensor pill that opens the 24h chart pop-up. */
+function ClickableTempPill({
   x,
   y,
+  width = 100,
+  height = 42,
   label,
   value,
   accent,
-  align = "middle",
+  align = "start",
+  chartKey,
+  onOpenChart,
 }: {
   x: number;
   y: number;
+  width?: number;
+  height?: number;
   label: string;
   value: string;
   accent: string;
   align?: "start" | "middle" | "end";
+  chartKey: Exclude<SensorChartKey, null>;
+  onOpenChart: (key: SensorChartKey) => void;
 }) {
-  const width = 94;
   const rx = align === "start" ? x : align === "end" ? x - width : x - width / 2;
   return (
-    <g>
+    <g
+      className="temp-pill-hit"
+      role="button"
+      tabIndex={0}
+      aria-label={`Åbn 24-timers graf for ${label}`}
+      onClick={e => {
+        e.stopPropagation();
+        onOpenChart(chartKey);
+      }}
+      onKeyDown={e => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          e.stopPropagation();
+          onOpenChart(chartKey);
+        }
+      }}
+    >
       <rect
         x={rx}
         y={y}
         width={width}
-        height={38}
-        rx={9}
+        height={height}
+        rx={10}
         fill="var(--bg-surface-solid)"
         stroke={accent}
-        strokeOpacity="0.45"
-        strokeWidth="1.2"
+        strokeOpacity="0.58"
+        strokeWidth="1.3"
       />
+      <MiniChartIcon x={rx + width - 14} y={y + 6} color={accent} />
       <text
-        x={rx + width / 2}
-        y={y + 14}
+        x={rx + (width - 8) / 2}
+        y={y + 14.5}
         textAnchor="middle"
-        fontSize="9.5"
-        fontWeight="600"
+        fontSize="9"
+        fontWeight="620"
         fill="var(--text-secondary)"
       >
         {label}
       </text>
       <text
         x={rx + width / 2}
-        y={y + 30}
+        y={y + 32}
         textAnchor="middle"
         fontSize="12.5"
-        fontWeight="700"
+        fontWeight="720"
         fill="var(--text-primary)"
         style={{ fontVariantNumeric: "tabular-nums" }}
       >
@@ -121,7 +196,115 @@ function TempBadge({
   );
 }
 
-export function UnitCutaway({ unit, controller, activeZone, onSelectZone }: UnitCutawayProps) {
+/** Pleated air filter cassette (F7 or G4) colored by saturation. */
+function PleatedFilter({
+  x,
+  y,
+  width,
+  height,
+  title,
+  badge,
+  accent,
+  highlighted,
+  onSelect,
+}: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  title: string;
+  badge: string;
+  accent: string;
+  highlighted: { stroke: string; strokeWidth: number; strokeOpacity: number };
+  onSelect: () => void;
+}) {
+  const pleatLeft = x + 14;
+  const pleatRight = x + width - 14;
+  const pleatTop = y + 14;
+  const pleatBot = y + height - 30;
+  const pleats = 7;
+  const step = (pleatRight - pleatLeft) / pleats;
+  const zigPoints = Array.from({ length: pleats + 1 }, (_, i) => {
+    const px = pleatLeft + i * step;
+    const py = i % 2 === 0 ? pleatTop : pleatBot;
+    return `${i === 0 ? "M" : "L"} ${px.toFixed(1)} ${py.toFixed(1)}`;
+  }).join(" ");
+
+  return (
+    <g
+      className="zone-hit"
+      role="button"
+      tabIndex={0}
+      aria-label={`${title} (${badge})`}
+      onClick={onSelect}
+      onKeyDown={(e: KeyboardEvent<SVGGElement>) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+    >
+      <rect
+        x={x}
+        y={y}
+        width={width}
+        height={height}
+        rx={12}
+        fill="var(--unit-chamber-fill)"
+        {...highlighted}
+      />
+      <rect
+        x={pleatLeft - 4}
+        y={pleatTop - 4}
+        width={pleatRight - pleatLeft + 8}
+        height={pleatBot - pleatTop + 8}
+        rx={5}
+        fill={accent}
+        fillOpacity="0.09"
+        stroke={accent}
+        strokeOpacity="0.32"
+        strokeWidth="1"
+      />
+      <path
+        d={zigPoints}
+        fill="none"
+        stroke={accent}
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <text
+        x={x + width / 2}
+        y={y + height - 16}
+        textAnchor="middle"
+        fontSize="10"
+        fontWeight="720"
+        fill="var(--text-primary)"
+        style={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        {badge}
+      </text>
+      <text
+        x={x + width / 2}
+        y={y + height - 5}
+        textAnchor="middle"
+        fontSize="8.2"
+        fontWeight="640"
+        fill="var(--text-muted)"
+      >
+        {title}
+      </text>
+    </g>
+  );
+}
+
+export function UnitCutaway({
+  unit,
+  controller,
+  activeZone,
+  onSelectZone,
+  onOpenChart,
+}: UnitCutawayProps) {
   const outdoorTemp = num(controller.outdoor_temperature) ?? num(unit.outdoor_temp);
   const t2Temp =
     num(controller.corrected_t2_temperature) ??
@@ -133,15 +316,34 @@ export function UnitCutaway({ unit, controller, activeZone, onSelectZone }: Unit
   const extractTemp = num(controller.extract_temperature) ?? num(unit.extract_temp);
   const exhaustTemp = num(controller.exhaust_temperature) ?? num(unit.exhaust_temp);
 
-  const flowTemp = num(unit.flow_temperature);
-  const returnTemp = num(unit.return_temperature);
+  const frostTemp =
+    num(controller.actual_afterheat_frost_temperature) ??
+    num(unit.heating_coil_frost_temperature);
+  const flowTemp = num(unit.flow_temperature) ?? num(controller.flow_temperature);
+  const returnTemp = num(unit.return_temperature) ?? num(controller.return_temperature);
+  const waterDelta =
+    flowTemp !== null && returnTemp !== null
+      ? flowTemp - returnTemp
+      : num(controller.water_delta_t);
+  const atticTemp = resolveAtticTemp(controller);
 
   const recoveryPct =
     num(controller.supply_recovery_percent) ?? num(unit.heat_recovery_efficiency);
   const bypassOpen = controller.actual_bypass === true || unit.bypass_active === true;
+  const bypassTravel = str(controller.actual_bypass_travel_direction).toLowerCase();
+  const bypassStatusText =
+    bypassTravel === "opening"
+      ? "Åbner…"
+      : bypassTravel === "closing"
+        ? "Lukker…"
+        : bypassOpen
+          ? "Bypass ÅBEN"
+          : "Bypass lukket";
+  const bypassMoving = bypassTravel === "opening" || bypassTravel === "closing";
 
   const filterSat = num(controller.filter_saturation_percent);
   const filterLife = num(controller.filter_life_percent) ?? num(unit.filter_life_percent);
+  const filterLearning = controller.filter_reference_learning === true;
 
   const supplyPct =
     num(controller.actual_fan_supply_percent) ?? num(unit.fan_supply_percent);
@@ -152,23 +354,34 @@ export function UnitCutaway({ unit, controller, activeZone, onSelectZone }: Unit
   const extractRpm =
     num(controller.actual_fan_extract_rpm) ?? num(unit.fan_extract_rpm);
 
-  const afterheatLevel = num(controller.afterheat_level);
+  const afterheatLevel =
+    num(controller.afterheat_level) ?? num(controller.actual_afterheat_level);
+  const afterheatValvePct =
+    num(controller.afterheat_valve_percent) ??
+    num(controller.actual_afterheat_valve_percent) ??
+    (afterheatLevel !== null ? Math.round(Math.max(0, Math.min(10, afterheatLevel)) * 10) : null);
   const afterheatW = num(controller.afterheat_power_w);
   const afterheatActive =
     controller.actual_afterheat === true ||
     unit.afterheat_active === true ||
     (afterheatLevel !== null && afterheatLevel > 0);
 
+  const unitPowerW = num(controller.unit_power_w);
+  const sfpVal = num(controller.specific_fan_power);
+  const rs485Healthy = controller.rs485_healthy !== false;
+
   const paused =
     controller.standby_active === true || controller.bonfire_active === true;
+  const condensing = outdoorTemp !== null && outdoorTemp < 8;
 
   const avgFanPct =
     supplyPct !== null && extractPct !== null
       ? (supplyPct + extractPct) / 2
       : supplyPct ?? extractPct ?? 45;
-  const flowSpeed = Math.max(0.85, Math.min(2.8, 2.7 - (avgFanPct / 100) * 1.8));
+  const flowSpeed = Math.max(0.85, Math.min(2.7, 2.6 - (avgFanPct / 100) * 1.75));
   const streamStyle = { "--flow-speed": `${flowSpeed.toFixed(2)}s` } as CSSProperties;
   const streamClass = paused ? "air-stream paused" : "air-stream";
+  const waterStreamClass = afterheatActive ? "water-stream" : "water-stream paused";
 
   const supplyFanDur = fanSpinDuration(supplyPct, paused);
   const extractFanDur = fanSpinDuration(extractPct, paused);
@@ -196,27 +409,39 @@ export function UnitCutaway({ unit, controller, activeZone, onSelectZone }: Unit
 
   const zoneHighlight = (zone: Exclude<InspectorZone, null>, accent: string) =>
     activeZone === zone
-      ? { stroke: accent, strokeWidth: 2.2, strokeOpacity: 0.95 }
-      : { stroke: "var(--border-strong)", strokeWidth: 1.1, strokeOpacity: 0.55 };
+      ? { stroke: accent, strokeWidth: 2.2, strokeOpacity: 0.96 }
+      : { stroke: "var(--border-strong)", strokeWidth: 1.1, strokeOpacity: 0.52 };
 
-  const filterBadgeText =
-    filterSat !== null
-      ? `${Math.round(filterSat)}% mættet`
+  const filterBadgeText = filterLearning
+    ? "Lærer ref."
+    : filterSat !== null
+      ? `${Math.round(filterSat)}% mæt.`
       : filterLife !== null
         ? `${Math.round(filterLife)}% rest`
         : "Filter";
   const filterAccent =
-    filterSat !== null && filterSat >= 75
-      ? "var(--accent-amber)"
-      : "var(--accent-teal)";
+    filterSat !== null && filterSat >= 85
+      ? "var(--accent-red)"
+      : filterSat !== null && filterSat >= 60
+        ? "var(--accent-amber)"
+        : "var(--accent-teal)";
+
+  const supplyStreamPath = bypassOpen
+    ? "M 16 126 L 222 126 L 246 104 L 418 104 L 442 126 L 672 126"
+    : "M 16 126 L 208 126 C 242 126, 256 184, 332 212 C 408 240, 434 126, 480 126 L 672 126";
+  const extractStreamPath =
+    "M 806 333 L 456 333 C 414 333, 396 270, 332 234 C 268 198, 248 333, 200 333 L 16 333";
+
+  const valveFraction =
+    afterheatValvePct !== null ? Math.max(0, Math.min(100, afterheatValvePct)) / 100 : 0;
 
   return (
     <div className="cutaway-wrap">
       <svg
-        viewBox="0 0 880 430"
+        viewBox="0 0 920 475"
         className="cutaway-svg"
         role="img"
-        aria-label="Interaktiv principskitse af Dantherm HCH 5 MK1 og HAC 1 eftervarmeflade"
+        aria-label="Interaktiv teknisk principskitse af Dantherm HCH 5 MK1, HAC 1 eftervarmeflade og 1-Wire vandkreds"
       >
         <defs>
           <pattern id="dtGrid" width="24" height="24" patternUnits="userSpaceOnUse">
@@ -231,20 +456,35 @@ export function UnitCutaway({ unit, controller, activeZone, onSelectZone }: Unit
             <stop offset="0%" stopColor="var(--unit-shell-fill)" />
             <stop offset="100%" stopColor="var(--unit-chamber-fill)" />
           </linearGradient>
-          <linearGradient id="dtWarmAir" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="var(--accent-cyan)" />
-            <stop offset="100%" stopColor="var(--accent-amber)" />
+          <linearGradient id="dtExchangerGrad" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="var(--accent-cyan)" stopOpacity="0.24" />
+            <stop offset="50%" stopColor="var(--accent-teal)" stopOpacity="0.18" />
+            <stop offset="100%" stopColor="var(--accent-amber)" stopOpacity="0.22" />
           </linearGradient>
+          <linearGradient id="dtSupplyStreamGrad" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="var(--accent-cyan)" />
+            <stop offset="55%" stopColor="var(--accent-teal)" />
+            <stop offset="100%" stopColor="var(--accent-teal)" />
+          </linearGradient>
+          <linearGradient id="dtExtractStreamGrad" x1="1" y1="0" x2="0" y2="0">
+            <stop offset="0%" stopColor="var(--accent-teal)" />
+            <stop offset="55%" stopColor="var(--accent-purple)" />
+            <stop offset="100%" stopColor="var(--accent-blue)" />
+          </linearGradient>
+          <radialGradient id="dtCoilAura" cx="50%" cy="50%" r="55%">
+            <stop offset="0%" stopColor="var(--accent-amber)" stopOpacity="0.42" />
+            <stop offset="100%" stopColor="var(--accent-amber)" stopOpacity="0" />
+          </radialGradient>
         </defs>
 
-        {/* Subtle technical grid */}
-        <rect x="0" y="0" width="880" height="430" rx="16" fill="url(#dtGrid)" />
+        {/* Technical grid backdrop */}
+        <rect x="0" y="0" width="920" height="475" rx="16" fill="url(#dtGrid)" />
 
-        {/* Outdoor & House boundary headers */}
+        {/* Section Header Titles */}
         <text
-          x="16"
-          y="30"
-          fontSize="10.5"
+          x="14"
+          y="24"
+          fontSize="10"
           fontWeight="680"
           letterSpacing="0.06em"
           fill="var(--text-muted)"
@@ -252,21 +492,21 @@ export function UnitCutaway({ unit, controller, activeZone, onSelectZone }: Unit
           UDENDØRS
         </text>
         <text
-          x="354"
-          y="30"
+          x="336"
+          y="24"
           textAnchor="middle"
-          fontSize="10.5"
+          fontSize="10"
           fontWeight="680"
           letterSpacing="0.06em"
           fill="var(--text-muted)"
         >
-          DANTHERM HCH 5 MK1 · VARMEGENVINDING
+          DANTHERM HCH 5 MK1 · MODSTRØMSVEKSLER
         </text>
         <text
-          x="696"
-          y="30"
+          x="720"
+          y="24"
           textAnchor="middle"
-          fontSize="10.5"
+          fontSize="10"
           fontWeight="680"
           letterSpacing="0.06em"
           fill="var(--text-muted)"
@@ -274,10 +514,10 @@ export function UnitCutaway({ unit, controller, activeZone, onSelectZone }: Unit
           HAC 1 + 1-WIRE
         </text>
         <text
-          x="864"
-          y="30"
-          textAnchor="end"
-          fontSize="10.5"
+          x="856"
+          y="24"
+          textAnchor="middle"
+          fontSize="10"
           fontWeight="680"
           letterSpacing="0.06em"
           fill="var(--text-muted)"
@@ -288,10 +528,10 @@ export function UnitCutaway({ unit, controller, activeZone, onSelectZone }: Unit
         {/* External Ducts */}
         {/* T1 Outdoor intake duct */}
         <rect
-          x="10"
-          y="96"
+          x="14"
+          y="103"
           width="84"
-          height="50"
+          height="46"
           rx="8"
           fill="var(--unit-chamber-fill)"
           stroke="var(--unit-shell-stroke)"
@@ -299,86 +539,174 @@ export function UnitCutaway({ unit, controller, activeZone, onSelectZone }: Unit
         />
         {/* T4 Exhaust out duct */}
         <rect
-          x="10"
-          y="292"
+          x="14"
+          y="310"
           width="84"
-          height="50"
+          height="46"
           rx="8"
           fill="var(--unit-chamber-fill)"
           stroke="var(--unit-shell-stroke)"
           strokeWidth="1.4"
         />
-        {/* Bridge duct HCH5 -> HAC 1 */}
+        {/* T2 Bridge duct HCH 5 -> HAC 1 */}
         <rect
-          x="608"
-          y="96"
-          width="46"
-          height="50"
+          x="574"
+          y="103"
+          width="98"
+          height="46"
           fill="var(--unit-chamber-fill)"
           stroke="var(--unit-shell-stroke)"
           strokeWidth="1.4"
         />
         {/* T2AH Supply into house */}
         <rect
-          x="742"
-          y="96"
+          x="766"
+          y="103"
           width="40"
-          height="50"
+          height="46"
           fill="var(--unit-chamber-fill)"
           stroke="var(--unit-shell-stroke)"
           strokeWidth="1.4"
         />
         {/* T3 Extract from house */}
         <rect
-          x="608"
-          y="292"
-          width="174"
-          height="50"
+          x="574"
+          y="310"
+          width="232"
+          height="46"
           fill="var(--unit-chamber-fill)"
           stroke="var(--unit-shell-stroke)"
           strokeWidth="1.4"
         />
 
-        {/* Main HCH 5 MK1 Cabinet */}
+        {/* Main HCH 5 MK1 Insulated Cabinet */}
         <rect
-          x="90"
-          y="52"
-          width="522"
-          height="332"
+          x="96"
+          y="44"
+          width="480"
+          height="358"
           rx="22"
           fill="url(#dtShellGrad)"
           stroke="var(--unit-shell-stroke)"
-          strokeWidth="1.8"
+          strokeWidth="2"
         />
+        {/* Thermal insulation wall */}
+        <rect
+          x="103"
+          y="51"
+          width="466"
+          height="344"
+          rx="17"
+          fill="none"
+          stroke="var(--border-strong)"
+          strokeWidth="4.5"
+          strokeOpacity="0.22"
+          strokeDasharray="5 3"
+        />
+        <rect
+          x="107"
+          y="55"
+          width="458"
+          height="336"
+          rx="14"
+          fill="none"
+          stroke="var(--border-subtle)"
+          strokeWidth="1"
+        />
+        {/* Corner cabinet rivets */}
+        {[
+          [104, 52],
+          [568, 52],
+          [104, 394],
+          [568, 394],
+        ].map(([rx, ry], idx) => (
+          <circle
+            key={idx}
+            cx={rx}
+            cy={ry}
+            r="2.1"
+            fill="var(--text-muted)"
+            opacity="0.55"
+          />
+        ))}
         <text
-          x="110"
-          y="74"
-          fontSize="10"
-          fontWeight="650"
+          x="118"
+          y="71"
+          fontSize="9.5"
+          fontWeight="680"
           fill="var(--text-muted)"
-          letterSpacing="0.04em"
+          letterSpacing="0.05em"
         >
-          KABINET · MODSTRØMSVEKSLER
+          KABINET · HCH 5 MK1 · ISOKABINET
         </text>
 
-        {/* Animated Air Streams (behind interactive badges, inside ducts) */}
-        {/* Supply air: T1 -> Filter -> Exchanger (or Bypass) -> Supply Fan -> T2 -> HAC1 -> T2AH */}
+        {/* Top & bottom plenum partition dividers */}
+        <line
+          x1="114"
+          y1="176"
+          x2="204"
+          y2="176"
+          stroke="var(--border-subtle)"
+          strokeWidth="1.2"
+          strokeDasharray="3 3"
+        />
+        <line
+          x1="460"
+          y1="176"
+          x2="564"
+          y2="176"
+          stroke="var(--border-subtle)"
+          strokeWidth="1.2"
+          strokeDasharray="3 3"
+        />
+        <line
+          x1="114"
+          y1="281"
+          x2="204"
+          y2="281"
+          stroke="var(--border-subtle)"
+          strokeWidth="1.2"
+          strokeDasharray="3 3"
+        />
+        <line
+          x1="460"
+          y1="281"
+          x2="564"
+          y2="281"
+          stroke="var(--border-subtle)"
+          strokeWidth="1.2"
+          strokeDasharray="3 3"
+        />
+
+        {/* Soft glowing base duct streams + animated dashes */}
         <path
-          d={
-            bypassOpen
-              ? "M 16 121 L 235 121 L 430 112 L 540 121 L 648 121"
-              : "M 16 121 L 210 121 C 245 121, 255 182, 333 212 C 410 242, 435 121, 488 121 L 648 121"
-          }
+          d={supplyStreamPath}
           fill="none"
-          stroke="var(--accent-cyan)"
+          stroke="url(#dtSupplyStreamGrad)"
+          strokeWidth="10"
+          strokeOpacity="0.14"
+          strokeLinecap="round"
+        />
+        <path
+          d={supplyStreamPath}
+          fill="none"
+          stroke="url(#dtSupplyStreamGrad)"
           strokeWidth="3.2"
           strokeLinecap="round"
           className={streamClass}
           style={streamStyle}
         />
-        {/* Heated Supply air out of HAC1 into House */}
+
         <path
-          d="M 738 121 L 814 121"
+          d="M 764 126 L 808 126"
+          fill="none"
+          stroke={afterheatActive ? "var(--accent-amber)" : "var(--accent-teal)"}
+          strokeWidth="10"
+          strokeOpacity="0.16"
+          strokeLinecap="round"
+        />
+        <path
+          d="M 764 126 L 808 126"
           fill="none"
           stroke={afterheatActive ? "var(--accent-amber)" : "var(--accent-teal)"}
           strokeWidth="3.4"
@@ -386,529 +714,1100 @@ export function UnitCutaway({ unit, controller, activeZone, onSelectZone }: Unit
           className={streamClass}
           style={streamStyle}
         />
-        {/* Extract air: House T3 -> Exchanger -> Extract Fan -> Exhaust T4 */}
+
         <path
-          d="M 814 317 L 455 317 C 410 317, 395 256, 333 226 C 270 196, 245 317, 200 317 L 16 317"
+          d={extractStreamPath}
           fill="none"
-          stroke="var(--accent-purple)"
+          stroke="url(#dtExtractStreamGrad)"
+          strokeWidth="10"
+          strokeOpacity="0.13"
+          strokeLinecap="round"
+        />
+        <path
+          d={extractStreamPath}
+          fill="none"
+          stroke="url(#dtExtractStreamGrad)"
           strokeWidth="3"
           strokeLinecap="round"
           className={streamClass}
           style={streamStyle}
         />
 
-        {/* ZONE 1: FILTER */}
-        <g {...zoneProps("filter", "Filterstatus og modstand")}>
-          <rect
-            x="104"
-            y="84"
-            width="86"
-            height="86"
-            rx="13"
-            fill="var(--unit-chamber-fill)"
-            {...zoneHighlight("filter", "var(--accent-teal)")}
-          />
-          {/* Pleated filter zig-zag */}
-          <path
-            d="M 124 98 L 132 142 L 140 98 L 148 142 L 156 98 L 164 142 L 172 98"
-            fill="none"
-            stroke={filterAccent}
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <text
-            x="147"
-            y="156"
-            textAnchor="middle"
-            fontSize="10"
-            fontWeight="700"
-            fill="var(--text-primary)"
-          >
-            {filterBadgeText}
-          </text>
-          <text
-            x="147"
-            y="166"
-            textAnchor="middle"
-            fontSize="8.5"
-            fontWeight="600"
-            fill="var(--text-muted)"
-          >
-            T1-FILTER
-          </text>
-        </g>
+        {/* Directional airflow arrowheads + moving particles */}
+        <polygon points="62,126 54,121 54,131" fill="var(--accent-cyan)" opacity="0.85" />
+        <polygon points="654,126 646,121 646,131" fill="var(--accent-teal)" opacity="0.85" />
+        <polygon
+          points="794,126 786,121 786,131"
+          fill={afterheatActive ? "var(--accent-amber)" : "var(--accent-teal)"}
+          opacity="0.9"
+        />
+        <polygon points="654,333 662,328 662,338" fill="var(--accent-teal)" opacity="0.85" />
+        <polygon points="52,333 60,328 60,338" fill="var(--accent-blue)" opacity="0.85" />
+        {!paused && (
+          <>
+            <circle r="2.7" fill="var(--accent-cyan)" opacity="0.9">
+              <animateMotion dur={flowSpeed * 2.2 + "s"} repeatCount="indefinite" path={supplyStreamPath} />
+            </circle>
+            <circle r="2.7" fill="var(--accent-purple)" opacity="0.85">
+              <animateMotion dur={flowSpeed * 2.4 + "s"} repeatCount="indefinite" path={extractStreamPath} />
+            </circle>
+          </>
+        )}
 
-        {/* ZONE 2: EXCHANGER + BYPASS */}
-        <g {...zoneProps("exchanger", "Modstrømsveksler og bypass-klap")}>
+        {/* ZONE 1A: INTAKE FILTER (F7) */}
+        <PleatedFilter
+          x={114}
+          y={84}
+          width={86}
+          height={86}
+          title="INDBLÆS · F7"
+          badge={filterBadgeText}
+          accent={filterAccent}
+          highlighted={zoneHighlight("filter", filterAccent)}
+          onSelect={() => onSelectZone(activeZone === "filter" ? null : "filter")}
+        />
+
+        {/* ZONE 1B: EXTRACT FILTER (G4) */}
+        <PleatedFilter
+          x={466}
+          y={290}
+          width={100}
+          height={86}
+          title="UDSUG · G4"
+          badge={filterBadgeText}
+          accent={filterAccent}
+          highlighted={zoneHighlight("filter", filterAccent)}
+          onSelect={() => onSelectZone(activeZone === "filter" ? null : "filter")}
+        />
+
+        {/* ZONE 2: COUNTER-FLOW HEAT EXCHANGER + BYPASS + CONDENSATE PAN */}
+        <g {...zoneProps("exchanger", "Modstrømsveksler, bypass-klap og kondensbakke")}>
           <rect
             x="208"
-            y="82"
-            width="250"
-            height="284"
-            rx="16"
+            y="80"
+            width="248"
+            height="306"
+            rx="15"
             fill="var(--unit-chamber-fill)"
-            fillOpacity="0.55"
+            fillOpacity="0.58"
             {...zoneHighlight("exchanger", "var(--accent-teal)")}
           />
 
-          {/* Bypass channel & moving damper */}
+          {/* Motorized Bypass Damper Channel */}
           <rect
-            x="222"
-            y="92"
-            width="222"
+            x="218"
+            y="86"
+            width="228"
             height="34"
             rx="8"
             fill="var(--bg-inset)"
             stroke="var(--border-subtle)"
             strokeWidth="1"
           />
+          <rect
+            x="222"
+            y="92"
+            width="18"
+            height="22"
+            rx="4"
+            fill="var(--unit-shell-fill)"
+            stroke={bypassOpen || bypassMoving ? "var(--accent-cyan)" : "var(--border-strong)"}
+            strokeWidth="1.1"
+          />
           <line
-            x1="244"
-            y1="117"
-            x2="394"
-            y2="117"
-            stroke={bypassOpen ? "var(--accent-cyan)" : "var(--text-muted)"}
+            x1="240"
+            y1="112"
+            x2="352"
+            y2="112"
+            stroke={bypassOpen || bypassMoving ? "var(--accent-cyan)" : "var(--text-muted)"}
             strokeWidth="3.2"
             strokeLinecap="round"
-            transform={bypassOpen ? "rotate(-16 244 117)" : undefined}
+            transform={bypassOpen ? "rotate(-18 240 112)" : undefined}
             style={{ transition: "transform 0.45s ease" }}
           />
-          <circle cx="244" cy="117" r="4" fill="var(--accent-cyan)" />
+          <circle
+            cx="240"
+            cy="112"
+            r="3.8"
+            fill={bypassOpen || bypassMoving ? "var(--accent-cyan)" : "var(--text-muted)"}
+          />
           <text
-            x="436"
-            y="112"
+            x="438"
+            y="107"
             textAnchor="end"
             fontSize="9.5"
             fontWeight="680"
-            fill={bypassOpen ? "var(--accent-cyan)" : "var(--text-secondary)"}
+            fill={
+              bypassMoving
+                ? "var(--accent-amber)"
+                : bypassOpen
+                  ? "var(--accent-cyan)"
+                  : "var(--text-secondary)"
+            }
           >
-            {bypassOpen ? "Bypass ÅBEN" : "Bypass lukket"}
+            {bypassStatusText}
           </text>
 
-          {/* Hexagonal counter-flow core */}
+          {/* Diamond Counter-Flow Core */}
           <polygon
-            points="333,138 430,185 430,285 333,332 236,285 236,185"
-            fill="var(--unit-shell-fill)"
+            points="332,128 434,222 332,316 230,222"
+            fill="url(#dtExchangerGrad)"
             stroke="var(--accent-teal)"
-            strokeOpacity="0.65"
+            strokeOpacity="0.72"
             strokeWidth="1.8"
           />
-          {/* Heat transfer plate lines */}
-          {[-42, -28, -14, 0, 14, 28, 42].map(offset => (
-            <line
-              key={offset}
-              x1={276 + offset * 0.55}
-              y1={194 + Math.abs(offset) * 0.25}
-              x2={390 + offset * 0.55}
-              y2={276 - Math.abs(offset) * 0.25}
+
+          {/* 9 Fine Internal Thermal Plates */}
+          {[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].map((f, idx) => {
+            const x1 = 230 + 102 * f;
+            const y1 = 222 - 94 * f;
+            const x2 = 332 + 102 * f;
+            const y2 = 316 - 94 * f;
+            return (
+              <line
+                key={idx}
+                x1={x1.toFixed(1)}
+                y1={y1.toFixed(1)}
+                x2={x2.toFixed(1)}
+                y2={y2.toFixed(1)}
+                stroke={idx < 4 ? "var(--accent-cyan)" : idx > 4 ? "var(--accent-amber)" : "var(--accent-teal)"}
+                strokeOpacity="0.34"
+                strokeWidth="1.25"
+              />
+            );
+          })}
+
+          {/* Clickable Center Recovery Pill */}
+          <g
+            className="temp-pill-hit"
+            role="button"
+            tabIndex={0}
+            aria-label="Åbn 24-timers graf for varmegenvinding"
+            onClick={e => {
+              e.stopPropagation();
+              onOpenChart("recovery");
+            }}
+            onKeyDown={e => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenChart("recovery");
+              }
+            }}
+          >
+            <rect
+              x="277"
+              y="199"
+              width="110"
+              height="46"
+              rx="11"
+              fill="var(--bg-surface-solid)"
               stroke="var(--accent-teal)"
-              strokeOpacity="0.26"
-              strokeWidth="1.3"
+              strokeOpacity="0.68"
+              strokeWidth="1.4"
             />
-          ))}
-          {/* Recovery badge inside core */}
-          <rect
-            x="283"
-            y="214"
-            width="100"
-            height="44"
-            rx="11"
-            fill="var(--bg-surface-solid)"
-            stroke="var(--accent-teal)"
-            strokeOpacity="0.55"
-            strokeWidth="1.2"
+            <MiniChartIcon x={371} y={206} color="var(--accent-teal)" />
+            <text
+              x="328"
+              y="216"
+              textAnchor="middle"
+              fontSize="9"
+              fontWeight="650"
+              fill="var(--text-secondary)"
+            >
+              GENVINDING
+            </text>
+            <text
+              x="332"
+              y="236"
+              textAnchor="middle"
+              fontSize="14.5"
+              fontWeight="750"
+              fill="var(--accent-teal)"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {fmtInt(recoveryPct, "%")}
+            </text>
+          </g>
+
+          {/* Condensate Drain Pan + Animated Drop when outdoor < 8°C */}
+          <path
+            d="M 252 332 L 262 348 L 402 348 L 412 332"
+            fill="none"
+            stroke={condensing ? "var(--accent-blue)" : "var(--border-strong)"}
+            strokeWidth="2"
+            strokeLinejoin="round"
           />
+          <line
+            x1="332"
+            y1="348"
+            x2="332"
+            y2="362"
+            stroke={condensing ? "var(--accent-blue)" : "var(--border-strong)"}
+            strokeWidth="3"
+            strokeLinecap="round"
+          />
+          {condensing && (
+            <>
+              <rect
+                x="265"
+                y="343"
+                width="134"
+                height="4"
+                rx="2"
+                fill="var(--accent-blue)"
+                fillOpacity="0.45"
+              />
+              <circle cx="332" cy="322" r="2.6" fill="var(--accent-cyan)">
+                <animate
+                  attributeName="cy"
+                  values="320;343;343"
+                  dur="2.1s"
+                  repeatCount="indefinite"
+                />
+                <animate
+                  attributeName="opacity"
+                  values="0;1;0"
+                  dur="2.1s"
+                  repeatCount="indefinite"
+                />
+              </circle>
+            </>
+          )}
           <text
-            x="333"
-            y="231"
+            x="332"
+            y="376"
             textAnchor="middle"
-            fontSize="9.5"
-            fontWeight="600"
-            fill="var(--text-secondary)"
+            fontSize="8.5"
+            fontWeight="620"
+            fill={condensing ? "var(--accent-blue)" : "var(--text-muted)"}
           >
-            GENVINDING
-          </text>
-          <text
-            x="333"
-            y="249"
-            textAnchor="middle"
-            fontSize="14"
-            fontWeight="740"
-            fill="var(--accent-teal)"
-            style={{ fontVariantNumeric: "tabular-nums" }}
-          >
-            {fmtInt(recoveryPct, "%")}
+            {condensing ? "Kondensafledning aktiv (< 8 °C)" : "Kondensbakke (tør)"}
           </text>
         </g>
 
         {/* ZONE 3: FANS (Supply top-right + Extract bottom-left) */}
         <g {...zoneProps("fans", "Indblæsnings- og udsugningsblæser")}>
-          {/* Supply fan box */}
+          {/* Supply scroll fan box */}
           <rect
-            x="476"
+            x="466"
             y="84"
-            width="122"
+            width="100"
             height="86"
-            rx="13"
+            rx="12"
             fill="var(--unit-chamber-fill)"
             {...zoneHighlight("fans", "var(--accent-blue)")}
           />
-          <FanImpeller
-            cx={512}
-            cy={125}
-            r={23}
+          <ScrollFan
+            cx={490}
+            cy={127}
+            r={17}
             duration={supplyFanDur}
             paused={paused}
             color="var(--accent-blue)"
+            outletSide="right"
           />
-          <text
-            x="544"
-            y="113"
-            fontSize="9.5"
-            fontWeight="640"
-            fill="var(--text-secondary)"
+          <g
+            className="temp-pill-hit"
+            role="button"
+            tabIndex={0}
+            aria-label="Åbn 24-timers graf for blæserhastighed"
+            onClick={e => {
+              e.stopPropagation();
+              onOpenChart("fans");
+            }}
+            onKeyDown={e => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenChart("fans");
+              }
+            }}
           >
-            Indblæs
-          </text>
-          <text
-            x="544"
-            y="130"
-            fontSize="13"
-            fontWeight="720"
-            fill="var(--text-primary)"
-            style={{ fontVariantNumeric: "tabular-nums" }}
-          >
-            {fmtInt(supplyPct, "%")}
-          </text>
-          <text
-            x="544"
-            y="146"
-            fontSize="9.5"
-            fontWeight="580"
-            fill="var(--text-muted)"
-            style={{ fontVariantNumeric: "tabular-nums" }}
-          >
-            {fmtInt(supplyRpm, "rpm")}
-          </text>
+            <rect
+              x="518"
+              y="93"
+              width="44"
+              height="68"
+              rx="8"
+              fill="var(--bg-surface-solid)"
+              stroke="var(--accent-blue)"
+              strokeOpacity="0.38"
+              strokeWidth="1"
+            />
+            <text x="540" y="107" textAnchor="middle" fontSize="8.5" fontWeight="650" fill="var(--text-secondary)">
+              Indblæs
+            </text>
+            <text
+              x="540"
+              y="126"
+              textAnchor="middle"
+              fontSize="12"
+              fontWeight="730"
+              fill="var(--text-primary)"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {fmtInt(supplyPct, "%")}
+            </text>
+            <text
+              x="540"
+              y="141"
+              textAnchor="middle"
+              fontSize="8.2"
+              fontWeight="600"
+              fill="var(--text-muted)"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {fmtInt(supplyRpm)}
+            </text>
+            <text x="540" y="152" textAnchor="middle" fontSize="7.5" fill="var(--text-muted)">
+              rpm
+            </text>
+          </g>
 
-          {/* Extract fan box */}
+          {/* Extract scroll fan box */}
           <rect
-            x="104"
-            y="268"
-            width="122"
+            x="112"
+            y="290"
+            width="90"
             height="86"
-            rx="13"
+            rx="12"
             fill="var(--unit-chamber-fill)"
             {...zoneHighlight("fans", "var(--accent-purple)")}
           />
-          <FanImpeller
+          <ScrollFan
             cx={140}
-            cy={309}
-            r={23}
+            cy={333}
+            r={16}
             duration={extractFanDur}
             paused={paused}
             color="var(--accent-purple)"
+            outletSide="left"
           />
-          <text
-            x="172"
-            y="297"
-            fontSize="9.5"
-            fontWeight="640"
-            fill="var(--text-secondary)"
+          <g
+            className="temp-pill-hit"
+            role="button"
+            tabIndex={0}
+            aria-label="Åbn 24-timers graf for blæserhastighed"
+            onClick={e => {
+              e.stopPropagation();
+              onOpenChart("fans");
+            }}
+            onKeyDown={e => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenChart("fans");
+              }
+            }}
           >
-            Udsug
-          </text>
-          <text
-            x="172"
-            y="314"
-            fontSize="13"
-            fontWeight="720"
-            fill="var(--text-primary)"
-            style={{ fontVariantNumeric: "tabular-nums" }}
-          >
-            {fmtInt(extractPct, "%")}
-          </text>
-          <text
-            x="172"
-            y="330"
-            fontSize="9.5"
-            fontWeight="580"
-            fill="var(--text-muted)"
-            style={{ fontVariantNumeric: "tabular-nums" }}
-          >
-            {fmtInt(extractRpm, "rpm")}
-          </text>
+            <rect
+              x="162"
+              y="299"
+              width="36"
+              height="68"
+              rx="8"
+              fill="var(--bg-surface-solid)"
+              stroke="var(--accent-purple)"
+              strokeOpacity="0.38"
+              strokeWidth="1"
+            />
+            <text x="180" y="313" textAnchor="middle" fontSize="8" fontWeight="650" fill="var(--text-secondary)">
+              Udsug
+            </text>
+            <text
+              x="180"
+              y="331"
+              textAnchor="middle"
+              fontSize="11"
+              fontWeight="730"
+              fill="var(--text-primary)"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {fmtInt(extractPct, "%")}
+            </text>
+            <text
+              x="180"
+              y="346"
+              textAnchor="middle"
+              fontSize="8"
+              fontWeight="600"
+              fill="var(--text-muted)"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {fmtInt(extractRpm)}
+            </text>
+            <text x="180" y="357" textAnchor="middle" fontSize="7.3" fill="var(--text-muted)">
+              rpm
+            </text>
+          </g>
         </g>
 
-        {/* T2 Probe between HCH5 and HAC 1 */}
-        <circle cx="626" cy="121" r="4" fill="var(--accent-cyan)" />
+        {/* 1-WIRE T2 Probe between HCH 5 and HAC 1 */}
         <line
-          x1="626"
-          y1="121"
-          x2="626"
-          y2="160"
+          x1="623"
+          y1="126"
+          x2="623"
+          y2="165"
           stroke="var(--accent-cyan)"
-          strokeOpacity="0.6"
+          strokeOpacity="0.7"
           strokeDasharray="2 2"
+          strokeWidth="1.2"
         />
-        <TempBadge
-          x={598}
-          y={186}
-          label="Før flade (T2)"
+        <circle cx="623" cy="126" r="4" fill="var(--accent-cyan)" />
+        <ClickableTempPill
+          x={623}
+          y={165}
+          width={88}
+          height={42}
+          label="T2 Før flade"
           value={fmtTemp(t2Temp)}
           accent="var(--accent-cyan)"
           align="middle"
-        />
-        <line
-          x1="626"
-          y1="160"
-          x2="598"
-          y2="186"
-          stroke="var(--accent-cyan)"
-          strokeOpacity="0.45"
-          strokeWidth="1"
+          chartKey="beforeHeater"
+          onOpenChart={onOpenChart}
         />
 
-        {/* ZONE 4: AFTERHEAT COIL (HAC 1) */}
-        <g {...zoneProps("afterheat", "Eftervarmeflade HAC 1")}>
+        {/* T-frost water-side sensor pill (cleanly routed outside water box & pipes) */}
+        <path
+          d="M 667 228 L 667 182 L 682 182 L 682 164"
+          fill="none"
+          stroke="var(--accent-blue)"
+          strokeOpacity="0.65"
+          strokeDasharray="3 2"
+          strokeWidth="1.2"
+        />
+        <circle cx="682" cy="164" r="3.4" fill="var(--accent-blue)" />
+        <ClickableTempPill
+          x={623}
+          y={218}
+          width={88}
+          height={42}
+          label="T-frost Vand"
+          value={fmtTemp(frostTemp)}
+          accent="var(--accent-blue)"
+          align="middle"
+          chartKey="frost"
+          onOpenChart={onOpenChart}
+        />
+
+        {/* ZONE 4: HAC 1 AFTERHEAT COIL + 0-10V ACTUATOR VALVE */}
+        <g {...zoneProps("afterheat", "Eftervarmeflade HAC 1 og 0-10V ventil")}>
+          {/* Motorized 0-10V valve actuator mounted on top */}
           <rect
-            x="644"
-            y="66"
-            width="106"
-            height="112"
-            rx="14"
-            fill="var(--unit-chamber-fill)"
-            {...zoneHighlight("afterheat", "var(--accent-amber)")}
+            x="678"
+            y="36"
+            width="84"
+            height="48"
+            rx="9"
+            fill="var(--bg-surface-solid)"
+            stroke={afterheatActive ? "var(--accent-amber)" : "var(--border-strong)"}
+            strokeWidth="1.2"
           />
           <text
-            x="697"
-            y="84"
+            x="720"
+            y="50"
             textAnchor="middle"
-            fontSize="9.5"
-            fontWeight="700"
+            fontSize="8.5"
+            fontWeight="680"
             fill="var(--text-secondary)"
           >
-            EFTERVARME · HAC 1
+            0-10V AKTUATOR
           </text>
-          {/* Copper/amber fins */}
-          {[0, 1, 2, 3, 4, 5, 6, 7].map(i => (
-            <rect
-              key={i}
-              x={661 + i * 9.5}
-              y={94}
-              width="4.5"
-              height="48"
-              rx="2"
-              fill={afterheatActive ? "var(--accent-amber)" : "var(--text-muted)"}
-              fillOpacity={afterheatActive ? 0.85 : 0.35}
-            />
-          ))}
-          {/* Power & level readout */}
           <text
-            x="697"
-            y="159"
+            x="720"
+            y="64"
             textAnchor="middle"
-            fontSize="11.5"
+            fontSize="10.5"
             fontWeight="720"
             fill={afterheatActive ? "var(--accent-amber)" : "var(--text-primary)"}
             style={{ fontVariantNumeric: "tabular-nums" }}
           >
-            {afterheatLevel !== null ? `Trin ${Math.round(afterheatLevel)}/10` : "HAC 1"}
-            {afterheatW !== null ? ` · ${Math.round(afterheatW)} W` : ""}
+            {afterheatLevel !== null ? `Trin ${Math.round(afterheatLevel)}/10` : "Passiv"}
+            {afterheatValvePct !== null ? ` (${Math.round(afterheatValvePct)}%)` : ""}
           </text>
+          {/* Valve opening bar 0..100% */}
+          <rect
+            x="688"
+            y="71"
+            width="64"
+            height="6"
+            rx="3"
+            fill="var(--bg-inset)"
+            stroke="var(--border-subtle)"
+            strokeWidth="0.8"
+          />
+          <rect
+            x="688"
+            y="71"
+            width={Math.max(valveFraction > 0 ? 4 : 0, 64 * valveFraction)}
+            height="6"
+            rx="3"
+            fill={afterheatActive ? "var(--accent-amber)" : "var(--accent-teal)"}
+          />
+          {/* Valve stem down into coil */}
+          <line
+            x1="720"
+            y1="84"
+            x2="720"
+            y2="92"
+            stroke="var(--border-strong)"
+            strokeWidth="2.5"
+          />
+
+          {/* Main coil body */}
+          <rect
+            x="670"
+            y="90"
+            width="98"
+            height="78"
+            rx="13"
+            fill="var(--unit-chamber-fill)"
+            {...zoneHighlight("afterheat", "var(--accent-amber)")}
+          />
+          {afterheatActive && (
+            <rect
+              x="674"
+              y="94"
+              width="90"
+              height="70"
+              rx="10"
+              fill="url(#dtCoilAura)"
+              className="coil-glow-active"
+            />
+          )}
           <text
-            x="697"
-            y="171"
+            x="719"
+            y="104"
             textAnchor="middle"
             fontSize="8.5"
-            fill="var(--text-muted)"
+            fontWeight="700"
+            fill="var(--text-secondary)"
           >
-            {afterheatActive ? "Varmer aktivt" : "Passiv / stand-by"}
+            HAC 1 FLADE
+          </text>
+          {/* Copper-tube finned coil */}
+          {[0, 1, 2, 3, 4, 5, 6].map(i => (
+            <rect
+              key={i}
+              x={682 + i * 11}
+              y={109}
+              width="5"
+              height="36"
+              rx="2"
+              fill={afterheatActive ? "var(--accent-amber)" : "var(--accent-orange)"}
+              fillOpacity={afterheatActive ? 0.88 : 0.34}
+            />
+          ))}
+          <path
+            d="M 684 116 L 754 116 M 684 127 L 754 127 M 684 138 L 754 138"
+            stroke={afterheatActive ? "var(--accent-orange)" : "var(--text-muted)"}
+            strokeOpacity={afterheatActive ? 0.8 : 0.38}
+            strokeWidth="1.4"
+          />
+          <text
+            x="719"
+            y="160"
+            textAnchor="middle"
+            fontSize="9.5"
+            fontWeight="700"
+            fill={afterheatActive ? "var(--accent-amber)" : "var(--text-muted)"}
+            style={{ fontVariantNumeric: "tabular-nums" }}
+          >
+            {afterheatW !== null ? `${Math.round(afterheatW)} W` : afterheatActive ? "Aktiv" : "Standby"}
           </text>
         </g>
 
-        {/* ZONE 5: 1-WIRE WATER LOOP */}
-        <g {...zoneProps("water", "1-Wire vandkreds fremløb og retur")}>
-          {/* Clean vertical riser pipes between coil (y=178) and water card (y=198) */}
-          <line x1="680" y1="178" x2="680" y2="198" stroke="var(--accent-orange)" strokeWidth="3.2" strokeLinecap="round" />
-          <polygon points="680,179 676,187 684,187" fill="var(--accent-orange)" />
-          <line x1="724" y1="178" x2="724" y2="198" stroke="var(--accent-blue)" strokeWidth="3.2" strokeLinecap="round" />
-          <polygon points="724,197 720,189 728,189" fill="var(--accent-blue)" />
+        {/* ZONE 5: 1-WIRE WATER LOOP (clean pipes between y=168 and y=198, ZERO text crossings) */}
+        <g {...zoneProps("water", "1-Wire vandkreds fremløb, retur og afkøling")}>
+          {/* Orange flow riser UP into coil */}
+          <line
+            x1="702"
+            y1="168"
+            x2="702"
+            y2="198"
+            stroke="var(--accent-orange)"
+            strokeWidth="3.5"
+            strokeLinecap="round"
+          />
+          <line
+            x1="702"
+            y1="198"
+            x2="702"
+            y2="168"
+            stroke="#fff"
+            strokeOpacity="0.55"
+            strokeWidth="1.4"
+            className={waterStreamClass}
+          />
+          <polygon points="702,170 698,178 706,178" fill="var(--accent-orange)" />
+
+          {/* Blue return riser DOWN out of coil + Danfoss RLV 15 symbol */}
+          <line
+            x1="740"
+            y1="168"
+            x2="740"
+            y2="198"
+            stroke="var(--accent-blue)"
+            strokeWidth="3.5"
+            strokeLinecap="round"
+          />
+          <line
+            x1="740"
+            y1="168"
+            x2="740"
+            y2="198"
+            stroke="#fff"
+            strokeOpacity="0.55"
+            strokeWidth="1.4"
+            className={waterStreamClass}
+          />
+          <polygon points="740,196 736,188 744,188" fill="var(--accent-blue)" />
+
+          {/* Danfoss RLV 15 lockshield symbol on return pipe */}
+          <polygon
+            points="734,178 746,178 734,186 746,186"
+            fill="var(--bg-surface-solid)"
+            stroke="var(--accent-blue)"
+            strokeWidth="1.2"
+          />
+          <text x="750" y="185" fontSize="7.5" fontWeight="680" fill="var(--accent-blue)">
+            RLV 15
+          </text>
+
+          {/* 1-Wire Water Loop Box */}
           <rect
-            x="644"
+            x="674"
             y="198"
-            width="116"
-            height="84"
-            rx="13"
+            width="124"
+            height="102"
+            rx="12"
             fill="var(--unit-chamber-fill)"
             {...zoneHighlight("water", "var(--accent-orange)")}
           />
           <text
-            x="702"
-            y="216"
+            x="736"
+            y="212"
             textAnchor="middle"
-            fontSize="9"
+            fontSize="8.5"
             fontWeight="680"
             fill="var(--text-muted)"
           >
             1-WIRE VANDKREDS
           </text>
-          <text
-            x="654"
-            y="241"
-            fontSize="10"
-            fontWeight="640"
-            fill="var(--accent-orange)"
+
+          {/* Clickable Fremløb row */}
+          <g
+            className="temp-pill-hit"
+            role="button"
+            tabIndex={0}
+            aria-label="Åbn 24-timers graf for fremløbstemperatur"
+            onClick={e => {
+              e.stopPropagation();
+              onOpenChart("flowWater");
+            }}
+            onKeyDown={e => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenChart("flowWater");
+              }
+            }}
           >
-            Frem:
-          </text>
-          <text
-            x="750"
-            y="241"
-            textAnchor="end"
-            fontSize="10.5"
-            fontWeight="700"
-            fill="var(--text-primary)"
-            style={{ fontVariantNumeric: "tabular-nums" }}
+            <rect
+              x="680"
+              y="218"
+              width="112"
+              height="23"
+              rx="6"
+              fill="var(--bg-surface-solid)"
+              stroke="var(--accent-orange)"
+              strokeOpacity="0.45"
+              strokeWidth="1"
+            />
+            <text x="687" y="233" fontSize="9.2" fontWeight="650" fill="var(--accent-orange)">
+              Fremløb
+            </text>
+            <text
+              x="772"
+              y="233"
+              textAnchor="end"
+              fontSize="10"
+              fontWeight="720"
+              fill="var(--text-primary)"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {fmtTemp(flowTemp)}
+            </text>
+            <MiniChartIcon x={778} y={225} color="var(--accent-orange)" />
+          </g>
+
+          {/* Clickable Retur row */}
+          <g
+            className="temp-pill-hit"
+            role="button"
+            tabIndex={0}
+            aria-label="Åbn 24-timers graf for returtemperatur"
+            onClick={e => {
+              e.stopPropagation();
+              onOpenChart("returnWater");
+            }}
+            onKeyDown={e => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenChart("returnWater");
+              }
+            }}
           >
-            {fmtTemp(flowTemp)}
-          </text>
-          <text
-            x="654"
-            y="266"
-            fontSize="10"
-            fontWeight="640"
-            fill="var(--accent-blue)"
+            <rect
+              x="680"
+              y="245"
+              width="112"
+              height="23"
+              rx="6"
+              fill="var(--bg-surface-solid)"
+              stroke="var(--accent-blue)"
+              strokeOpacity="0.45"
+              strokeWidth="1"
+            />
+            <text x="687" y="260" fontSize="9.2" fontWeight="650" fill="var(--accent-blue)">
+              Retur
+            </text>
+            <text
+              x="772"
+              y="260"
+              textAnchor="end"
+              fontSize="10"
+              fontWeight="720"
+              fill="var(--text-primary)"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {fmtTemp(returnTemp)}
+            </text>
+            <MiniChartIcon x={778} y={252} color="var(--accent-blue)" />
+          </g>
+
+          {/* Clickable ΔT Afkøling row */}
+          <g
+            className="temp-pill-hit"
+            role="button"
+            tabIndex={0}
+            aria-label="Åbn 24-timers graf for vandafkøling ΔT"
+            onClick={e => {
+              e.stopPropagation();
+              onOpenChart("waterDelta");
+            }}
+            onKeyDown={e => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenChart("waterDelta");
+              }
+            }}
           >
-            Retur:
-          </text>
-          <text
-            x="750"
-            y="266"
-            textAnchor="end"
-            fontSize="10.5"
-            fontWeight="700"
-            fill="var(--text-primary)"
-            style={{ fontVariantNumeric: "tabular-nums" }}
-          >
-            {fmtTemp(returnTemp)}
-          </text>
+            <rect
+              x="680"
+              y="272"
+              width="112"
+              height="23"
+              rx="6"
+              fill="var(--bg-surface-solid)"
+              stroke="var(--accent-teal)"
+              strokeOpacity="0.45"
+              strokeWidth="1"
+            />
+            <text x="687" y="287" fontSize="9.2" fontWeight="650" fill="var(--accent-teal)">
+              ΔT Afkøl.
+            </text>
+            <text
+              x="772"
+              y="287"
+              textAnchor="end"
+              fontSize="10"
+              fontWeight="720"
+              fill="var(--text-primary)"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {waterDelta !== null ? `${fmt(waterDelta, 1)} K` : "—"}
+            </text>
+            <MiniChartIcon x={778} y={279} color="var(--accent-teal)" />
+          </g>
         </g>
 
         {/* ZONE 6: INDOOR / HOUSE */}
         <g {...zoneProps("indoor", "Indeklima og rum i boligen")}>
           <rect
-            x="778"
-            y="52"
-            width="92"
-            height="332"
-            rx="18"
+            x="806"
+            y="90"
+            width="102"
+            height="286"
+            rx="16"
             fill="var(--unit-chamber-fill)"
             {...zoneHighlight("indoor", "var(--accent-teal)")}
           />
-          {/* Simple house roof accent */}
           <path
-            d="M 796 196 L 824 174 L 852 196"
+            d="M 829 194 L 857 170 L 885 194"
             fill="none"
             stroke="var(--accent-teal)"
-            strokeWidth="2"
+            strokeWidth="2.1"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
           <text
-            x="824"
-            y="214"
+            x="857"
+            y="212"
             textAnchor="middle"
             fontSize="10"
-            fontWeight="700"
+            fontWeight="720"
             fill="var(--text-primary)"
           >
             BOLIG
           </text>
-          <text
-            x="824"
-            y="234"
-            textAnchor="middle"
-            fontSize="11.5"
-            fontWeight="700"
-            fill="var(--accent-teal)"
-            style={{ fontVariantNumeric: "tabular-nums" }}
+
+          {/* Clickable CO2 / RH indoor pill */}
+          <g
+            className="temp-pill-hit"
+            role="button"
+            tabIndex={0}
+            aria-label="Åbn 24-timers graf for bolig CO₂ og fugt"
+            onClick={e => {
+              e.stopPropagation();
+              onOpenChart("indoor");
+            }}
+            onKeyDown={e => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenChart("indoor");
+              }
+            }}
           >
-            {fmtInt(co2, "ppm")}
-          </text>
-          <text
-            x="824"
-            y="251"
-            textAnchor="middle"
-            fontSize="10.5"
-            fontWeight="640"
-            fill="var(--text-secondary)"
-            style={{ fontVariantNumeric: "tabular-nums" }}
-          >
-            RH {fmtInt(indoorRh, "%")}
-          </text>
+            <rect
+              x="814"
+              y="222"
+              width="86"
+              height="48"
+              rx="10"
+              fill="var(--bg-surface-solid)"
+              stroke="var(--accent-teal)"
+              strokeOpacity="0.55"
+              strokeWidth="1.2"
+            />
+            <MiniChartIcon x={886} y={228} color="var(--accent-teal)" />
+            <text
+              x="854"
+              y="241"
+              textAnchor="middle"
+              fontSize="11.5"
+              fontWeight="730"
+              fill="var(--accent-teal)"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {fmtInt(co2, "ppm")}
+            </text>
+            <text
+              x="857"
+              y="259"
+              textAnchor="middle"
+              fontSize="10"
+              fontWeight="640"
+              fill="var(--text-secondary)"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              RH {fmtInt(indoorRh, "%")}
+            </text>
+          </g>
         </g>
 
-        {/* 4 Port Temperature Badges */}
-        <TempBadge
-          x={14}
-          y={44}
-          label="Udeluft (T1)"
+        {/* 4 Outer Port Clickable Temperature Pills */}
+        <ClickableTempPill
+          x={6}
+          y={50}
+          width={88}
+          height={42}
+          label="T1 Udeluft"
           value={fmtTemp(outdoorTemp)}
           accent="var(--accent-cyan)"
           align="start"
+          chartKey="outdoor"
+          onOpenChart={onOpenChart}
         />
-        <TempBadge
-          x={14}
-          y={352}
-          label="Afkast (T4)"
+        <ClickableTempPill
+          x={6}
+          y={366}
+          width={88}
+          height={42}
+          label="T4 Afkast"
           value={fmtTemp(exhaustTemp)}
-          accent="var(--accent-purple)"
+          accent="var(--accent-blue)"
           align="start"
+          chartKey="exhaust"
+          onOpenChart={onOpenChart}
         />
-        <TempBadge
-          x={866}
-          y={60}
-          label="Indblæs (T2AH)"
+        <ClickableTempPill
+          x={908}
+          y={36}
+          width={116}
+          height={44}
+          label="T2AH Indblæs"
           value={fmtTemp(supplyTemp)}
           accent={afterheatActive ? "var(--accent-amber)" : "var(--accent-teal)"}
           align="end"
+          chartKey="afterHeater"
+          onOpenChart={onOpenChart}
         />
-        <TempBadge
-          x={866}
-          y={340}
-          label="Udsugning (T3)"
+        <ClickableTempPill
+          x={798}
+          y={366}
+          width={112}
+          height={42}
+          label="T3 Udsugning"
           value={fmtTemp(extractTemp)}
           accent="var(--accent-purple)"
           align="end"
+          chartKey="extract"
+          onOpenChart={onOpenChart}
         />
 
         {/* Paused banner overlay if standby or bonfire */}
         {paused && (
           <g>
             <rect
-              x="268"
-              y="344"
-              width="130"
-              height="26"
-              rx="13"
+              x="442"
+              y="60"
+              width="122"
+              height="22"
+              rx="11"
               fill="var(--accent-amber-soft)"
               stroke="var(--accent-amber)"
               strokeWidth="1.2"
             />
             <text
-              x="333"
-              y="361"
+              x="503"
+              y="74.5"
               textAnchor="middle"
-              fontSize="10.5"
-              fontWeight="700"
+              fontSize="9.5"
+              fontWeight="720"
               fill="var(--accent-amber)"
             >
               {controller.bonfire_active === true ? "BÅLSTOP AKTIV" : "STANDBY AKTIV"}
             </text>
           </g>
         )}
+
+        {/* Bottom Telemetry Strip (Attic 1-Wire, RS485 Live Bus, Power & SFP) */}
+        <rect
+          x="14"
+          y="420"
+          width="894"
+          height="42"
+          rx="12"
+          fill="var(--bg-surface-solid)"
+          stroke="var(--border-subtle)"
+          strokeWidth="1.2"
+        />
+
+        {/* Segment 1: Loftrum (1-Wire) */}
+        <circle cx="32" cy="441" r="4" fill="var(--accent-cyan)" opacity="0.85" />
+        <text x="44" y="437" fontSize="9" fontWeight="620" fill="var(--text-muted)">
+          LOFTRUM (1-WIRE)
+        </text>
+        <text
+          x="44"
+          y="452"
+          fontSize="11.5"
+          fontWeight="720"
+          fill="var(--text-primary)"
+          style={{ fontVariantNumeric: "tabular-nums" }}
+        >
+          {fmtTemp(atticTemp)}
+        </text>
+
+        <line x1="210" y1="428" x2="210" y2="454" stroke="var(--border-subtle)" strokeWidth="1" />
+
+        {/* Segment 2: RS485 Modbus live bus cable */}
+        <line
+          x1="252"
+          y1="448"
+          x2="604"
+          y2="448"
+          stroke={rs485Healthy ? "var(--accent-teal)" : "var(--accent-amber)"}
+          strokeOpacity="0.28"
+          strokeWidth="3"
+          strokeLinecap="round"
+        />
+        <line
+          x1="252"
+          y1="448"
+          x2="604"
+          y2="448"
+          stroke={rs485Healthy ? "var(--accent-teal)" : "var(--accent-amber)"}
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          className="bus-stream"
+        />
+        {[
+          { x: 252, name: "HCH 5" },
+          { x: 428, name: "HAC 1" },
+          { x: 604, name: "Pi" },
+        ].map(node => (
+          <g key={node.name}>
+            <circle
+              cx={node.x}
+              cy="448"
+              r="4.2"
+              fill={rs485Healthy ? "var(--accent-teal)" : "var(--accent-amber)"}
+            />
+            <text
+              x={node.x}
+              y="437"
+              textAnchor="middle"
+              fontSize="9"
+              fontWeight="680"
+              fill="var(--text-primary)"
+            >
+              {node.name}
+            </text>
+          </g>
+        ))}
+        <text
+          x="340"
+          y="436"
+          textAnchor="middle"
+          fontSize="8.5"
+          fontWeight="650"
+          fill={rs485Healthy ? "var(--accent-teal)" : "var(--accent-amber)"}
+        >
+          {rs485Healthy ? "RS485 Modbus · Aktiv" : "RS485 · Tjek bus"}
+        </text>
+        <text
+          x="516"
+          y="436"
+          textAnchor="middle"
+          fontSize="8.5"
+          fontWeight="600"
+          fill="var(--text-muted)"
+        >
+          Live telemetri
+        </text>
+
+        <line x1="646" y1="428" x2="646" y2="454" stroke="var(--border-subtle)" strokeWidth="1" />
+
+        {/* Segment 3: Elforbrug & SFP */}
+        <text x="664" y="437" fontSize="9" fontWeight="620" fill="var(--text-muted)">
+          ELFORBRUG &amp; SFP
+        </text>
+        <text
+          x="664"
+          y="452"
+          fontSize="11.5"
+          fontWeight="720"
+          fill="var(--text-primary)"
+          style={{ fontVariantNumeric: "tabular-nums" }}
+        >
+          {fmtInt(unitPowerW, "W")} · SFP {sfpVal !== null ? fmtInt(sfpVal, "J/m³") : "—"}
+        </text>
       </svg>
 
       <p
@@ -919,7 +1818,7 @@ export function UnitCutaway({ unit, controller, activeZone, onSelectZone }: Unit
           textAlign: "center",
         }}
       >
-        Klik på en del af anlægget (filter, veksler, blæsere, varmeflade eller vandkreds) for live-detaljer
+        Klik på en temperatur for 24-timers graf · klik på en komponent for live-inspektør
       </p>
     </div>
   );

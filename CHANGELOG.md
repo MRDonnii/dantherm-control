@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.14.0-beta.2
+
+Ændret af Antigravity.
+
+- **Meget mere detaljeret HCH 5 + HAC 1-animation i Studio (`v3`):** Dobbeltisoleret kabinet, kondensbakke med dråbe i koldt vejr, to plisserede filtre (F7 indblæsning + G4 udsugning) farvet efter belastningsmætning, 9-pladers modstrømsveksler, bevægeligt bypass-spjæld, sneglehus-blæsere med RPM-skaleret rotation, 1-Wire T2-føler, vandbåren varmeflade med 0–10 V aktuatorbar og vandside-frostføler, Danfoss RLV 15, loftrum, elforbrug/SFP og levende RS485-datapuls.
+- **Klikbare temperaturer med 24-timers graf-popup:** Tryk på enhver temperatur eller måling direkte på anlægget (T1, T2, T2AH, T-frost, Fremløb, Retur, ΔT afkøling, T3, T4, Genvinding, Blæsere eller Bolig CO₂/fugt) for at åbne en interaktiv graf-popup med 6 timer / 24 timer / 7 døgn / 30 døgn, nøgletal og hover-markør.
+
 ## 1.14.0-beta.1
 
 Ændret af Antigravity.

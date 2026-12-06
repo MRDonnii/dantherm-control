@@ -715,6 +715,97 @@ button:disabled {
   gap: 18px;
 }
 
+/* Centered Sensor Chart Modal Pop-up */
+.chart-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 8, 14, 0.62);
+  backdrop-filter: blur(6px);
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+.chart-modal-panel {
+  width: min(820px, 100%);
+  max-height: 92dvh;
+  overflow-y: auto;
+  background: var(--bg-surface-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+  padding: 22px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.chart-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.chart-stat-box {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.chart-stat-box span {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+.chart-stat-box strong {
+  font-size: 1.08rem;
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 640px) {
+  .chart-stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Water & RS485 flow animations for detailed unit SVG */
+@keyframes waterFlow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+.water-stream {
+  stroke-dasharray: 6 8;
+  animation: waterFlow 1.4s linear infinite;
+}
+.water-stream.paused {
+  animation-play-state: paused;
+  opacity: 0.25;
+}
+@keyframes rs485Pulse {
+  0%, 100% { stroke-dashoffset: 0; opacity: 0.45; }
+  50% { stroke-dashoffset: -18; opacity: 1; }
+}
+.bus-stream {
+  stroke-dasharray: 3 9;
+  animation: rs485Pulse 1.6s linear infinite;
+}
+@keyframes coilGlow {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+.coil-glow-active {
+  animation: coilGlow 2.4s ease-in-out infinite;
+}
+.temp-pill-hit {
+  cursor: pointer;
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+.temp-pill-hit:hover {
+  filter: brightness(1.15);
+}
+
 /* Tables, lists & forms */
 .kv-list {
   display: flex;
