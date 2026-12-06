@@ -956,7 +956,13 @@ button:disabled {
     display: none;
   }
   .studio-main {
-    padding: 16px 14px 92px;
+    padding: 16px 14px calc(112px + env(safe-area-inset-bottom));
+  }
+  .save-bar {
+    bottom: calc(74px + env(safe-area-inset-bottom));
+    z-index: 55;
+    flex-wrap: wrap;
+    padding: 12px 14px;
   }
   .mobile-dock {
     position: fixed;

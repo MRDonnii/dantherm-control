@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.14.0-beta.4
+- **Mobil-fix for gem-bjælken:** `.save-bar` i Komfort & Teknik løftes nu automatisk fri over mobilens faste bundmenu (`bottom: calc(74px + env(safe-area-inset-bottom))`, `z-index: 55`) med ekstra bundmargin på `.studio-main`, så man altid kan trykke på "Gem ændringer" på mobilen.
+
 ## 1.14.0-beta.3
 - **Korrekt kryds-/modstrømsveksler og blæserretning i anlægsdiagrammet:** Luftstrømmene krydser nu fysisk skråt igennem veksleren i et rent X (`T1 Udeluft` bund-venstre → `F7` filter → skråt op mod højre til `Indblæs`-blæser → `HAC 1` → `T2AH`, og `T3 Udsugning` bund-højre → `G4` filter → skråt op mod venstre til `Udsug`-blæser → `T4 Afkast`), begge filtre sidder før veksleren, og de to sneglehus-blæsere roterer nu hver sin vej i overensstemmelse med deres udblæsningsstuds.
 
