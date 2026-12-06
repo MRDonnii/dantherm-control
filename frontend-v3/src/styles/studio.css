@@ -552,6 +552,14 @@ button:disabled {
     transform: rotate(360deg);
   }
 }
+@keyframes dtFanSpinCCW {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(-360deg);
+  }
+}
 .air-stream {
   stroke-dasharray: 8 16;
   animation: flowDash var(--flow-speed, 1.8s) linear infinite;

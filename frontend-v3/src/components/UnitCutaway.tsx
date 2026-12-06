@@ -69,10 +69,12 @@ function ScrollFan({
   outletSide: "left" | "right";
 }) {
   const spinning = !paused && duration !== "0s";
-  const volutePath =
-    outletSide === "right"
-      ? `M ${cx} ${cy - r - 4} L ${cx + r + 8} ${cy - r - 4} L ${cx + r + 8} ${cy - 4} A ${r + 4} ${r + 4} 0 1 1 ${cx} ${cy - r - 4} Z`
-      : `M ${cx} ${cy - r - 4} L ${cx - r - 8} ${cy - r - 4} L ${cx - r - 8} ${cy - 4} A ${r + 4} ${r + 4} 0 1 0 ${cx} ${cy - r - 4} Z`;
+  const isRight = outletSide === "right";
+  const spinName = isRight ? "dtFanSpin" : "dtFanSpinCCW";
+  const bladeSign = isRight ? 1 : -1;
+  const volutePath = isRight
+    ? `M ${cx} ${cy - r - 4} L ${cx + r + 8} ${cy - r - 4} L ${cx + r + 8} ${cy - 4} A ${r + 4} ${r + 4} 0 1 1 ${cx} ${cy - r - 4} Z`
+    : `M ${cx} ${cy - r - 4} L ${cx - r - 8} ${cy - r - 4} L ${cx - r - 8} ${cy - 4} A ${r + 4} ${r + 4} 0 1 0 ${cx} ${cy - r - 4} Z`;
 
   return (
     <g>
@@ -95,13 +97,13 @@ function ScrollFan({
       <g
         style={{
           transformOrigin: `${cx}px ${cy}px`,
-          animation: spinning ? `dtFanSpin ${duration} linear infinite` : "none",
+          animation: spinning ? `${spinName} ${duration} linear infinite` : "none",
         }}
       >
         {[0, 45, 90, 135, 180, 225, 270, 315].map(angle => (
           <path
             key={angle}
-            d={`M ${cx} ${cy} Q ${cx + r * 0.45} ${cy - r * 0.42} ${cx + r * 0.82} ${cy - r * 0.1}`}
+            d={`M ${cx} ${cy} Q ${cx + bladeSign * r * 0.45} ${cy - r * 0.42} ${cx + bladeSign * r * 0.82} ${cy - r * 0.1}`}
             fill="none"
             stroke={color}
             strokeWidth="1.9"
@@ -427,10 +429,10 @@ export function UnitCutaway({
         : "var(--accent-teal)";
 
   const supplyStreamPath = bypassOpen
-    ? "M 16 126 L 222 126 L 246 104 L 418 104 L 442 126 L 672 126"
-    : "M 16 126 L 208 126 C 242 126, 256 184, 332 212 C 408 240, 434 126, 480 126 L 672 126";
+    ? "M 16 333 L 204 333 C 216 333, 218 220, 224 104 L 440 104 C 452 104, 456 126, 466 126 L 672 126"
+    : "M 16 333 L 210 333 C 238 333, 256 294, 281 269 L 383 175 C 408 150, 428 126, 466 126 L 672 126";
   const extractStreamPath =
-    "M 806 333 L 456 333 C 414 333, 396 270, 332 234 C 268 198, 248 333, 200 333 L 16 333";
+    "M 806 333 L 456 333 C 428 333, 408 294, 383 269 L 281 175 C 256 150, 236 126, 202 126 L 16 126";
 
   const valveFraction =
     afterheatValvePct !== null ? Math.max(0, Math.min(100, afterheatValvePct)) / 100 : 0;
@@ -734,30 +736,34 @@ export function UnitCutaway({
         />
 
         {/* Directional airflow arrowheads + moving particles */}
-        <polygon points="62,126 54,121 54,131" fill="var(--accent-cyan)" opacity="0.85" />
-        <polygon points="654,126 646,121 646,131" fill="var(--accent-teal)" opacity="0.85" />
+        {/* T1 Udeluft (bottom-left, flowing right into F7 filter) */}
+        <polygon points="62,333 54,328 54,338" fill="var(--accent-cyan)" opacity="0.9" />
+        {/* T4 Afkast (top-left, flowing left out of unit) */}
+        <polygon points="52,126 60,121 60,131" fill="var(--accent-blue)" opacity="0.9" />
+        {/* T2 Indblæs before & after HAC 1 (top-right, flowing right into home) */}
+        <polygon points="654,126 646,121 646,131" fill="var(--accent-teal)" opacity="0.9" />
         <polygon
           points="794,126 786,121 786,131"
           fill={afterheatActive ? "var(--accent-amber)" : "var(--accent-teal)"}
           opacity="0.9"
         />
-        <polygon points="654,333 662,328 662,338" fill="var(--accent-teal)" opacity="0.85" />
-        <polygon points="52,333 60,328 60,338" fill="var(--accent-blue)" opacity="0.85" />
+        {/* T3 Udsugning (bottom-right, flowing left into G4 filter) */}
+        <polygon points="654,333 662,328 662,338" fill="var(--accent-purple)" opacity="0.9" />
         {!paused && (
           <>
-            <circle r="2.7" fill="var(--accent-cyan)" opacity="0.9">
+            <circle r="2.8" fill="var(--accent-cyan)" opacity="0.92">
               <animateMotion dur={flowSpeed * 2.2 + "s"} repeatCount="indefinite" path={supplyStreamPath} />
             </circle>
-            <circle r="2.7" fill="var(--accent-purple)" opacity="0.85">
+            <circle r="2.8" fill="var(--accent-purple)" opacity="0.88">
               <animateMotion dur={flowSpeed * 2.4 + "s"} repeatCount="indefinite" path={extractStreamPath} />
             </circle>
           </>
         )}
 
-        {/* ZONE 1A: INTAKE FILTER (F7) */}
+        {/* ZONE 1A: INTAKE FILTER (F7, bottom-left before exchanger) */}
         <PleatedFilter
           x={114}
-          y={84}
+          y={290}
           width={86}
           height={86}
           title="INDBLÆS · F7"
@@ -767,7 +773,7 @@ export function UnitCutaway({
           onSelect={() => onSelectZone(activeZone === "filter" ? null : "filter")}
         />
 
-        {/* ZONE 1B: EXTRACT FILTER (G4) */}
+        {/* ZONE 1B: EXTRACT FILTER (G4, bottom-right before exchanger) */}
         <PleatedFilter
           x={466}
           y={290}
@@ -857,23 +863,37 @@ export function UnitCutaway({
             strokeWidth="1.8"
           />
 
-          {/* 9 Fine Internal Thermal Plates */}
-          {[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].map((f, idx) => {
-            const x1 = 230 + 102 * f;
-            const y1 = 222 - 94 * f;
-            const x2 = 332 + 102 * f;
-            const y2 = 316 - 94 * f;
+          {/* Cross-Flow Thermal Plates along BOTH diagonals */}
+          {[0.15, 0.3, 0.45, 0.6, 0.75, 0.9].map((f, idx) => {
+            const ax1 = 230 + 102 * f;
+            const ay1 = 222 - 94 * f;
+            const ax2 = 332 + 102 * f;
+            const ay2 = 316 - 94 * f;
+            const bx1 = 230 + 102 * f;
+            const by1 = 222 + 94 * f;
+            const bx2 = 332 + 102 * f;
+            const by2 = 128 + 94 * f;
             return (
-              <line
-                key={idx}
-                x1={x1.toFixed(1)}
-                y1={y1.toFixed(1)}
-                x2={x2.toFixed(1)}
-                y2={y2.toFixed(1)}
-                stroke={idx < 4 ? "var(--accent-cyan)" : idx > 4 ? "var(--accent-amber)" : "var(--accent-teal)"}
-                strokeOpacity="0.34"
-                strokeWidth="1.25"
-              />
+              <g key={idx}>
+                <line
+                  x1={ax1.toFixed(1)}
+                  y1={ay1.toFixed(1)}
+                  x2={ax2.toFixed(1)}
+                  y2={ay2.toFixed(1)}
+                  stroke="var(--accent-purple)"
+                  strokeOpacity="0.22"
+                  strokeWidth="1.1"
+                />
+                <line
+                  x1={bx1.toFixed(1)}
+                  y1={by1.toFixed(1)}
+                  x2={bx2.toFixed(1)}
+                  y2={by2.toFixed(1)}
+                  stroke={idx < 3 ? "var(--accent-cyan)" : "var(--accent-teal)"}
+                  strokeOpacity="0.26"
+                  strokeWidth="1.15"
+                />
+              </g>
             );
           })}
 
@@ -1065,10 +1085,10 @@ export function UnitCutaway({
             </text>
           </g>
 
-          {/* Extract scroll fan box */}
+          {/* Extract scroll fan box (top-left, exhausting out to T4 Afkast) */}
           <rect
             x="112"
-            y="290"
+            y="84"
             width="90"
             height="86"
             rx="12"
@@ -1077,7 +1097,7 @@ export function UnitCutaway({
           />
           <ScrollFan
             cx={140}
-            cy={333}
+            cy={127}
             r={16}
             duration={extractFanDur}
             paused={paused}
@@ -1103,7 +1123,7 @@ export function UnitCutaway({
           >
             <rect
               x="162"
-              y="299"
+              y="93"
               width="36"
               height="68"
               rx="8"
@@ -1112,12 +1132,12 @@ export function UnitCutaway({
               strokeOpacity="0.38"
               strokeWidth="1"
             />
-            <text x="180" y="313" textAnchor="middle" fontSize="8" fontWeight="650" fill="var(--text-secondary)">
+            <text x="180" y="107" textAnchor="middle" fontSize="8" fontWeight="650" fill="var(--text-secondary)">
               Udsug
             </text>
             <text
               x="180"
-              y="331"
+              y="125"
               textAnchor="middle"
               fontSize="11"
               fontWeight="730"
@@ -1128,7 +1148,7 @@ export function UnitCutaway({
             </text>
             <text
               x="180"
-              y="346"
+              y="140"
               textAnchor="middle"
               fontSize="8"
               fontWeight="600"
@@ -1137,7 +1157,7 @@ export function UnitCutaway({
             >
               {fmtInt(extractRpm)}
             </text>
-            <text x="180" y="357" textAnchor="middle" fontSize="7.3" fill="var(--text-muted)">
+            <text x="180" y="151" textAnchor="middle" fontSize="7.3" fill="var(--text-muted)">
               rpm
             </text>
           </g>
@@ -1626,11 +1646,11 @@ export function UnitCutaway({
           y={50}
           width={88}
           height={42}
-          label="T1 Udeluft"
-          value={fmtTemp(outdoorTemp)}
-          accent="var(--accent-cyan)"
+          label="T4 Afkast"
+          value={fmtTemp(exhaustTemp)}
+          accent="var(--accent-blue)"
           align="start"
-          chartKey="outdoor"
+          chartKey="exhaust"
           onOpenChart={onOpenChart}
         />
         <ClickableTempPill
@@ -1638,11 +1658,11 @@ export function UnitCutaway({
           y={366}
           width={88}
           height={42}
-          label="T4 Afkast"
-          value={fmtTemp(exhaustTemp)}
-          accent="var(--accent-blue)"
+          label="T1 Udeluft"
+          value={fmtTemp(outdoorTemp)}
+          accent="var(--accent-cyan)"
           align="start"
-          chartKey="exhaust"
+          chartKey="outdoor"
           onOpenChart={onOpenChart}
         />
         <ClickableTempPill
