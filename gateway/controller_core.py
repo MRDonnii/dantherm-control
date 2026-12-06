@@ -2072,6 +2072,8 @@ class ControllerEngine:
         self.dry_rooms_dry = False
         self.dry_release_co2: float | None = None
         self.dry_release_cap: int | None = None
+        self.dry_release_threshold: float | None = None
+        self.dry_release_tier_cap: int | None = None
         # Dynamic dry-air protection (see _dry_dynamic): the held tier (0 none,
         # 1 very dry, 2 dry), whether the outdoor air dries (absolute humidity,
         # with hysteresis), the level cap, the house floor under it and why.
@@ -2446,6 +2448,8 @@ class ControllerEngine:
             flags["dry_release_active"] = True
             source = "dry_protection"
             reason = f"{reason}; tør luft slipper i trin: højst trin {cap} lige nu"
+            if self.dry_reason and self.dry_state in ("co2_high", "co2_wait"):
+                self.dry_reason = f"{self.dry_reason} · slipper i trin: højst trin {cap} lige nu"
 
         flags["sizing_floor_active"] = False
         if d.get("sizing_enabled") and d["mode"] != "manual":
@@ -2531,6 +2535,7 @@ class ControllerEngine:
             "dry_ah_difference": _round(diff),
             "dry_ah_drying": self.dry_ah_open if dynamic and diff is not None else None,
             "dry_co2_lift": self.dry_co2_lift if dynamic else None,
+            "dry_release_cap_level": self.dry_release_cap,
         }
 
     def ha_indoor_rh(self) -> float | None:
@@ -2637,6 +2642,7 @@ class ControllerEngine:
         """
         self.dry_rooms_dry, self.dry_release_co2 = False, None
         self.dry_cap = self.dry_tier_level = self.dry_floor = self.dry_reason = self.dry_release_base = None
+        self.dry_release_threshold = self.dry_release_tier_cap = None
         self.dry_air_values = {}
         dynamic = bool(d.get("dry_protection_enabled") and d.get("dry_dynamic_enabled"))
         if not dynamic:
@@ -2669,6 +2675,8 @@ class ControllerEngine:
         dry = rh < limit and drying
         self.dry_rooms_dry = dry and demand is None
         self.dry_release_co2 = max(co2_values) if co2_values else None
+        self.dry_release_threshold = float(co2_limit)
+        self.dry_release_tier_cap = int(d["dry_max_level"])
         start = dry and co2_clear and demand is None
         stop = rh >= limit + hysteresis or not drying
         may_change = self.dry_changed_at is None or now - self.dry_changed_at >= hold
@@ -2824,7 +2832,9 @@ class ControllerEngine:
         self.dry_rooms_dry = wanted > 0 and demand is None
         self.dry_release_co2 = max(co2_values) if co2_values else None
         if wanted:
-            self.dry_release_base = tier_cap(wanted)[1] + 1 + lift
+            self.dry_release_tier_cap = tier_cap(wanted)[1]
+            self.dry_release_threshold = float(co2_limit)
+            self.dry_release_base = self.dry_release_tier_cap + 1 + lift
         rh_text, diff_text = f"{rh:.0f} %", _danish_number(round(diff, 1), 1)
         if new:
             self.dry_tier_level, base_cap = tier_cap(new)
@@ -2883,17 +2893,29 @@ class ControllerEngine:
             self.dry_release_cap = None
             return None
         step = max(50, int(d.get("dry_release_step_ppm") or 200))
-        over = float(co2) - int(d["co2_setpoint"])
-        base = (self.dry_release_base if self.dry_release_base is not None
-                else int(d["dry_max_level"]) + 1)
+        setpoint = float(d["co2_setpoint"])
+        tier_base = (self.dry_release_tier_cap if self.dry_release_tier_cap is not None
+                     else int(d["dry_max_level"]))
+        release_limit = (self.dry_release_threshold if self.dry_release_threshold is not None
+                         else setpoint)
 
-        def cap_at(value: float) -> int:
-            return base + max(0, math.floor(value / step))
+        def cap_at(co2_val: float) -> int:
+            if release_limit > setpoint:
+                # Dynamic soft-CO2 mode: between setpoint and release_limit the protection
+                # itself lifts by 1 step; only above release_limit does it step up further.
+                if co2_val <= setpoint:
+                    return tier_base
+                if co2_val <= release_limit:
+                    return tier_base + 1
+                return min(self.config.max_level(), tier_base + 2 + max(0, math.floor((co2_val - release_limit) / step)))
+            over = co2_val - setpoint
+            base = self.dry_release_base if self.dry_release_base is not None else tier_base + 1
+            return min(self.config.max_level(), base + max(0, math.floor(over / step)))
 
-        cap = cap_at(over)
+        cap = cap_at(float(co2))
         previous = self.dry_release_cap
         if previous is not None and cap < previous:
-            cap = max(cap, min(previous, cap_at(over + self.DRY_RELEASE_HYSTERESIS_PPM)))
+            cap = max(cap, min(previous, cap_at(float(co2) + self.DRY_RELEASE_HYSTERESIS_PPM)))
         self.dry_release_cap = cap
         return cap
 

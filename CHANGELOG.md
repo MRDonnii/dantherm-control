@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.13.0-beta.30
+
+Ændret af Antigravity.
+
+- **Tør luft: blid trinvis frigivelse arbejder nu rigtigt sammen med dynamisk fugtbeskyttelse og blød CO₂-grænse.** Når CO₂ passerer frigivelsesgrænsen, løftes ventilationen ét enkelt trin ad gangen pr. CO₂-interval over frigivelsesgrænsen i stedet for at springe direkte til fuldt trin, og trapper roligt ned igen ved fald. Status i WebUI viser det aktuelle trinloft.
+- **Filter- og varmegenvindings-tendensvagt.** Beregner filterets faktiske belastningsmætning (0–100 %) ud fra blæserstrøm (med fysisk skalering til nærmeste rene-filter-reference, så små justeringer fra luftbalancen ikke skjuler tilstopning) samt ventilator-omdrejninger ved fast styre-% på anlæg uden effektmåler. Viser desuden løbende tendensstatus og eventuelt fald for varmegenvindingen (7 dage mod 30 dage) i både Klassisk, Glas og Diagnostik.
+- **Login fra Kontrolrum (SSO) finpudset.** SSO-kortet viser tilladte Kontrolrum-adresser og advarer tydeligt, hvis nøglen mangler adresse eller brugervalg; den bruger, der opretter første SSO-nøgle, tilvælges automatisk, og opdateringsscriptet tager særskilt backup af SSO-opsætningen.
+
 ## 1.13.0-beta.29
 
 Ændret af Claude AI.

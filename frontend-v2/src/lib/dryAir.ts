@@ -38,6 +38,12 @@ const STATE_EN: Record<string, string> = {
 };
 
 export function dryStateText(controller: Data, lang: "da" | "en"): string {
+  if (controller.dry_release_active === true) {
+    const cap = num(controller.dry_release_cap_level) ?? num(controller.effective_level);
+    return lang === "da"
+      ? (cap !== null ? `Slipper i trin (højst trin ${cap})` : "Slipper i trin")
+      : (cap !== null ? `Stepping up (max level ${cap})` : "Stepping up");
+  }
   const state = String(controller.dry_protection_state ?? "disabled");
   return (lang === "da" ? STATE_DA : STATE_EN)[state] ?? state;
 }

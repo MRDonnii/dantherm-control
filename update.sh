@@ -173,7 +173,7 @@ tar -czf "${backup}/app-code.tar.gz" --exclude='venv' -C "${app}" .
 # backup too. The gateway never changes controller-token.json when it moves
 # the old token, so a rollback to 1.8.x keeps working with it.
 install -d -m 0700 "${backup}/state"
-for keyfile in controller-token.json api-keys.json; do
+for keyfile in controller-token.json api-keys.json kontrolrum-sso.json; do
   [[ -f ${state_dir}/${keyfile} ]] && cp -a "${state_dir}/${keyfile}" "${backup}/state/"
 done
 # The controller's own state (controller.json, fireplace/filter/night state, ...):
@@ -182,7 +182,7 @@ install -d -m 0700 "${backup}/state/runtime"
 for statefile in "${state_dir}"/*.json; do
   [[ -f ${statefile} ]] || continue
   case $(basename -- "${statefile}") in
-    controller-token.json|api-keys.json|webui-auth.json|webui-sessions.json|update-check.json) continue ;;
+    controller-token.json|api-keys.json|kontrolrum-sso*.json|webui-auth.json|webui-sessions.json|update-check.json) continue ;;
   esac
   cp -a "${statefile}" "${backup}/state/runtime/"
 done

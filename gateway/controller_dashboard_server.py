@@ -1001,6 +1001,8 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                 try:
                     if action == "key":
                         key = sso.create_key(who)
+                        if not sso.users() and who and dashboard.auth.user(who):
+                            sso.set_user(who, True)
                         dashboard.events.add("token_generated", "Ny SSO-nøgle til Kontrolrum", user=who)
                         return self._json({"key": key, "status": sso.status()})
                     if action == "off":

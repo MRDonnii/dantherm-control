@@ -136,6 +136,57 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertIsNone(r["specific_fan_power"])
         self.assertEqual(r["diagnostics_status"], "ok")
 
+    def test_air_balance_nudge_scales_clean_filter_reference_and_reports_saturation(self):
+        d = Diagnostics()
+        t = T0
+        # Clean filters learned at 55/26 (30.0 W)
+        for _ in range(35):
+            t += 10
+            r = d.update(winter(filter_hours_since_change=10, unit_power_w=30.0,
+                                actual_fan_extract_percent=55, actual_fan_supply_percent=26), t)
+        self.assertEqual(r["filter_trend_status"], "learning")
+        # 500 hours later air balance nudges supply to 27 % and power has risen ~10 % above scaled clean ref
+        for _ in range(35):
+            t += 10
+            r = d.update(winter(filter_hours_since_change=500, unit_power_w=33.5,
+                                actual_fan_extract_percent=55, actual_fan_supply_percent=27), t)
+        self.assertEqual(r["filter_reference_gears"], "55/26")
+        self.assertEqual(r["filter_saturation_source"], "power")
+        self.assertGreater(r["filter_saturation_percent"], 55.0)
+        self.assertEqual(r["filter_trend_status"], "filling")
+
+    def test_rpm_filter_saturation_without_power_meter(self):
+        d = Diagnostics()
+        t = T0
+        for _ in range(40):
+            t += 10
+            d.update(winter(filter_hours_since_change=5, unit_power_w=None,
+                            actual_fan_extract_percent=55, actual_fan_extract_rpm=1880,
+                            actual_fan_supply_percent=26, actual_fan_supply_rpm=1180), t)
+        # Later without power meter, RPM shifts by ~4 % at the same PWM % (below 8 % fan fault alarm)
+        for _ in range(40):
+            t += 10
+            r = d.update(winter(filter_hours_since_change=600, unit_power_w=None,
+                                actual_fan_extract_percent=55, actual_fan_extract_rpm=1955,
+                                actual_fan_supply_percent=26, actual_fan_supply_rpm=1227), t)
+        self.assertEqual(r["filter_saturation_source"], "rpm")
+        self.assertGreater(r["filter_saturation_percent"], 50.0)
+        self.assertIsNotNone(r["filter_rpm_change_percent"])
+
+    def test_recovery_trend_status_and_drop_exposed(self):
+        d = Diagnostics()
+        # Populate 15 days: older days at 92 %, last 7 days at 89.5 % (2.5 %-pt drop -> "watch")
+        for day_offset in range(15):
+            ts = T0 + day_offset * 86400
+            target_eff = 92.0 if day_offset < 8 else 89.5
+            # T3=21, T1=1 -> span=20. T4 = 21 - 20*(eff/100)
+            t4 = 21.0 - 20.0 * (target_eff / 100.0)
+            for sample in range(10):
+                r = d.update(winter(outdoor_temperature=1.0, extract_temperature=21.0,
+                                    exhaust_temperature=t4), ts + sample * 60)
+        self.assertEqual(r["recovery_trend_status"], "watch")
+        self.assertAlmostEqual(r["recovery_trend_drop_pct"], 2.5, places=1)
+
 
 if __name__ == "__main__":
     unittest.main()

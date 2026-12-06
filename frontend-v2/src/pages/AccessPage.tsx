@@ -197,11 +197,12 @@ function SsoUsersDialog({ sso, users, busy, onClose, onUser, onPeers }: { sso: S
 
 function SsoCard({ sso, users, error, busy, onChooseUsers, onNewKey, onOff }: { sso: SsoStatus | null; users: UserRow[]; error: string; busy: boolean; onChooseUsers: () => void; onNewKey: () => void; onOff: () => void }) {
   const allowed = sso ? users.filter(user => sso.users.includes(user.username.toLowerCase())).length : 0;
+  const incomplete = !!(sso?.enabled && (sso.peers.length === 0 || allowed === 0));
   return <article className="surface ak-card" aria-labelledby="ak-sso-title">
     <header className="ak-card-head">
       <span className="ak-icon tone-purple"><LogIn size={18}/></span>
       <h2 id="ak-sso-title">Login fra Kontrolrum (SSO)</h2>
-      {sso && <span className={`ak-badge ${sso.enabled ? "is-green" : "is-muted"}`}>{sso.enabled ? "Slået til" : "Slået fra"}</span>}
+      {sso && <span className={`ak-badge ${incomplete ? "is-orange" : sso.enabled ? "is-green" : "is-muted"}`}>{incomplete ? "Mangler opsætning" : sso.enabled ? "Slået til" : "Slået fra"}</span>}
       <div className="ak-head-actions">
         <button type="button" className="secondary-action" disabled={!sso || busy} onClick={onChooseUsers}><Users size={15}/>Vælg brugere</button>
         <button type="button" className="secondary-action" disabled={!sso || busy} onClick={onNewKey}><RefreshCw size={15}/>{sso?.enabled ? "Lav ny SSO-nøgle" : "Lav SSO-nøgle"}</button>
@@ -210,11 +211,12 @@ function SsoCard({ sso, users, error, busy, onChooseUsers, onNewKey, onOff }: { 
     </header>
     <p className="ak-lead">Browser-login for personer. Nøglen deles kun med Kontrolrum og vises én gang, når den laves. Her ses kun dens fingeraftryk.</p>
     {error && <p className="ak-problem" role="alert">{error}</p>}
+    {incomplete && <p className="ak-problem" role="status">{sso!.peers.length === 0 && allowed === 0 ? "Angiv Kontrolrums IP-adresse og vælg mindst én bruger under “Vælg brugere”, før login virker." : sso!.peers.length === 0 ? "Angiv Kontrolrums IP-adresse under “Vælg brugere”, før login godtages." : "Vælg mindst én bruger under “Vælg brugere”, som må logge ind fra Kontrolrum."}</p>}
     {sso && <div className="ak-tiles">
       <div className="ak-tile"><span>Nøgle</span><strong className="mono">{sso.enabled ? `SSO · ${sso.fingerprint}` : "Ingen"}</strong><small>fingeraftryk, ikke selve nøglen</small></div>
       <div className="ak-tile"><span>Oprettet</span><strong>{dayText(sso.created_at)}</strong><small>{sso.created_by ? `af ${sso.created_by}` : "—"}</small></div>
       <div className="ak-tile"><span>Sidst brugt</span><strong>{sso.last_used ? agoText(sso.last_used.at) : "Ikke brugt endnu"}</strong><small>{sso.last_used ? `af ${sso.last_used.user} fra ${sso.last_used.ip}` : "—"}</small></div>
-      <div className="ak-tile"><span>Brugere</span><strong>{allowed} af {users.length}</strong><small>må logge ind fra Kontrolrum</small></div>
+      <div className="ak-tile"><span>Brugere</span><strong>{allowed} af {users.length}</strong><small>{sso.peers.length ? `tilladt fra ${sso.peers.join(", ")}` : "ingen Kontrolrum-IP sat endnu"}</small></div>
     </div>}
     {sso?.rejected_ip && <p className="ak-foot"><AlertTriangle size={15}/>Sidst afvist: {agoText(sso.rejected_at)} fra <span className="mono">{sso.rejected_ip}</span> ({sso.rejected_text})</p>}
   </article>;

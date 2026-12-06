@@ -130,6 +130,13 @@ export function GlassOverview({ controller, live, stale, level, decision, supply
   const rooms = roomAirRows(controller);
   const over = rooms.filter(room => room.over).length;
   const recoveryNow = num(controller.supply_recovery_percent) ?? recovery;
+  const filterSat = num(controller.filter_saturation_percent);
+  const recTrend = String(controller.recovery_trend_status ?? "");
+  const fanNote = supplyPercent === null
+    ? "Afventer ventilatoren"
+    : `Ind ${show(supplyPercent)} % · ud ${show(extractPercent)} %${filterSat !== null && filterSat >= 60 ? ` · filter ${show(filterSat)} % mættet` : ""}`;
+  const recBaseNote = num(controller.recovered_heat_w) === null ? average("heat_recovery_efficiency", " %") : `${show(num(controller.recovered_heat_w))} W spares lige nu`;
+  const recNote = recTrend === "degraded" ? `${recBaseNote} · faldende tendens` : recTrend === "watch" ? `${recBaseNote} · let fald` : recBaseNote;
 
   return <div className="pe">
     <div className="pe-hero">
@@ -139,9 +146,9 @@ export function GlassOverview({ controller, live, stale, level, decision, supply
           <p>{decision}{rooms.length > 0 && ` · ${over === 0 ? "fin luft i alle rum" : over === 1 ? "1 rum over grænsen" : `${over} rum over grænsen`}`}</p>
         </div>
         <div className="pe-kpis">
-          <Kpi icon={<Fan size={18}/>} tone="blue" label="Blæser" value={level === null ? "—" : String(level)} unit="trin" note={supplyPercent === null ? "Afventer ventilatoren" : `Ind ${show(supplyPercent)} % · ud ${show(extractPercent)} %`} spark={<Spark values={column(day, "fan_supply_percent")} least={10} bars/>}/>
+          <Kpi icon={<Fan size={18}/>} tone="blue" label="Blæser" value={level === null ? "—" : String(level)} unit="trin" note={fanNote} spark={<Spark values={column(day, "fan_supply_percent")} least={10} bars/>}/>
           <Kpi icon={<Wind size={18}/>} tone="green" label="CO₂" value={show(co2)} unit="ppm" note={average("co2", " ppm")} spark={<Spark values={column(day, "co2")} least={80}/>}/>
-          <Kpi icon={<Leaf size={18}/>} tone="teal" label="Genvinding" value={show(recoveryNow)} unit="%" note={num(controller.recovered_heat_w) === null ? average("heat_recovery_efficiency", " %") : `${show(num(controller.recovered_heat_w))} W spares lige nu`} spark={<Spark values={column(day, "heat_recovery_efficiency")} least={8}/>}/>
+          <Kpi icon={<Leaf size={18}/>} tone="teal" label="Genvinding" value={show(recoveryNow)} unit="%" note={recNote} spark={<Spark values={column(day, "heat_recovery_efficiency")} least={8}/>}/>
           <Kpi icon={<Thermometer size={18}/>} tone="orange" label="Udeluft" value={show(outdoor, 1)} unit="°C" note={average("outdoor_temp", " °C", 1)} spark={<Spark values={column(day, "outdoor_temp")} least={3}/>} onClick={() => onSensor("outdoor")}/>
         </div>
       </div>

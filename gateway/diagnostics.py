@@ -149,6 +149,8 @@ FROST_RISK_T4 = 0.5
 # filters have been measured.
 FILTER_LEARN_HOURS = 72
 FILTER_DEVIATION_PERCENT = 15.0
+FILTER_RPM_DEVIATION_PERCENT = 6.0
+FILTER_IDLE_POWER_W = 4.0
 FILTER_MIN_POWER_W = 5.0
 FILTER_WINDOW_SAMPLES = 30
 FILTER_REFERENCE_WEIGHT = 360
@@ -286,6 +288,7 @@ class Diagnostics:
         self.t2_sample_at = 0.0
         # Rpm per fan percent (learned, persisted) and how long each fan has held its percent.
         self.rpm_ref: dict[str, dict[str, float]] = {}
+        self.clean_rpm_ref: dict[str, dict[str, float]] = {}
         self.fan_steady: dict[str, tuple[float, float]] = {}
         self.expected_pair: tuple[float | None, float | None] | None = None
         self.expected_since = 0.0
@@ -340,6 +343,10 @@ class Diagnostics:
         if isinstance(refs, dict):
             self.rpm_ref = {str(k): {"v": float(v["v"]), "n": float(v.get("n", 1))}
                             for k, v in refs.items() if isinstance(v, dict) and _num(v.get("v"))}
+        clean_rpm = saved.get("clean_rpm_reference", {})
+        if isinstance(clean_rpm, dict):
+            self.clean_rpm_ref = {str(k): {"v": float(v["v"]), "n": float(v.get("n", 1))}
+                                  for k, v in clean_rpm.items() if isinstance(v, dict) and _num(v.get("v"))}
         days = saved.get("recovery_days", {})
         if isinstance(days, dict):
             self.recovery_days = {str(d): {str(b): int(c) for b, c in bins.items() if _num(c) is not None}
@@ -354,6 +361,7 @@ class Diagnostics:
         payload = {"energy": self.energy, "today": self.today,
                    "filter_reference": self.filter_reference, "filter_hours": self.filter_hours,
                    "filter_marker": self.filter_marker, "rpm_reference": self.rpm_ref,
+                   "clean_rpm_reference": self.clean_rpm_ref,
                    "recovery_days": self.recovery_days, "t2_samples": self.t2_samples}
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -366,8 +374,69 @@ class Diagnostics:
 
     def reset_filter_reference(self) -> None:
         self.filter_reference.clear()
+        self.clean_rpm_ref.clear()
         self.filter_window.clear()
         self.save()
+
+    @staticmethod
+    def _parse_gear_pair(pair: str) -> tuple[int, int] | None:
+        parts = pair.split("/")
+        if len(parts) != 2:
+            return None
+        try:
+            e, s = int(parts[0]), int(parts[1])
+        except ValueError:
+            return None
+        return (e, s) if e >= 0 and s >= 0 else None
+
+    def _match_filter_reference(self, pair: str) -> tuple[float, str, bool] | None:
+        """Find the best clean (or earliest) power reference for ``pair``, scaling nearby gears.
+
+        Air balance nudges the supply fan by 1-3 %, which otherwise creates a fresh
+        post-72h reference and hides real filter loading. Nearby gears within +-3 %
+        extract and +-4 % supply are scaled with the fan affinity law (P ~ %^3 above
+        electronics idle power).
+        """
+        exact = self.filter_reference.get(pair)
+        if exact and "h" not in exact:
+            return exact["w"], pair, True
+        parsed = self._parse_gear_pair(pair)
+        if parsed is None:
+            return (exact["w"], pair, False) if exact else None
+        e_now, s_now = parsed
+        denom_now = float(e_now ** 3 + s_now ** 3)
+        if denom_now <= 0:
+            return (exact["w"], pair, False) if exact else None
+
+        best_clean: tuple[int, float, str] | None = None
+        best_early: tuple[float, int, float, str] | None = None
+        for cand_pair, entry in self.filter_reference.items():
+            cand = self._parse_gear_pair(cand_pair)
+            if cand is None or entry.get("n", 0) < 1:
+                continue
+            e_ref, s_ref = cand
+            if abs(e_ref - e_now) > 3 or abs(s_ref - s_now) > 4:
+                continue
+            denom_ref = float(e_ref ** 3 + s_ref ** 3)
+            if denom_ref <= 0:
+                continue
+            scaled_w = FILTER_IDLE_POWER_W + max(1.0, entry["w"] - FILTER_IDLE_POWER_W) * (denom_now / denom_ref)
+            dist = abs(e_ref - e_now) + abs(s_ref - s_now)
+            if "h" not in entry and entry.get("n", 0) >= 1:
+                if best_clean is None or dist < best_clean[0]:
+                    best_clean = (dist, scaled_w, cand_pair)
+            else:
+                h_val = float(entry.get("h", 99999.0))
+                # Only prefer an earlier nearby reference if it was learned meaningfully earlier.
+                if best_early is None or (h_val, dist) < (best_early[0], best_early[1]):
+                    best_early = (h_val, dist, scaled_w, cand_pair)
+        if best_clean is not None:
+            return best_clean[1], best_clean[2], True
+        if best_early is not None and (exact is None or best_early[0] + 48 < float(exact.get("h", 99999.0))):
+            return best_early[2], best_early[3], False
+        if exact is not None:
+            return exact["w"], pair, "h" not in exact
+        return None
 
     # ---- update ------------------------------------------------------
     @staticmethod
@@ -648,6 +717,8 @@ class Diagnostics:
             self.filter_marker = life
         learning = hours is not None and hours <= FILTER_LEARN_HOURS
         filter_ratio = None
+        matched_ref_pair: str | None = None
+        matched_ref_clean = False
         extract_gear = _num(s.get("actual_fan_extract_percent"))
         supply_gear = _num(s.get("actual_fan_supply_percent"))
         steady = (
@@ -663,23 +734,62 @@ class Diagnostics:
         if pair is not None:
             self.filter_window.append(power)
             del self.filter_window[:-FILTER_WINDOW_SAMPLES]
-        reference = self.filter_reference.get(pair) if pair else None
+        matched = self._match_filter_reference(pair) if pair else None
         if pair is not None and len(self.filter_window) >= FILTER_WINDOW_SAMPLES:
             average = sum(self.filter_window) / len(self.filter_window)
-            if learning or reference is None:
-                # Running mean of the clean power at this gear pair. A pair that has no reference
-                # outside the first days after a filter change (the fan profile changed) gets one
-                # now, marked with the filter hours it was learned at: from then on the check
-                # shows a change from that day, not from clean filters.
+            exact_ref = self.filter_reference.get(pair)
+            if learning or (exact_ref is None and matched is None):
                 entry = self.filter_reference.setdefault(pair, {"w": average, "n": 0.0})
-                if reference is None and not learning and hours is not None:
+                if exact_ref is None and not learning and hours is not None:
                     entry["h"] = hours
                 entry["n"] = min(FILTER_REFERENCE_WEIGHT, entry["n"] + 1)
                 entry["w"] += (average - entry["w"]) / entry["n"]
-                reference = entry
-            if reference:
-                filter_ratio = average / reference["w"]
+                matched = (entry["w"], pair, "h" not in entry)
+            if matched is not None:
+                ref_w, matched_ref_pair, matched_ref_clean = matched
+                if ref_w > 0:
+                    filter_ratio = average / ref_w
+        elif matched is not None:
+            _ref_w, matched_ref_pair, matched_ref_clean = matched
         filter_change = None if filter_ratio is None else (filter_ratio - 1.0) * 100.0
+
+        # Secondary filter loading signal from steady fan RPM vs clean-filter RPM at the same %.
+        rpm_deltas: list[float] = []
+        unit_frost_now = s.get("actual_unit_frost_protection") is True
+        quiet_now = (s.get("standby_active") is True or s.get("bonfire_active") is True
+                     or bool(s.get("actual_bypass_travel_direction")) or s.get("fireplace") is True
+                     or s.get("actual_fireplace") is True)
+        for fan in ("extract", "supply"):
+            pct = _num(s.get(f"actual_fan_{fan}_percent"))
+            rpm = _num(s.get(f"actual_fan_{fan}_rpm"))
+            held = self.fan_steady.get(fan)
+            if (pct is None or rpm is None or pct <= 0 or rpm <= 0 or quiet_now
+                    or (fan == "supply" and unit_frost_now)):
+                continue
+            if held is not None and held[0] == pct and now - held[1] >= RPM_STEADY_SECONDS:
+                rkey = f"{fan}:{int(pct)}"
+                cref = self.clean_rpm_ref.get(rkey)
+                if learning or cref is None:
+                    cref = self.clean_rpm_ref.setdefault(rkey, {"v": rpm, "n": 0.0})
+                    if learning or cref["n"] < RPM_REF_MIN:
+                        cref["n"] = min(RPM_REF_WEIGHT, cref["n"] + 1)
+                        cref["v"] += (rpm - cref["v"]) / cref["n"]
+                if cref and cref["v"] > 0 and cref["n"] >= 10:
+                    rpm_deltas.append((rpm - cref["v"]) / cref["v"] * 100.0)
+        filter_rpm_change = (sum(rpm_deltas) / len(rpm_deltas)) if rpm_deltas else None
+
+        if learning:
+            filter_saturation = 0.0
+            filter_saturation_source = "learning"
+        elif filter_change is not None:
+            filter_saturation = round(min(100.0, max(0.0, abs(filter_change) / FILTER_DEVIATION_PERCENT * 100.0)), 1)
+            filter_saturation_source = "power" if matched_ref_clean else "power_later_ref"
+        elif filter_rpm_change is not None:
+            filter_saturation = round(min(100.0, max(0.0, abs(filter_rpm_change) / FILTER_RPM_DEVIATION_PERCENT * 100.0)), 1)
+            filter_saturation_source = "rpm"
+        else:
+            filter_saturation = None
+            filter_saturation_source = "waiting"
 
         # Energy: integrate the watts over the step.
         today = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
@@ -784,6 +894,35 @@ class Diagnostics:
                 worst = alarm["severity"]
             elif worst == "ok":
                 worst = "info"
+        week_rec, month_rec = self.trend
+        rec_days = len(self.recovery_days)
+        recovery_drop = (
+            round(max(0.0, month_rec - week_rec), 1)
+            if week_rec is not None and month_rec is not None and rec_days >= 4
+            else None
+        )
+        if "recovery_trend" in self.active or "recovery_low" in self.active:
+            recovery_trend_status = "degraded"
+        elif (recovery_drop is not None and recovery_drop >= 2.0) or (week_rec is not None and week_rec < 75.0):
+            recovery_trend_status = "watch"
+        elif week_rec is not None and rec_days >= 4:
+            recovery_trend_status = "normal"
+        else:
+            recovery_trend_status = "collecting"
+
+        if "filter_clogging" in self.active or (filter_saturation is not None and not learning and filter_saturation >= 90.0):
+            filter_trend_status = "clogged"
+        elif learning:
+            filter_trend_status = "learning"
+        elif filter_saturation is not None and filter_saturation >= 60.0:
+            filter_trend_status = "filling"
+        elif filter_saturation is not None and filter_saturation >= 25.0:
+            filter_trend_status = "normal"
+        elif filter_saturation is not None:
+            filter_trend_status = "clean"
+        else:
+            filter_trend_status = "waiting"
+
         self.result = {
             "diagnostics_status": worst,
             "diagnostics_alarms": alarms,
@@ -795,18 +934,26 @@ class Diagnostics:
             "specific_fan_power": None if sfp is None else round(sfp),
             "filter_power_ratio": None if filter_ratio is None else round(filter_ratio, 3),
             "filter_power_change_percent": None if filter_change is None else round(filter_change, 1),
+            "filter_rpm_change_percent": None if filter_rpm_change is None else round(filter_rpm_change, 1),
+            "filter_saturation_percent": filter_saturation,
+            "filter_saturation_source": filter_saturation_source,
+            "filter_trend_status": filter_trend_status,
             "filter_reference_learning": learning,
             "filter_reference_pairs": len(self.filter_reference),
             "filter_reference_status": (
                 None if self.filter_pair is None else
-                "Ingen reference for nuværende trin (læres nu)" if self.filter_pair not in self.filter_reference
-                else "Reference lært senere end 72 timer efter filterskift" if "h" in self.filter_reference[self.filter_pair]
-                else "Reference fra rene filtre"),
-            "recovery_median_7d": self.trend[0],
-            "recovery_median_30d": self.trend[1],
+                "Ingen reference for nuværende trin (læres nu)" if matched_ref_pair is None
+                else (f"Skaleret fra rene filtre ({matched_ref_pair})" if matched_ref_clean and matched_ref_pair != self.filter_pair
+                      else "Reference fra rene filtre" if matched_ref_clean
+                      else "Reference lært senere end 72 timer efter filterskift")),
+            "recovery_median_7d": week_rec,
+            "recovery_median_30d": month_rec,
+            "recovery_trend_drop_pct": recovery_drop,
+            "recovery_trend_status": recovery_trend_status,
+            "recovery_days_recorded": rec_days,
             "t2_offset_suggested_k": extra["t2_suggested"],
             "t2_offset_samples": len(self.t2_samples),
-            "filter_reference_gears": self.filter_pair if self.filter_pair in self.filter_reference else None,
+            "filter_reference_gears": matched_ref_pair,
             "recovered_energy_kwh": round(self.energy["recovered_kwh"], 3),
             "afterheat_energy_kwh": round(self.energy["afterheat_kwh"], 3),
             "unit_energy_kwh": round(self.energy["unit_kwh"], 3),

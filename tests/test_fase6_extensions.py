@@ -90,6 +90,60 @@ class Phase6Tests(unittest.TestCase):
         self.assertEqual(new[5], 3)    # now: one step over the dry level
         self.assertLessEqual(new[8], 4)
 
+    def test_dry_release_steps_with_dynamic_soft_co2(self):
+        cfg = {
+            "fan_step_count": 6,
+            "local_max_level": 6,
+            "dry_protection_enabled": True,
+            "dry_dynamic_enabled": True,
+            "dry_tier1_rh": 32.0,
+            "dry_tier1_level": 2,
+            "dry_tier2_rh": 36.0,
+            "dry_tier2_level": 2,
+            "dry_co2_soft_enabled": True,
+            "dry_co2_release_ppm": 1200,
+            "dry_release_steps_enabled": True,
+            "dry_release_step_ppm": 200,
+            "co2_setpoint": 800,
+            "co2_hysteresis": 100,
+            "auto_step_co2": 100,
+            "downshift_delay_seconds": 30,
+        }
+        engine = self.make_engine(**cfg)
+        ext = {
+            "indoor_rh_average": 30.0,
+            "indoor_temperature_average": 22.0,
+            "dry_outdoor_temperature": 0.0,
+            "dry_outdoor_rh": 80.0,
+        }
+        t = [T0]
+        def step_at(co2, count=3, dt=20):
+            res = None
+            for _ in range(count):
+                t[0] += dt
+                engine.update_measurements(rh=15.0, co2=co2, outdoor=0.0)
+                engine.set_external(ext)
+                res = engine.resolve(t[0])
+            return res
+
+        # Under setpoint: held at tier cap 2
+        r0 = step_at(700)
+        self.assertEqual(r0["effective_level"], 2)
+        # Soft band (800..1200): lifted by 1 step to 3
+        r1 = step_at(950)
+        self.assertEqual(r1["effective_level"], 3)
+        # Just above 1200 release: steps up by ONE more step to 4 (not jumping to 6!)
+        r2 = step_at(1250)
+        self.assertEqual(r2["effective_level"], 4)
+        self.assertTrue(r2["dry_release_active"])
+        self.assertEqual(r2["dry_release_cap_level"], 4)
+        # 200 ppm higher (1420): steps up to 5
+        r3 = step_at(1420)
+        self.assertEqual(r3["effective_level"], 5)
+        # Falling back into co2_wait band (1120 <= 1200 - 50 hysteresis): gently drops back to 3
+        r4 = step_at(1120, count=4)
+        self.assertEqual(r4["effective_level"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()
