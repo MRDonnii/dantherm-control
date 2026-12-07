@@ -6,9 +6,9 @@ HCH5 Control turns a Raspberry Pi and a USB-RS485 adapter into a local controlle
 
 > **Unofficial community project.** HCH5 Control is not developed, approved, certified or supported by Dantherm Group. Installation changes the control path of the ventilation system and is performed entirely at your own risk. Keep the original HCP4 controller so the installation can be returned to its original configuration.
 
-![Dantherm HCH5 Control 1.3.3 front page with animated airflow](docs/images/1.3.3/overview-page-dark.gif)
+![Dantherm Control Studio v3 overview in dark theme](docs/images/studio-v3/overview-dark.png)
 
-*The animation shows the actual 1.3.3 interface with example values, not measurements from a real installation.*
+*Screenshots show Dantherm Control Studio v3 with example values, not measurements from a real installation.*
 
 **Why this matters:** HCH5 Control gives an older HCH5 a local, understandable controller: see why a fan level was chosen, adapt ventilation to rooms and routines, document air balancing, and receive actionable fault information. The Raspberry Pi continues controlling locally if Home Assistant or the internet is unavailable. [Explore the complete feature list](docs/FEATURES.md).
 
@@ -32,12 +32,14 @@ HCH5 Control turns a Raspberry Pi and a USB-RS485 adapter into a local controlle
 
 ## What you get
 
-- **Control that explains itself:** Local Auto, room-aware Smart Auto and Manual; six fan levels; a live decision and reason on the animated overview.
-- **Automation for real routines:** a visual week planner, timed holidays, night mode, shower drying, Quick Boost, free cooling, fireplace mode and temporary OFF.
-- **Airflow you can commission:** room-by-room design and measured airflow, printable balancing reports, fan profiles and automatic supply/extract balance using measured values when available.
-- **A complete service view:** sensor and energy history, active alarms, alarm and setting-change history, safe diagnostics and optional SMTP fault notifications.
-- **Local ownership:** separate administrator, technician and family accounts; optional Home Assistant rooms and dashboard; the Pi keeps running when Home Assistant is offline.
-- **Maintained from the WebUI:** system health, Wi-Fi, Stable/Beta updates, pre-update backups and rollback checks.
+- **Dantherm Control Studio v3 (Light, Dark & Mobile):** Fast WebUI served via a single `/api/live` ETag endpoint, organized into 6 clear main views (*Overblik*, *Historik*, *Ugeplan*, *Indstillinger*, *Teknik & Styring*, *System & Adgang*) with sub-tabs and a 6-button mobile dock.
+- **Interactive mechanical unit cutaway & 24h pop-up charts:** Live cross-flow exchanger animation with F7/G4 filters, counter-rotating scroll fans, condensate drain, bypass damper, HAC 1 0–10 V copper coil, and 1-Wire water loop (plus a dedicated 2-card layout on mobile). Click any measurement pill to open an interactive `6h / 24h / 7d / 30d` chart pop-up.
+- **Control that explains itself:** Local Auto, room-aware Smart Auto and Manual; six fan levels; dynamic winter dry-air protection with gradual CO₂ step release (`dry_release_steps_enabled`); live decision and reason on the overview.
+- **Smart afterheat control (MPC / PID / TPI):** Selectable regulator algorithms (including predictive MPC), learned coil step model, 1h/24h/7d performance comparison and 72h/168h step-scale analysis.
+- **Filter & heat-recovery trend guard:** Load-based filter saturation (`0–100 %` from power/RPM with scaled clean-filter reference under air balancing) alongside 7-day vs 30-day heat-recovery trend monitoring.
+- **Automation for real routines:** Visual week planner, timed holidays, night mode, shower drying, Quick Boost, free cooling, fireplace mode and temporary Standby/OFF.
+- **Airflow you can commission:** Room-by-room BR18 design and measured airflow, valve settings, and printable/saved balancing reports on the Pi.
+- **Complete service & ownership:** 7-day health reports, alarm history, safe diagnostics, separate administrator/technician/user accounts, SMTP fault notifications, API keys, Kontrolrum SSO, Stable/Beta updates with rollback backups, and optional Home Assistant integration.
 
 The [complete feature list](docs/FEATURES.md) covers every controller area, required sensors and measurement limits.
 
@@ -130,49 +132,47 @@ MKII support is tested against a simulator of the register map, not yet on a rea
 
 ## A tour of the WebUI
 
-### Overblik
+### Overblik (Dark, Light & Mobile)
 
-The overview shows the unit as an animated drawing: supply air (T1 → T2 → T2AH) and extract air (T3 → T4) through the exchanger, the afterheat coil with water flow/return, fans, bypass and who is in control. Next to it are the daily controls, the afterheat thermostat, indoor climate, diagnostics and today's energy.
+The overview shows the HCH 5 MK1 + HAC 1 + 1-Wire system as a detailed mechanical cutaway: outdoor air (T1) through the F7 filter diagonally across the counter-flow exchanger to the supply scroll fan and HAC 1 afterheat coil (T2 → T2AH), while extract air (T3) passes the G4 filter diagonally to the extract scroll fan and exhaust (T4). Next to it are the direct ventilation & afterheat controls, quick modes and room comfort rings.
 
-![Animated airflow drawing](docs/images/1.3.3/overview-animation.gif)
+![Studio v3 Overview in light theme](docs/images/studio-v3/overview-light.png)
+
+Click any temperature, recovery or fan pill in the drawing to open a centered `6h / 24h / 7d / 30d` pop-up chart with min/avg/max statistics and comparison lines:
+
+![Clickable 24h sensor chart pop-up](docs/images/studio-v3/chart-popup-dark.png)
+
+On mobile screens (`<= 720px`), the unit cutaway automatically splits into two large, touch-friendly cards (**HCH 5 MK1 Veksler** and **HAC 1 Eftervarme & Vandkreds**):
 
 <p>
-  <img src="docs/images/1.3.3/overview-mobile.png" alt="Overview on mobile" width="300">
+  <img src="docs/images/studio-v3/mobile-dark.png" alt="Two-card mobile view in Studio v3" width="320">
 </p>
-
-![Overview in light theme](docs/images/1.3.3/overview-light.png)
-
-Click any temperature in the drawing to see its last 24 hours.
 
 ### Historik
 
-Temperatures, afterheat water, fans, CO₂ and heat recovery over 1 hour to 30 days.
+Temperatures, afterheat water, fans, CO₂, heat recovery and decision timeline over 1 hour to 30 days.
 
-![History](docs/images/1.3.3/history.png)
+![History view in Studio v3](docs/images/studio-v3/history-dark.png)
 
-### Teknik and Diagnostik
+### Indstillinger (`Komfort & Luft`, `Rum & Følere`, `Indregulering`, `Konto, Brugere & E-mail`)
 
-*Teknik* shows master arbitration, hardware writes, the active decision, Smart Auto input and the raw readbacks from the bus. *Diagnostik* collects bus health and services, runs a safe system test and downloads a debug report with secrets masked.
+Every setting is grouped into four clean tabs: daily comfort & winter dry-air protection, full Home Assistant room/sensor mapping, 4-step BR18 air balancing with saved PDF/Pi reports, and user accounts, roles & SMTP mail alerts.
 
-![Technique](docs/images/1.3.3/technique.png)
+![Settings view in light theme](docs/images/studio-v3/settings-light.png)
 
-![Diagnostics](docs/images/1.3.3/diagnostics.png)
+### Teknik & Styring (`Eftervarmens styring`, `Controller & Hardware`, `Diagnostik & Alarmer`)
 
-### Indstillinger
-
-Every setting explains what it does. Sections: house and airflow, air quality, moisture, night, afterheat, free cooling, fireplace, user interface, security, 1-Wire sensors, users and mail.
+Dedicated technician workspace for afterheat regulator selection (MPC, simple MPC, PID, TPI, power) with 72h/168h step-scale analysis, frost lock, fan step calibration, live system tests, alarm history and diagnostic report downloads.
 
 ### Ugeplan
 
 A 24-hour timeline for each weekday. Click to add a period, drag to move or resize it, and set its level. A *Grundtrin* period replaces the base level (CO₂ and humidity can still lift it); a *Mindst* period is a floor. Periods can run past midnight, be copied to weekdays or the weekend, and start from templates. The same page plans holidays with a start and end date.
 
-![Visual week planner with example periods](docs/images/1.3.3/schedule.png)
+### System & Adgang (`Sundhed & Ugerapport`, `Opdateringer`, `Home Assistant & API`, `Pi, Services & Genstart`)
 
-### Indregulering
+Monitors filter saturation, 7-day/30-day heat-recovery trend, weekly health metrics, Stable/Beta updates with before/after comparisons, API keys, Kontrolrum SSO, and Raspberry Pi service status/restarts.
 
-For technicians: enter the rooms (type, m², ceiling height, supply/extract), get the design airflow per valve after BR18 and a recommended base level, run the unit fixed while measuring, enter l/s per valve and print or save a balancing report as PDF. Reports are kept on the Pi.
-
-![Room-by-room balancing with example rooms](docs/images/1.3.3/balancing.png)
+![System and health view in Studio v3](docs/images/studio-v3/system-dark.png)
 
 ### Alarm history and PM2.5
 
@@ -197,24 +197,9 @@ Under *Indstillinger → Mail* an administrator or technician can set up an SMTP
 
 The SMTP password is stored only on the Pi (`/var/lib/dantherm-hch5-ha/webui-mail.json`, mode 0600) and is never sent back to the browser.
 
-<p>
-  <img src="docs/images/1.3.3/settings-users.png" alt="User management with example account" width="48%">
-  <img src="docs/images/1.3.3/settings-mail.png" alt="SMTP configuration, unconfigured example" width="48%">
-</p>
-
-![Air-quality settings](docs/images/1.3.3/settings-air-quality.png)
-
-![Afterheat settings](docs/images/1.3.3/settings-afterheat.png)
-
-![1-Wire sensors](docs/images/1.3.3/settings-sensors.png)
-
 ### System and Opdateringer
 
 *System* shows the Pi's CPU, temperature, memory, disk, services and network, power profile and Wi-Fi setup. *Opdateringer* installs new versions and links straight to the Home Assistant integration and dashboard card in HACS.
-
-![System](docs/images/1.3.3/system.png)
-
-![Updates with Home Assistant links](docs/images/1.3.3/updates-home-assistant.png)
 
 ## Bringing Home Assistant into the control
 
@@ -308,9 +293,8 @@ The verified bypass request is FC06 to slave `0x01`, register `0x0044` (68): `0x
 ```bash
 python3 -m py_compile gateway/*.py
 pytest -q
-cd frontend-v2 && npm ci && npm test && npm run build
+cd frontend-v3 && npm run typecheck && npm run build
 bash -n install.sh install-hch5-control.sh update.sh uninstall.sh
-node scripts/capture-preview.mjs   # README screenshots with example data
 ```
 
 ## Credits

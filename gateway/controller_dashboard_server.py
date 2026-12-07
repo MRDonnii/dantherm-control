@@ -451,7 +451,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                 if parsed.path in ("/", "/index.html"):
                     self._file(dashboard.web_root / "index.html", "text/html; charset=utf-8")
                 elif parsed.path in ("/classic", "/classic.html", "/v2"):
-                    self._file(dashboard.web_root / "classic.html", "text/html; charset=utf-8")
+                    self.send_response(302); self.send_header("Location", "/"); self.end_headers(); return
                 elif parsed.path in ("/controller", "/controller.html"):
                     if self._require("configure") is not None:
                         self._file(dashboard.web_root / "controller.html", "text/html; charset=utf-8")

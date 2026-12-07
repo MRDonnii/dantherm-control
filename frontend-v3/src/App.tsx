@@ -5,7 +5,6 @@ import {
   CalendarClock,
   Cpu,
   History,
-  Layers,
   LayoutDashboard,
   LogOut,
   Monitor,
@@ -190,11 +189,6 @@ export function App() {
               <Monitor size={13} /> Auto
             </button>
           </div>
-
-          <a className="rail-btn" href="/classic" title="Skift til det tidligere Klassisk v2-interface">
-            <Layers size={16} />
-            <span>Klassisk WebUI (v2)</span>
-          </a>
 
           {auth.enabled && auth.username && (
             <button type="button" className="rail-btn" onClick={() => void handleLogout()}>

@@ -7,7 +7,6 @@ import {
   Filter,
   HeartPulse,
   KeyRound,
-  Layers,
   Play,
   RefreshCw,
   RotateCcw,
@@ -824,10 +823,6 @@ export function SystemView({
 
               <a className="btn-secondary" href="/api/diagnostics/report">
                 <Download size={14} /> Hent diagnosefil
-              </a>
-
-              <a className="btn-secondary" href="/classic">
-                <Layers size={14} /> Åbn Klassisk WebUI (v2)
               </a>
 
               <button

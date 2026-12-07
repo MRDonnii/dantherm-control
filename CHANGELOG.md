@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.0-beta.7
+- **Klassisk v2 WebUI deaktiveret:** `/classic`, `/classic.html` og `/v2` viderestiller nu til Studio v3 (`/`), knapperne til Klassisk v2 er fjernet fra interface/sidebar, og de gamle `v2-*` bundles samt `classic.html` ryddes automatisk af `update.sh`.
+- **Ny README & billeder:** Opdateret `README.md` med friske billeder af Dantherm Control Studio v3 (mørkt/lyst tema, 24t graf-popup, mobil to-korts visning, indstillinger, historik og system) samt fuld funktionsoversigt.
+
 ## 1.14.0-beta.6
 - **Fuld v2-indstillingsparitet i Dantherm Control Studio v3:** Alle menuer og funktioner fra Klassisk v2 er nu bygget ind i v3 i tre overskuelige, fane-opdelte hovedvisninger med 6-punkts navigation (inkl. 6-knaps mobil-dock):
   - **Indstillinger (`#/settings`):** *Komfort & Luft*, *Rum & Følere* (fuld HA-rumredigering, auto-import fra HA, sensor-pickers), *Indregulering* (4-trins BR18-beregning, måling og PDF/Pi-rapporter) og *Konto, Brugere & E-mail* (egen konto, brugerroller, SMTP-alarmer & testmail).
