@@ -1,6 +1,6 @@
 export type Dict = Record<string, unknown>;
 
-export type ViewId = "overview" | "history" | "schedule" | "settings" | "system";
+export type ViewId = "overview" | "history" | "schedule" | "settings" | "technique" | "system";
 export type ThemeChoice = "dark" | "light" | "system";
 export type InspectorZone = "exchanger" | "afterheat" | "fans" | "filter" | "water" | "indoor" | null;
 export type SensorChartKey =
@@ -24,6 +24,8 @@ export interface AuthState {
   authenticated?: boolean;
   username?: string | null;
   role?: string | null;
+  email?: string | null;
+  password_reset_available?: boolean;
   csrf?: string | null;
 }
 

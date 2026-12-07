@@ -15,6 +15,7 @@ import {
   Snowflake,
   Sun,
   Wind,
+  Wrench,
 } from "lucide-react";
 import { applyTheme, fetchLive, postJson, readThemeChoice } from "./api";
 import { fmtInt, fmtTemp, num, str, type AlarmItem, type AuthState, type Dict, type ThemeChoice, type ViewId } from "./types";
@@ -22,16 +23,23 @@ import { OverviewView } from "./views/OverviewView";
 import { HistoryView } from "./views/HistoryView";
 import { ScheduleView } from "./views/ScheduleView";
 import { SettingsView } from "./views/SettingsView";
+import { TechniqueView } from "./views/TechniqueView";
 import { SystemView } from "./views/SystemView";
 
 function viewFromHash(): ViewId {
   const h = window.location.hash.replace(/^#\/?/, "").split("?")[0];
-  if (h === "history" || h === "schedule" || h === "settings" || h === "system") return h;
+  if (h === "history" || h === "schedule" || h === "settings" || h === "technique" || h === "system") return h;
   return "overview";
+}
+
+function tabFromHash(): string | undefined {
+  const query = window.location.hash.split("?")[1] ?? "";
+  return new URLSearchParams(query).get("tab") || undefined;
 }
 
 export function App() {
   const [view, setView] = useState<ViewId>(viewFromHash);
+  const [tab, setTab] = useState<string | undefined>(tabFromHash);
   const [theme, setTheme] = useState<ThemeChoice>(readThemeChoice);
   const [unit, setUnit] = useState<Dict>({});
   const [controller, setController] = useState<Dict>({});
@@ -50,15 +58,22 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
-    const onHash = () => setView(viewFromHash());
+    const onHash = () => {
+      setView(viewFromHash());
+      setTab(tabFromHash());
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  const navigate = useCallback((next: ViewId) => {
-    window.location.hash = next === "overview" ? "" : `#/${next}`;
+  const navigate = useCallback((next: ViewId, nextTab?: string) => {
+    const query = nextTab ? `?tab=${encodeURIComponent(nextTab)}` : "";
+    window.location.hash = next === "overview" && !query ? "" : `#/${next}${query}`;
     setView(next);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    setTab(nextTab);
+    if (!nextTab) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
   }, []);
 
   const sync = useCallback(async (manual = false) => {
@@ -125,10 +140,11 @@ export function App() {
 
   const navItems: { id: ViewId; label: string; icon: typeof LayoutDashboard; badge?: number }[] = [
     { id: "overview", label: "Overblik", icon: LayoutDashboard },
-    { id: "history", label: "Historik & Tidslinje", icon: History },
-    { id: "schedule", label: "Ugeplan & Rutiner", icon: CalendarClock },
-    { id: "settings", label: "Komfort & Teknik", icon: SlidersHorizontal },
-    { id: "system", label: "Sundhed & System", icon: Cpu, badge: alarms.length || undefined },
+    { id: "history", label: "Historik", icon: History },
+    { id: "schedule", label: "Ugeplan", icon: CalendarClock },
+    { id: "settings", label: "Indstillinger", icon: SlidersHorizontal },
+    { id: "technique", label: "Teknik & Styring", icon: Wrench },
+    { id: "system", label: "System & Adgang", icon: Cpu, badge: alarms.length || undefined },
   ];
 
   return (
@@ -246,8 +262,36 @@ export function App() {
         )}
         {view === "history" && <HistoryView controller={controller} />}
         {view === "schedule" && <ScheduleView controller={controller} csrf={auth.csrf} onUpdated={handleUpdated} />}
-        {view === "settings" && <SettingsView controller={controller} csrf={auth.csrf} onUpdated={handleUpdated} />}
-        {view === "system" && <SystemView unit={unit} controller={controller} csrf={auth.csrf} />}
+        {view === "settings" && (
+          <SettingsView
+            controller={controller}
+            auth={auth}
+            csrf={auth.csrf}
+            onUpdated={handleUpdated}
+            tab={tab}
+            onSelectTab={(nextTab: string) => navigate("settings", nextTab)}
+          />
+        )}
+        {view === "technique" && (
+          <TechniqueView
+            unit={unit}
+            controller={controller}
+            csrf={auth.csrf}
+            onUpdated={handleUpdated}
+            tab={tab}
+            onSelectTab={(nextTab: string) => navigate("technique", nextTab)}
+          />
+        )}
+        {view === "system" && (
+          <SystemView
+            unit={unit}
+            controller={controller}
+            auth={auth}
+            csrf={auth.csrf}
+            tab={tab}
+            onSelectTab={(nextTab: string) => navigate("system", nextTab)}
+          />
+        )}
       </main>
 
       <nav className="mobile-dock" aria-label="Mobilmenu">

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.14.0-beta.6
+- **Fuld v2-indstillingsparitet i Dantherm Control Studio v3:** Alle menuer og funktioner fra Klassisk v2 er nu bygget ind i v3 i tre overskuelige, fane-opdelte hovedvisninger med 6-punkts navigation (inkl. 6-knaps mobil-dock):
+  - **Indstillinger (`#/settings`):** *Komfort & Luft*, *Rum & Følere* (fuld HA-rumredigering, auto-import fra HA, sensor-pickers), *Indregulering* (4-trins BR18-beregning, måling og PDF/Pi-rapporter) og *Konto, Brugere & E-mail* (egen konto, brugerroller, SMTP-alarmer & testmail).
+  - **Teknik & Styring (`#/technique`):** *Eftervarmens styring* (live regulator/algoritme, modelindlæring, 1t/24t/7d sammenligning og 72t/168t trinstørrelsesskala), *Controller & Hardware* (MPC/PID/TPI-regulatorvalg, frostlås, blæsertrin/luftbalance, frikøling/pejs/T2-kalibrering) og *Diagnostik & Alarmer* (aktive alarmer, filtrerbar hændelseslog, systemtest, rapportdownload og rå JSON).
+  - **System & Adgang (`#/system`):** *Sundhed & Ugerapport*, *Opdateringer* (kanalskift stable/beta, tjek/installér med live fremdrift og før/efter-sammenligning), *Home Assistant & API* (HA-status, opret/kopiér/slet API-nøgler, Kontrolrum-SSO) og *Pi, Services & Genstart*.
+
 ## 1.14.0-beta.5
 - **To-korts mobilvisning for anlæg & eftervarme:** På mobil (`<= 720px`) deles det store anlægsdiagram nu automatisk op i to skarpe, letlæselige kort oven over hinanden: (1) zoomet **Dantherm HCH 5 MK1 · Veksler** med store klikbare temperatur-/blæserpiller og (2) **HAC 1 Eftervarme & Vandkreds** med klikbare temperaturfliser for flade, vandkreds, udsugning og bolig samt loftrum/RS485/effekt. Desktop-tværsnittet er uændret.
 

@@ -1,0 +1,592 @@
+import { Flame, Gauge, Snowflake, Wind } from "lucide-react";
+import { fmt, num, str, type Dict } from "../types";
+import {
+  ControllerSaveBar,
+  ControllerSaveStatus,
+  SectionCard,
+  useControllerConfigForm,
+} from "./ControllerFormHelpers";
+
+const HARDWARE_NUMERIC_KEYS = new Set<string>([
+  "afterheat_pi_band",
+  "afterheat_pi_min_dwell_ticks",
+  "afterheat_soft_floor_k",
+  "afterheat_hard_floor_k",
+  "frost_lock_outdoor_c",
+  "frost_lock_coil_c",
+  "frost_lock_min_setpoint_c",
+  "fan_step_count",
+  "balance_extract_excess_percent",
+  "balance_duct_ratio",
+  "airflow_max_m3h",
+  "cooling_room_setpoint",
+  "cooling_outdoor_min",
+  "cooling_level",
+  "fireplace_auto_on_temp",
+  "fireplace_afterrun_minutes",
+  "t2_offset_k",
+]);
+
+const ALGORITHMS: { key: string; label: string; help: string }[] = [
+  { key: "mpc", label: "Forudseende (MPC)", help: "Beregner 12 minutter frem og vælger det trin, der holder luften tættest på målet uden kuldefald." },
+  { key: "mpc_simple", label: "Forudseende enkel", help: "Beregner 6 minutter frem med én enkel model; foretrækker hellere lidt varmere end for kold luft." },
+  { key: "standard", label: "Standard (Pi-pilot)", help: "Holder indblæsningen i komfortbåndet og veksler mellem to trin, når intet trin rammer præcist." },
+  { key: "pid", label: "Klassisk regulator (PID)", help: "Justerer ud fra afvigelse, varighed og ændringshastighed." },
+  { key: "tpi", label: "Tidsdeling (TPI)", help: "Deler tiden mellem de to nærmeste trin i faste 6-minutters runder." },
+  { key: "heat_power", label: "Varmeeffekt", help: "Vælger trin ud fra hvert trins aktuelle varmeeffekt og finjusterer løbende." },
+];
+
+export function ControllerHardwarePanel({
+  controller,
+  csrf,
+  onUpdated,
+}: {
+  controller: Dict;
+  csrf?: string | null;
+  onUpdated: (next?: Dict) => void;
+}) {
+  const {
+    boolVal,
+    numInputVal,
+    numVal,
+    strVal,
+    setField,
+    setNumberField,
+    saving,
+    saveError,
+    saveOk,
+    invalidKeys,
+    changedCount,
+    hasUnsaved,
+    handleCancel,
+    handleSave,
+  } = useControllerConfigForm({
+    controller,
+    csrf,
+    numericKeys: HARDWARE_NUMERIC_KEYS,
+    onUpdated,
+  });
+
+  const stepCount = numVal("fan_step_count", 4) === 6 ? 6 : 4;
+  const piMode = strVal("afterheat_control_mode", "native") === "pi";
+  const balanceEnabled = boolVal("balance_enabled", false);
+  const ratioMode = strVal("balance_ratio_mode", "auto");
+
+  const frostKnown = typeof controller.afterheat_frost_lock === "boolean" || typeof controller.frost_lock_active === "boolean";
+  const frostActive = controller.afterheat_frost_lock === true || controller.frost_lock_active === true;
+  const frostFloor = num(controller.afterheat_frost_lock_floor) ?? numVal("frost_lock_min_setpoint_c", 18);
+  const frostReason = str(controller.afterheat_frost_lock_reason ?? controller.frost_lock_reason);
+  const frostEnforced = controller.afterheat_frost_lock_enforced !== false;
+
+  const balanceLearned = (controller.balance_learned ?? {}) as Dict;
+  const balanceLive = (controller.balance_live ?? {}) as Dict;
+  const learnedRatio = num(balanceLearned.ratio_in_use) ?? num(balanceLearned.ratio);
+  const learnedConf = str(balanceLearned.confidence);
+  const confLabel = learnedConf === "ok" ? "Sikker" : learnedConf === "low" ? "Foreløbig" : "Ingen målinger endnu";
+
+  const t2Suggested = num(controller.t2_offset_suggested_k);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      <ControllerSaveStatus visible={saveOk && !hasUnsaved} />
+
+      {/* 1. Eftervarmens regulator */}
+      <SectionCard
+        title="Eftervarmens regulator"
+        subtitle="Valg mellem Pi-styring af HAC1-ventilen eller anlæggets egen regulering"
+        icon={<Gauge size={18} />}
+        badge={
+          <span className="chip">
+            Aktiv: <strong>{piMode ? "Pi-styring" : "HAC1 selv"}</strong>
+          </span>
+        }
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <span style={{ fontSize: "0.82rem", color: "var(--text-secondary)", fontWeight: 580 }}>
+              Reguleringstilstand:
+            </span>
+            <div className="theme-seg" role="radiogroup" aria-label="Reguleringstilstand" style={{ gridTemplateColumns: "repeat(2, 1fr)", minWidth: 260 }}>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={piMode}
+                className={piMode ? "active" : ""}
+                onClick={() => setField("afterheat_control_mode", "pi")}
+              >
+                Pi-styring (PI/MPC)
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!piMode}
+                className={!piMode ? "active" : ""}
+                onClick={() => setField("afterheat_control_mode", "native")}
+              >
+                HAC1 styrer selv
+              </button>
+            </div>
+          </div>
+
+          <div className="form-grid">
+            <div className="field">
+              <label htmlFor="tech-alg">Reguleringsalgoritme</label>
+              <select
+                id="tech-alg"
+                disabled={!piMode}
+                value={strVal("afterheat_algorithm", "mpc")}
+                onChange={e => setField("afterheat_algorithm", e.target.value)}
+              >
+                {ALGORITHMS.map(a => (
+                  <option key={a.key} value={a.key}>
+                    {a.label}
+                  </option>
+                ))}
+              </select>
+              <small>
+                {ALGORITHMS.find(a => a.key === strVal("afterheat_algorithm", "mpc"))?.help}
+              </small>
+            </div>
+
+            <div className="field">
+              <label htmlFor="tech-pi-band">Komfortbånd (± K)</label>
+              <input
+                id="tech-pi-band"
+                type="number"
+                min={0.1}
+                max={1.5}
+                step={0.1}
+                disabled={!piMode}
+                value={numInputVal("afterheat_pi_band", 0.5)}
+                onChange={e => setNumberField("afterheat_pi_band", e.target.value)}
+              />
+              <small>Tolerancebånd før ventiltrinnet skiftes.</small>
+            </div>
+
+            <div className="field">
+              <label htmlFor="tech-pi-dwell">Mindste tid pr. trin (ticks / min)</label>
+              <input
+                id="tech-pi-dwell"
+                type="number"
+                min={1}
+                max={10}
+                step={1}
+                disabled={!piMode}
+                value={numInputVal("afterheat_pi_min_dwell_ticks", 3)}
+                onChange={e => setNumberField("afterheat_pi_min_dwell_ticks", e.target.value)}
+              />
+              <small>Antal 1-minutters ticks før nyt trinskift.</small>
+            </div>
+
+            <div className="field">
+              <label htmlFor="tech-soft-floor">Blød bundgrænse under mål (K)</label>
+              <input
+                id="tech-soft-floor"
+                type="number"
+                min={0.2}
+                max={1.5}
+                step={0.1}
+                disabled={!piMode}
+                value={numInputVal("afterheat_soft_floor_k", 0.6)}
+                onChange={e => setNumberField("afterheat_soft_floor_k", e.target.value)}
+              />
+              <small>Hvor langt indblæsningen kortvarigt må dykke.</small>
+            </div>
+
+            <div className="field">
+              <label htmlFor="tech-hard-floor">Fast bundgrænse under mål (K)</label>
+              <input
+                id="tech-hard-floor"
+                type="number"
+                min={0.4}
+                max={2.5}
+                step={0.1}
+                disabled={!piMode}
+                value={numInputVal("afterheat_hard_floor_k", 1.0)}
+                onChange={e => setNumberField("afterheat_hard_floor_k", e.target.value)}
+              />
+              <small>Absolut undergrænse, hvor der altid skrues op.</small>
+            </div>
+          </div>
+        </div>
+      </SectionCard>
+
+      {/* 2. Frostlås (vandflade) */}
+      <SectionCard
+        title="Frostlås (vandflade)"
+        subtitle="Beskytter vandvarmefladen mod frost ved lav ude-, lofts- eller vandtemperatur"
+        icon={<Snowflake size={18} />}
+        badge={
+          <span
+            className="chip"
+            style={{
+              background: frostActive ? "var(--accent-blue-soft)" : "var(--bg-elevated)",
+              color: frostActive ? "var(--accent-blue)" : "var(--text-secondary)",
+            }}
+          >
+            {!frostKnown ? "Status ukendt" : frostActive ? `Aktiv · min. ${fmt(frostFloor, 1, "°C")}` : "Ikke aktiv"}
+          </span>
+        }
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <label className="switch-row">
+            <div>
+              <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Frostlås slået til</div>
+              <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                Spærrer for slukning og frikøling, når vandfladen er udsat for frost
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={boolVal("frost_lock_enabled", true)}
+              onChange={e => setField("frost_lock_enabled", e.target.checked)}
+            />
+          </label>
+
+          <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
+            <div className="field">
+              <label htmlFor="tech-frost-out">Frost ude eller loft (°C)</label>
+              <input
+                id="tech-frost-out"
+                type="number"
+                min={-10}
+                max={10}
+                step={0.5}
+                value={numInputVal("frost_lock_outdoor_c", 3)}
+                onChange={e => setNumberField("frost_lock_outdoor_c", e.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="tech-frost-coil">Frost ved vandflade (°C)</label>
+              <input
+                id="tech-frost-coil"
+                type="number"
+                min={3}
+                max={15}
+                step={0.5}
+                value={numInputVal("frost_lock_coil_c", 8)}
+                onChange={e => setNumberField("frost_lock_coil_c", e.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="tech-frost-min">Mindste setpunkt i frost (°C)</label>
+              <input
+                id="tech-frost-min"
+                type="number"
+                min={15}
+                max={25}
+                step={0.5}
+                value={numInputVal("frost_lock_min_setpoint_c", 18)}
+                onChange={e => setNumberField("frost_lock_min_setpoint_c", e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="kv-list" style={{ background: "var(--bg-inset)", padding: "8px 14px", borderRadius: 12, border: "1px solid var(--border-subtle)" }}>
+            <div className="kv-row">
+              <span>Frostlås nu</span>
+              <strong>{!frostKnown ? "—" : frostActive ? `Aktiv (min. ${fmt(frostFloor, 1, "°C")})` : "Inaktiv"}</strong>
+            </div>
+            <div className="kv-row">
+              <span>Årsag</span>
+              <strong>{frostActive && frostReason ? frostReason : "Ingen frostbetingelse"}</strong>
+            </div>
+            <div className="kv-row">
+              <span>Håndhævelse</span>
+              <strong>{frostEnforced ? "Håndhæves af Pi" : "Ikke håndhævet (Pi er ikke busmaster)"}</strong>
+            </div>
+          </div>
+        </div>
+      </SectionCard>
+
+      {/* 3. Blæsertrin & Luftbalance */}
+      <SectionCard
+        title="Blæsertrin & Luftbalance"
+        subtitle="Trinmodel, automatisk udligning af udsugning/indblæsning og maks. luftmængde"
+        icon={<Wind size={18} />}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <span style={{ fontSize: "0.82rem", color: "var(--text-secondary)", fontWeight: 580 }}>
+              Antal blæsertrin:
+            </span>
+            <div className="theme-seg" role="radiogroup" aria-label="Antal blæsertrin" style={{ gridTemplateColumns: "repeat(2, 1fr)", minWidth: 240 }}>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={stepCount === 4}
+                className={stepCount === 4 ? "active" : ""}
+                onClick={() => setField("fan_step_count", 4)}
+              >
+                4 trin (Dantherm)
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={stepCount === 6}
+                className={stepCount === 6 ? "active" : ""}
+                onClick={() => setField("fan_step_count", 6)}
+              >
+                6 trin (udvidet)
+              </button>
+            </div>
+          </div>
+
+          <label className="switch-row">
+            <div>
+              <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Automatisk luftbalance</div>
+              <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                Regulerer indblæsningen ud fra udsugning og kanalforhold
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={balanceEnabled}
+              onChange={e => setField("balance_enabled", e.target.checked)}
+            />
+          </label>
+
+          <div className="form-grid">
+            <div className="field">
+              <label htmlFor="tech-bal-excess">Udsugningsoverskud (%)</label>
+              <input
+                id="tech-bal-excess"
+                type="number"
+                min={-15}
+                max={30}
+                step={0.5}
+                disabled={!balanceEnabled}
+                value={numInputVal("balance_extract_excess_percent", 5)}
+                onChange={e => setNumberField("balance_extract_excess_percent", e.target.value)}
+              />
+              <small>Anbefalet 0–10 % let undertryk for at undgå fugt i konstruktion.</small>
+            </div>
+
+            <div className="field">
+              <label htmlFor="tech-bal-mode">Kanalforhold kilde</label>
+              <select
+                id="tech-bal-mode"
+                disabled={!balanceEnabled}
+                value={ratioMode}
+                onChange={e => setField("balance_ratio_mode", e.target.value)}
+              >
+                <option value="auto">Auto (lært fra varmebalance)</option>
+                <option value="fixed">Fast værdi</option>
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="tech-bal-ratio">Fast kanalforhold</label>
+              <input
+                id="tech-bal-ratio"
+                type="number"
+                min={0.7}
+                max={1.5}
+                step={0.01}
+                disabled={!balanceEnabled || ratioMode === "auto"}
+                value={numInputVal("balance_duct_ratio", 1.0)}
+                onChange={e => setNumberField("balance_duct_ratio", e.target.value)}
+              />
+              <small>Indblæsning / udsugning ved ens omdrejninger.</small>
+            </div>
+
+            <div className="field">
+              <label htmlFor="tech-airflow-max">Maks. luftmængde (m³/h)</label>
+              <input
+                id="tech-airflow-max"
+                type="number"
+                min={50}
+                max={650}
+                step={10}
+                value={numInputVal("airflow_max_m3h", 350)}
+                onChange={e => setNumberField("airflow_max_m3h", e.target.value)}
+              />
+              <small>Anlæggets kapacitet ved trin {stepCount} (100 %).</small>
+            </div>
+          </div>
+
+          <div className="kv-list" style={{ background: "var(--bg-inset)", padding: "8px 14px", borderRadius: 12, border: "1px solid var(--border-subtle)" }}>
+            <div className="kv-row">
+              <span>Lært kanalforhold</span>
+              <strong>
+                {learnedRatio !== null ? fmt(learnedRatio, 3) : "—"} · {confLabel}
+              </strong>
+            </div>
+            {str(balanceLive.reason) && (
+              <div className="kv-row">
+                <span>Målestatus</span>
+                <strong>{str(balanceLive.reason)}</strong>
+              </div>
+            )}
+          </div>
+        </div>
+      </SectionCard>
+
+      {/* 4. Frikøling, Pejs & T2-kalibrering */}
+      <SectionCard
+        title="Frikøling, Pejs & T2-kalibrering"
+        subtitle="Sommer-bypass, automatisk overtryk ved optænding og følerjustering"
+        icon={<Flame size={18} />}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 10 }}>
+            <label className="switch-row">
+              <div>
+                <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Frikøling via bypass</div>
+                <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                  Åbner bypass når det er varmt inde og køligere ude
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={boolVal("cooling_enabled", false)}
+                onChange={e => setField("cooling_enabled", e.target.checked)}
+              />
+            </label>
+
+            <label className="switch-row">
+              <div>
+                <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Ingen eftervarme under frikøling</div>
+                <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                  Undgår at varme kølig udeluft op igen
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={boolVal("cooling_afterheat_hold_enabled", true)}
+                onChange={e => setField("cooling_afterheat_hold_enabled", e.target.checked)}
+              />
+            </label>
+          </div>
+
+          <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
+            <div className="field">
+              <label htmlFor="tech-cool-room">Frikøling start ved rumtemp. (°C)</label>
+              <input
+                id="tech-cool-room"
+                type="number"
+                min={18}
+                max={30}
+                step={0.5}
+                value={numInputVal("cooling_room_setpoint", 23)}
+                onChange={e => setNumberField("cooling_room_setpoint", e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="tech-cool-out">Mindste udetemp. (°C)</label>
+              <input
+                id="tech-cool-out"
+                type="number"
+                min={-10}
+                max={25}
+                step={0.5}
+                value={numInputVal("cooling_outdoor_min", 12)}
+                onChange={e => setNumberField("cooling_outdoor_min", e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="tech-cool-lvl">Trin under frikøling</label>
+              <input
+                id="tech-cool-lvl"
+                type="number"
+                min={1}
+                max={stepCount}
+                step={1}
+                value={numInputVal("cooling_level", Math.min(4, stepCount))}
+                onChange={e => setNumberField("cooling_level", e.target.value)}
+              />
+            </div>
+          </div>
+
+          <hr style={{ border: 0, borderTop: "1px solid var(--border-subtle)", margin: "2px 0" }} />
+
+          <label className="switch-row">
+            <div>
+              <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Automatisk pejsefunktion</div>
+              <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                Skaber overtryk så røg ikke suges ind, når brændeovnen tændes
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={boolVal("fireplace_auto_enabled", false)}
+              onChange={e => setField("fireplace_auto_enabled", e.target.checked)}
+            />
+          </label>
+
+          <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
+            <div className="field">
+              <label htmlFor="tech-fp-on">Pejs starttemperatur (°C)</label>
+              <input
+                id="tech-fp-on"
+                type="number"
+                min={15}
+                max={400}
+                step={0.5}
+                value={numInputVal("fireplace_auto_on_temp", 25)}
+                onChange={e => setNumberField("fireplace_auto_on_temp", e.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="tech-fp-after">Efterløb efter slukning (min)</label>
+              <input
+                id="tech-fp-after"
+                type="number"
+                min={0}
+                max={120}
+                step={5}
+                value={numInputVal("fireplace_afterrun_minutes", 15)}
+                onChange={e => setNumberField("fireplace_afterrun_minutes", e.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="tech-t2-offset">T2 følerkorrektion (K)</label>
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  id="tech-t2-offset"
+                  type="number"
+                  min={-3}
+                  max={3}
+                  step={0.05}
+                  style={{ flex: 1, minWidth: 0 }}
+                  value={numInputVal("t2_offset_k", 0)}
+                  onChange={e => setNumberField("t2_offset_k", e.target.value)}
+                />
+                {t2Suggested !== null && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: "6px 10px", fontSize: "0.76rem", whiteSpace: "nowrap" }}
+                    onClick={() => setField("t2_offset_k", Number(t2Suggested.toFixed(2)))}
+                    title="Indsæt foreslået korrektion fra varmebalancen"
+                  >
+                    Brug {fmt(t2Suggested, 2, "K")}
+                  </button>
+                )}
+              </div>
+              <small>
+                {t2Suggested !== null
+                  ? `Foreslået korrektion: ${fmt(t2Suggested, 2, "K")} ud fra sammenligning med T2AH uden varme.`
+                  : "Justerer T2 før eftervarmefladen i genvindingsberegningen."}
+              </small>
+            </div>
+          </div>
+        </div>
+      </SectionCard>
+
+      <ControllerSaveBar
+        hasUnsaved={hasUnsaved}
+        changedCount={changedCount}
+        invalidCount={invalidKeys.length}
+        saving={saving}
+        saveError={saveError}
+        onCancel={handleCancel}
+        onSave={() => void handleSave()}
+      />
+    </div>
+  );
+}
