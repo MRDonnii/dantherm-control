@@ -2,6 +2,7 @@
 import math
 import sys
 import unittest
+from collections import deque
 from pathlib import Path
 from unittest import mock
 
@@ -9,11 +10,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "gateway"), str(ROOT / "tests")]
 
 from afterheat_actuators import AlgorithmPilot  # noqa: E402
-from afterheat_control import CoilModel, interp  # noqa: E402
+from afterheat_control import CoilModel, interp, inverse  # noqa: E402
 from afterheat_pilot import AfterheatPilot, PilotInputs, hac1_action  # noqa: E402
 from afterheat_sim import RLV2_VALVES, DirectValvePlant, quality, run_direct  # noqa: E402
 from afterheat_valve import (FAULT_COOLDOWN_S, FROST_HOLD_S, FROST_WATCHDOG_MAX_S, SLEW_PERCENT_PER_MIN,  # noqa: E402
-                             UPDATE_S, ValveLaw, ValveSupervisor, shadow_setpoint, shelly_percent)
+                             UPDATE_S, ValveLaw, ValveSupervisor, _pct, shadow_setpoint, shelly_percent)
 
 HOST = "192.168.1.50"
 CFG = {"afterheat_actuator": "shelly", "afterheat_shelly_host": HOST, "frost_lock_coil_c": 8.0}
@@ -493,6 +494,209 @@ class SupervisorTests(unittest.TestCase):
                          [("hac1", "starting"), ("starting", "shelly"), ("shelly", "hac1")])
         self.assertEqual(events[-1][3], "Pi er ikke master")
         self.assertEqual(self.sup.drain_events(), [])
+
+
+def trusted(model=None, error=0.9, minutes=600):
+    """A coil model that has learned ``minutes`` with minute-ahead errors of ``error`` K."""
+    model = model if model is not None else CoilModel()
+    model.learned_s = minutes * 60.0
+    model.check_errors = deque((0.0, error) for _ in range(10))
+    return model
+
+
+def model_opening(model, *, target=22.0, fan=36.0, air_in=20.5, frost_floor=18.0, cold_coil=False):
+    """The model's steady opening (%) the law aims for (feed-forward only, no offset)."""
+    goal = max(target, math.ceil(frost_floor) + 1.0) if cold_coil else target
+    r = goal + 0.3  # WARM_BIAS_K
+    return 10.0 * inverse(model.lift, max(0.0, r - model.base(air_in)) / model.scale(fan, None, air_in))
+
+
+class TakeoverStartTests(unittest.TestCase):
+    """Where a takeover starts: the model, else HAC1's mean while it drove, else HAC1's level (1.14.0-beta.9)."""
+    HAC1 = {**CFG, "afterheat_actuator": "hac1"}
+
+    def setUp(self):
+        self.sup = ValveSupervisor()
+        self.model = CoilModel()
+        self.t = 10_000.0
+
+    def step(self, cfg=CFG, link=None, **kw):
+        self.t += UPDATE_S
+        kw.setdefault("before_heater", 20.5)
+        link = online(self.sup) if link is None else link
+        return self.sup.update(inputs(self.t, **kw), cfg, link, self.model)
+
+    def hac1_drives(self, seconds, level, link=None, **kw):
+        """HAC1 drives the valve (the Shelly not chosen); ``level`` is a number or a function of time."""
+        for _ in range(int(seconds // UPDATE_S)):
+            value = level(self.t) if callable(level) else level
+            self.step(cfg=self.HAC1, link=online() if link is None else link, level=value, **kw)
+
+    def take_over(self, **kw):
+        status = self.step(link=online(), **kw)
+        self.assertEqual(self.sup.state, "starting")
+        return status
+
+    @staticmethod
+    def saw_tooth(t):
+        # Once a minute: 12 s at level 0, 24 s at 1, 24 s at 2 (a mean of 12 %).
+        phase = t % 60.0
+        return 0 if phase < 12.0 else 1 if phase < 36.0 else 2
+
+    def test_a_saw_tooth_starts_from_hac1s_mean_not_its_level_now(self):
+        for level_now in (0, 2):
+            with self.subTest(level_now=level_now):
+                self.setUp()
+                self.hac1_drives(660, self.saw_tooth)
+                self.assertAlmostEqual(self.sup.hac1_mean(self.t), 12.0, delta=0.5)
+                status = self.take_over(level=level_now)
+                self.assertAlmostEqual(self.sup.command, 12.0, delta=0.6)
+                self.assertEqual(status["afterheat_valve_start_source"], "hac1_avg")
+                self.assertRegex(status["afterheat_valve_reason"],
+                                 r"^Overtager fra HAC1 ved 1[12],\d % \(HAC1's gennemsnit\)$")
+                # Bumpless from there: the next updates stay put.
+                for _ in range(3):
+                    self.step(level=level_now)
+                self.assertAlmostEqual(self.sup.command, status["afterheat_valve_command"], delta=0.31)
+
+    def test_a_saw_tooth_with_a_trusted_model_starts_from_the_model(self):
+        self.model = trusted()
+        needed = model_opening(self.model)
+        self.assertTrue(10.0 <= needed <= 14.0)
+        self.hac1_drives(660, self.saw_tooth)
+        status = self.take_over(level=2)
+        self.assertAlmostEqual(self.sup.command, round(needed, 1), delta=0.051)
+        self.assertEqual(status["afterheat_valve_start_source"], "model")
+        self.assertTrue(status["afterheat_valve_reason"].endswith("(beregnet)"))
+
+    def test_b_drifted_hac1_starts_from_the_model_not_40(self):
+        # HAC1 could not see its own effect and ratcheted to level 4; the supervisor saw it "drive".
+        self.model = trusted(error=1.4)  # live 2026-12-09: "uncertain", 0.8-1.4 K
+        needed = model_opening(self.model)
+        self.hac1_drives(660, 4)
+        self.assertAlmostEqual(self.sup.hac1_mean(self.t), 40.0)
+        status = self.take_over(level=4)
+        self.assertAlmostEqual(self.sup.command, round(needed, 1), delta=0.051)
+        self.assertLess(self.sup.command, 20.0)
+        self.assertEqual(status["afterheat_valve_start_source"], "model")
+        self.assertEqual(status["afterheat_valve_reason"],
+                         f"Overtager fra HAC1 ved {_pct(round(needed, 1))} (beregnet)")
+        # The first minutes go on from there (no bump back up to HAC1's level).
+        for _ in range(15):
+            status = self.step(level=4)
+        self.assertLess(self.sup.command, 20.0)
+        self.assertEqual(status["afterheat_valve_start_source"], "model")
+
+    def test_b_a_shelly_on_is_not_hac1_driving(self):
+        # The Shelly was on (driven from outside): those minutes are not HAC1's. A learned model with
+        # a poor score is then used anyway, not HAC1's drifted level.
+        self.model = trusted(error=3.0)
+        self.hac1_drives(660, 4, link=online(is_on=True, relay_ok=True))
+        self.assertIsNone(self.sup.hac1_mean(self.t))
+        status = self.take_over(level=4)
+        self.assertEqual(status["afterheat_valve_start_source"], "model")
+        self.assertAlmostEqual(self.sup.command, round(model_opening(self.model), 1), delta=0.051)
+        # The same minutes with the relay down were HAC1's: its mean (the poor model is not trusted).
+        self.setUp()
+        self.model = trusted(error=3.0)
+        self.hac1_drives(660, 1, link=online(is_on=True, relay_ok=False))
+        status = self.take_over(level=4)
+        self.assertEqual(status["afterheat_valve_start_source"], "hac1_avg")
+        self.assertEqual(self.sup.command, 10.0)
+
+    def test_c_no_model_and_no_history_starts_from_hac1s_level(self):
+        status = self.take_over(level=3)
+        self.assertEqual(self.sup.command, 30.0)
+        self.assertEqual(status["afterheat_valve_start_source"], "hac1_level")
+        self.assertEqual(status["afterheat_valve_reason"], "Overtager fra HAC1 ved 30,0 % (HAC1's trin)")
+        # Under 3 minutes of HAC1 is too little; a model still learning is not used either.
+        self.setUp()
+        self.model = trusted(minutes=20)
+        self.hac1_drives(170, 1)
+        self.take_over(level=3)
+        self.assertEqual(self.sup.command, 30.0)
+        self.assertEqual(self.sup.status["afterheat_valve_start_source"], "hac1_level")
+        # A learned model is used then, even with a poor score.
+        self.setUp()
+        self.model = trusted(error=3.0)
+        self.hac1_drives(170, 1)
+        self.take_over(level=3)
+        self.assertEqual(self.sup.status["afterheat_valve_start_source"], "model")
+        self.assertAlmostEqual(self.sup.command, round(model_opening(self.model), 1), delta=0.051)
+
+    def test_forced_minutes_are_not_hac1s_regulation(self):
+        # Køl, free cooling, the afterheat off, stopped fans or a test force HAC1's level: a takeover
+        # right after must not start from that (Køl: 0 % -> a cold dip; a test at level 5: 50 %).
+        self.model = trusted(error=3.0)  # learned, not trusted: HAC1's mean would win if it had one
+        for forced, level in (({"cool_boost": True}, 0), ({"free_cooling": True}, 0), ({"afterheat_on": False}, 0),
+                              ({"fans_stopped": True}, 0), ({"override": True}, 5)):
+            with self.subTest(**forced):
+                self.setUp()
+                self.model = trusted(error=3.0)
+                self.hac1_drives(660, level, **forced)
+                self.assertIsNone(self.sup.hac1_mean(self.t))
+                status = self.take_over(level=1)
+                self.assertEqual(status["afterheat_valve_start_source"], "model")
+                self.assertAlmostEqual(self.sup.command, round(model_opening(self.model), 1), delta=0.051)
+        # Regulating minutes before the forced ones still count.
+        self.setUp()
+        self.hac1_drives(300, 1)
+        self.hac1_drives(120, 0, cool_boost=True)
+        self.assertAlmostEqual(self.sup.hac1_mean(self.t), 10.0)
+
+    def test_the_minutes_the_pi_drove_are_not_hac1s(self):
+        self.hac1_drives(300, 1)
+        self.take_over(level=1)
+        for _ in range(60):  # the Pi drives 4 min; HAC1's own level drifts meanwhile
+            self.step(level=9)
+        self.step(level=9, master=False)
+        self.assertEqual(self.sup.state, "hac1")
+        self.hac1_drives(120, 3, master=False)
+        mean = self.sup.hac1_mean(self.t)
+        # About 4 min of level 1 left in the window and 2 min of level 3; never the 90 %.
+        self.assertAlmostEqual(mean, (240 * 10 + 120 * 30) / 360, delta=1.5)
+        status = self.take_over(level=3)
+        self.assertEqual(status["afterheat_valve_start_source"], "hac1_avg")
+        self.assertAlmostEqual(self.sup.start_mean, mean, delta=0.5)  # one look later
+        self.assertEqual(self.sup.command, round(self.sup.start_mean, 1))
+        self.assertIsNone(self.sup.update(inputs(self.t + 1, master=False), CFG, online(),
+                                          self.model)["afterheat_valve_start_source"])
+
+    def test_d_frost_minimum_still_applies(self):
+        # A trusted model that wants little: under the frost lock with a cold coil at least 10 %,
+        # with a cool frost sensor at least 20 %.
+        model = trusted()
+        law = ValveLaw()
+        first = law.update(now=0.0, air=22.2, output=0.0, target=22.0, air_in=22.25, model=model)
+        self.assertLess(first["output_percent"], 10.0)
+        self.assertEqual(first["start_source"], "model")
+        for kwargs, expected in (({}, 10.0), ({"frost_guard": True}, 20.0)):
+            with self.subTest(**kwargs):
+                law = ValveLaw()
+                first = law.update(now=0.0, air=22.2, output=0.0, target=22.0, air_in=22.25, frost_lock=True,
+                                   frost_floor=18.0, model=model, **kwargs)
+                self.assertEqual(first["output_percent"], expected)
+                second = law.update(now=UPDATE_S, air=22.2, output=expected, target=22.0, air_in=22.25,
+                                    frost_lock=True, frost_floor=18.0, model=model, **kwargs)
+                self.assertGreaterEqual(second["output_percent"], expected)
+        # The raised target under the frost lock with a cold coil (target 16 -> 19 °C).
+        law = ValveLaw()
+        first = law.update(now=0.0, air=19.0, output=0.0, target=16.0, air_in=17.5, frost_lock=True,
+                           frost_floor=18.0, model=model)
+        raised = model_opening(model, target=16.0, air_in=17.5, cold_coil=True)
+        self.assertGreater(raised, 10.0)
+        self.assertAlmostEqual(first["output_percent"], round(raised, 1), delta=0.051)
+        # The supervisor: frost lock, a cool frost sensor (frost guard, cold coil) and a model at ~15 %.
+        self.model = trusted()
+        status = self.take_over(frost_lock=True, frost_sensor=11.0, before_heater=17.9)
+        self.assertEqual(status["afterheat_valve_start_source"], "model")
+        self.assertEqual(self.sup.command, 20.0)
+
+    def test_the_summer_lock_never_starts_more_open_than_hac1(self):
+        self.model = trusted()
+        self.take_over(level=0, outdoor=18.0)
+        self.assertEqual(self.sup.command, 1.0)
+        self.assertEqual(self.sup.status["afterheat_valve_start_source"], "hac1_level")
 
 
 class ValveOpeningTests(unittest.TestCase):

@@ -223,6 +223,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         "afterheat_valve_wanted", "afterheat_valve_command", "afterheat_valve_low_percent",
         "afterheat_valve_high_percent", "afterheat_valve_reason", "afterheat_valve_handback_reason",
         "afterheat_valve_handback_at", "afterheat_valve_retry_seconds", "afterheat_valve_shadow_setpoint",
+        "afterheat_valve_start_source",
         "afterheat_valve_relay_ok", "afterheat_shelly_online", "afterheat_shelly_output",
         "afterheat_shelly_brightness", "afterheat_shelly_temperature", "afterheat_shelly_power_w",
         "afterheat_shelly_error", "afterheat_shelly_last_ok_seconds", "afterheat_shelly_channel",

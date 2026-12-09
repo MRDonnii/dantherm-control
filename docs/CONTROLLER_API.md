@@ -168,6 +168,7 @@ State fields in `GET /api/controller/state`:
 | `afterheat_valve_handback_reason` / `afterheat_valve_handback_at` | Why and when HAC1 last took over |
 | `afterheat_valve_retry_seconds` | Seconds until the Shelly may take over again after a fault |
 | `afterheat_valve_shadow_setpoint` | The setpoint HAC1 gets while the Shelly drives (so a takeover lands softly) |
+| `afterheat_valve_start_source` | Where the Shelly's takeover started while it drives: `model` (the coil model's steady opening), `hac1_avg` (HAC1's mean opening over the last 10 min it drove) or `hac1_level` (HAC1's level now); `null` while HAC1 drives |
 | `afterheat_valve_relay_ok` | `true`/`false` from the relay coil power, `null` unknown or check off |
 | `afterheat_shelly_online` / `afterheat_shelly_error` / `afterheat_shelly_last_ok_seconds` | Connection to the Shelly |
 | `afterheat_shelly_output` / `afterheat_shelly_brightness` | The Shelly's own read-back output and brightness (%) |

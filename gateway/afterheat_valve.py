@@ -5,7 +5,8 @@ HAC1's own 0-10 V; Shelly on, the Shelly's. This module is pure logic (no I/O):
 
 * ``ValveLaw``: the control law. A PI on a Smith predictor with the shared coil model's
   feed-forward, fan/water gain schedule and lift linearisation, slew limits, anti-windup and
-  a 0.1 % output with 0.3 % hysteresis. It never sends 0 (that turns the Shelly off).
+  a 0.1 % output with 0.3 % hysteresis. It never sends 0 (that turns the Shelly off). A takeover
+  starts from the model's steady opening, else HAC1's mean opening while it drove (1.14.0-beta.9).
 * ``ValveSupervisor``: when the Shelly may drive and when it hands back to HAC1 (the table in
   the design: settings, Køl, master, stale values, frost, a Shelly that does not answer or obey,
   a relay that does not pull, a fault in the law). It also keeps HAC1's setpoint next to the
@@ -57,6 +58,18 @@ AIR_STEER_DOWN_C = 29.0       # the air after the coil: from here never open mor
 AIR_MAX_C = 30.0              # ... and from here close every update
 AIR_TARGET_MAX_C = 28.0       # the law never aims higher than this
 CEILING_STEP_PERCENT = 1.0
+
+# ------------------------------------------------------------ the takeover
+# HAC1's level alone is a poor start: while it drives it saw-tooths between whole levels (12 % shows
+# as 0, 10 or 20), and while it cannot see its own effect it drifts (live 2026-12-09: level 4, so the
+# first takeover opened 40 % where about 12 % was needed, and the air rose from 21.4 to 27 °C).
+START_MODEL_MINUTES = 30.0    # the model's opening starts a takeover once it has learned this long ...
+START_MODEL_ERROR_K = 2.0     # ... and its minute-ahead predictions are this good (live "uncertain": 0.8-1.4 K)
+HAC1_MEAN_S = 600.0           # else HAC1's time-weighted mean opening over this long ...
+HAC1_MEAN_MIN_S = 180.0       # ... when HAC1 really drove the valve at least this long of it
+HAC1_GAP_S = float(STALE_S)   # a longer gap between two looks is not counted
+START_SOURCES = ("model", "hac1_avg", "hac1_level")
+START_WORDS = {"model": "beregnet", "hac1_avg": "HAC1's gennemsnit", "hac1_level": "HAC1's trin"}
 
 # ------------------------------------------------------------ the supervisor
 START_TIMEOUT_S = 15.0        # a good readback within this long after starting, or hand back
@@ -217,7 +230,7 @@ class ValveLaw:
         self.reset()
 
     def reset(self) -> None:
-        """The next update starts afresh (bumpless) from the output it is given."""
+        """The next update starts afresh (bumpless) from the start opening (``_start_opening``)."""
         self.started = False
         self.last_update: float | None = None
         self.u: float | None = None          # the continuous command (%)
@@ -228,6 +241,7 @@ class ValveLaw:
         self.integral = 0.0
         self.kp: float | None = None
         self.limits = (OUTPUT_MIN_PERCENT, 100.0)
+        self.start_source: str | None = None  # where this run started (START_SOURCES)
         self.result: dict[str, object] = {"output_percent": None, "wanted_percent": None, "override": "none",
                                           "why": ""}
 
@@ -260,8 +274,12 @@ class ValveLaw:
                soft_floor_k: float = SOFT_FLOOR_DEFAULT_K, hard_floor_k: float = HARD_FLOOR_DEFAULT_K,
                min_percent: float = OUTPUT_MIN_PERCENT, max_percent: float = 100.0, coil_warm: bool = False,
                frost_guard: bool = False, no_raise: bool = False, model: CoilModel | None = None,
-               trend: float | None = None) -> dict[str, object]:
-        """One look at the coil; ``output`` is the opening in force (%). The result holds the one to send."""
+               trend: float | None = None, hac1_mean: float | None = None) -> dict[str, object]:
+        """One look at the coil; ``output`` is the opening in force (%). The result holds the one to send.
+
+        ``hac1_mean`` (the first update only): HAC1's mean opening while it drove the valve lately, a
+        better start than its level now when the model is not trusted (see ``_start_opening``).
+        """
         del trend  # same keywords as DirectValveController.update
         model = model if model is not None else self.model
         y = float(air)
@@ -290,7 +308,7 @@ class ValveLaw:
         ti = 60.0 * clamp(float(integral_minutes), *TI_MINUTES_RANGE)
 
         if not self.started:
-            return self._start(now, y, u_in, r, base, scale, kp, u_lo, u_hi, model)
+            return self._start(now, y, u_in, r, base, scale, kp, u_lo, u_hi, model, hac1_mean, no_raise)
 
         u0 = u_in if u_in is not None else self.b
         u_prev = self.u if self.u is not None else u0
@@ -377,12 +395,42 @@ class ValveLaw:
                        "continuous_percent": round(u_star, 2), "limits": (round(low_b, 1), round(high_b, 1))}
         return self.result
 
+    @staticmethod
+    def model_trust(model: CoilModel) -> tuple[bool, bool]:
+        """(learned, trusted): the model has learned long enough to be used at all, and its
+        minute-ahead predictions are good enough for its opening to start a takeover."""
+        learned = model.learned_s >= START_MODEL_MINUTES * 60.0
+        error = model.prediction_error()
+        return learned, learned and error is not None and error <= START_MODEL_ERROR_K
+
+    def _start_opening(self, model: CoilModel, u_in: float | None, r: float, base: float, scale: float,
+                       hac1_mean: float | None) -> tuple[float | None, str]:
+        """Where a takeover starts (%) and why: the model's steady opening for the control target
+        when it is trusted; else HAC1's mean opening while it drove lately; else the model's opening
+        anyway once it has learned; else HAC1's level now."""
+        learned, trusted = self.model_trust(model)
+        u_model = self._percent(model, max(0.0, r - base) / scale) if learned else None
+        if u_model is not None and not math.isfinite(u_model):
+            u_model = None
+        mean = num(hac1_mean)
+        if u_model is not None and trusted:
+            return u_model, "model"
+        if mean is not None:
+            return mean, "hac1_avg"
+        if u_model is not None:
+            return u_model, "model"
+        return u_in, "hac1_level"
+
     def _start(self, now: float, y: float, u_in: float | None, r: float, base: float, scale: float, kp: float,
-               u_lo: float, u_hi: float, model: CoilModel) -> dict[str, object]:
-        """Bumpless: from the output in force, the predictor settled on it, the integral matching it."""
+               u_lo: float, u_hi: float, model: CoilModel, hac1_mean: float | None = None,
+               no_raise: bool = False) -> dict[str, object]:
+        """Bumpless: from the start opening, the predictor settled on it, the integral matching it."""
         low_b = max(OUTPUT_MIN_PERCENT, math.ceil(u_lo * 10 - 1e-9) / 10)
         high_b = max(low_b, math.floor(u_hi * 10 + 1e-9) / 10)
-        u0 = round(clamp(u_in if u_in is not None else low_b, low_b, high_b), 1)
+        u0, source = self._start_opening(model, u_in, r, base, scale, hac1_mean)
+        if u_in is not None and u0 is not None and (no_raise or y >= AIR_STEER_DOWN_C) and u_in < u0:
+            u0, source = u_in, "hac1_level"  # the summer lock and the air ceiling: never more open than HAC1 had it
+        u0 = round(clamp(u0 if u0 is not None else low_b, low_b, high_b), 1)
         self.z_f = self.z_d = scale * self._lift(model, u0)
         self.history = deque([(now, u0)])
         self.y_f = y
@@ -394,9 +442,10 @@ class ValveLaw:
         self.u = self.b = u0
         self.limits = (u_lo, u_hi)
         self.started = True
+        self.start_source = source
         self.result = {"output_percent": u0, "wanted_percent": u0, "override": "start",
-                       "why": f"Overtager fra HAC1 ved {_pct(u0)}", "continuous_percent": u0,
-                       "limits": (round(low_b, 1), round(high_b, 1))}
+                       "why": f"Overtager fra HAC1 ved {_pct(u0)} ({START_WORDS[source]})", "continuous_percent": u0,
+                       "limits": (round(low_b, 1), round(high_b, 1)), "start_source": source}
         return self.result
 
     def _clamp_integral(self, model: CoilModel, scale: float, r: float, base: float, u_lo: float,
@@ -447,6 +496,10 @@ class ValveSupervisor:
         self.retry_at: float | None = None
         self.started_at: float | None = None
         self.start_output = 0.0
+        self.start_mean: float | None = None
+        # HAC1's opening while it really drove the valve: (from, to, %) spans and the last look (clock, %).
+        self.hac1_spans: deque[tuple[float, float, float]] = deque()
+        self.hac1_last: tuple[float, float] | None = None
         # Each takeover is a new session; the driver reports its counters per session.
         self.session = 0
         self.host = ""
@@ -569,8 +622,39 @@ class ValveSupervisor:
         self.host = s.host
         self.shadow = None
         self.start_output = 10.0 * float(int(num(inp.level) or 0))
+        self.start_mean = self.hac1_mean(clock)
         self._set_state(STATE_STARTING, "Shellyen tager over", wall)
-        LOG.warning("Afterheat valve: the Shelly takes over from HAC1 level %s", inp.level)
+        LOG.warning("Afterheat valve: the Shelly takes over from HAC1 level %s (HAC1 mean %s %%)", inp.level,
+                    "-" if self.start_mean is None else f"{self.start_mean:.1f}")
+
+    # ------------------------------------------------------- HAC1's opening
+    def _note_hac1(self, inp: PilotInputs, link: dict, clock: float) -> None:
+        """Keep HAC1's opening (level x 10) for the spans it really drove the valve: not while the
+        Pi drives, nor while the Shelly is on with its relay pulled (also when driven from outside).
+        Only while HAC1 regulates the afterheat itself: not while it is off, under Køl or free cooling
+        (HAC1 closes the valve), with the fans stopped or during a test (a forced setpoint)."""
+        percent = hac1_percent(inp.level, inp.level_age)
+        shelly_on = link.get("is_on") is True and link.get("relay_ok") is not False
+        regulating = (inp.afterheat_on and inp.target is not None and not inp.override and not inp.fans_stopped
+                      and not inp.cool_boost and not inp.free_cooling)
+        drives = regulating and not self.driving and percent is not None and not shelly_on
+        last, self.hac1_last = self.hac1_last, ((clock, float(percent)) if drives else None)
+        if drives and last is not None and 0.0 < clock - last[0] <= HAC1_GAP_S:
+            self.hac1_spans.append((last[0], clock, last[1]))  # the level seen held until this look
+        while self.hac1_spans and self.hac1_spans[0][1] <= clock - HAC1_MEAN_S:
+            self.hac1_spans.popleft()
+
+    def hac1_mean(self, clock: float) -> float | None:
+        """HAC1's time-weighted mean opening (%) over the last HAC1_MEAN_S while it drove the valve,
+        None with less than HAC1_MEAN_MIN_S of it."""
+        since = clock - HAC1_MEAN_S
+        total = weighted = 0.0
+        for begin, end, percent in self.hac1_spans:
+            span = min(end, clock) - max(begin, since)
+            if span > 0:
+                total += span
+                weighted += span * percent
+        return weighted / total if total >= HAC1_MEAN_MIN_S else None
 
     # --------------------------------------------------------------- update
     def update(self, inp: PilotInputs, cfg: dict, link: dict | None, model: CoilModel, *,
@@ -581,6 +665,7 @@ class ValveSupervisor:
         link = dict(link or {})
         s = self.settings = ValveSettings.from_config(cfg)
         tolerance = tolerance or {}
+        self._note_hac1(inp, link, clock)  # who drove since the last look (before any change of state)
         if self.saves_seen is None:
             self.saves_seen = saves
         elif saves != self.saves_seen:
@@ -647,7 +732,8 @@ class ValveSupervisor:
         no_raise = not inp.frost_lock and (
             (num(inp.outdoor) is not None and float(inp.outdoor) >= SUMMER_OUTDOOR_C)
             or (num(inp.extract) is not None and float(inp.extract) >= SUMMER_EXTRACT_C))
-        output = self.start_output if not self.law.started else self.law.b
+        starting = not self.law.started
+        output = self.start_output if starting else self.law.b
         result = self.law.update(
             now=inp.now, air=raw, output=output, target=float(inp.target), fan=inp.fan_supply,
             water=num(inp.water_flow), air_in=num(inp.before_heater), frost_lock=inp.frost_lock,
@@ -656,10 +742,13 @@ class ValveSupervisor:
             soft_floor_k=float(tolerance.get("soft_floor_k", SOFT_FLOOR_DEFAULT_K)),
             hard_floor_k=float(tolerance.get("hard_floor_k", HARD_FLOOR_DEFAULT_K)),
             min_percent=s.min_percent, max_percent=s.max_percent, coil_warm=coil_warm,
-            frost_guard=frost is not None and frost <= s.coil_c + FROST_GUARD_K, no_raise=no_raise, model=model)
+            frost_guard=frost is not None and frost <= s.coil_c + FROST_GUARD_K, no_raise=no_raise, model=model,
+            hac1_mean=self.start_mean if starting else None)
         output = num(result.get("output_percent"))
         if output is None or not OUTPUT_MIN_PERCENT <= output <= 100.0:
             raise ValueError(f"ugyldig åbning {result.get('output_percent')!r}")
+        if starting:
+            LOG.warning("Afterheat valve: starts at %.1f %% (%s)", output, self.law.start_source)
         return result
 
     def _idle_reason(self, block: str | None, waiting: str | None, clock: float) -> str:
@@ -707,6 +796,8 @@ class ValveSupervisor:
             "afterheat_valve_handback_at": self.handback_at,
             "afterheat_valve_retry_seconds": self.retry_seconds(clock) if clock is not None else None,
             "afterheat_valve_shadow_setpoint": self.shadow if self.driving else None,
+            # Where this takeover started: "model", "hac1_avg" or "hac1_level" (START_SOURCES).
+            "afterheat_valve_start_source": self.law.start_source if self.driving else None,
             "afterheat_valve_relay_ok": link.get("relay_ok") if has_host else None,
             "afterheat_shelly_online": link.get("online") if has_host else None,
             "afterheat_shelly_output": link.get("output") if has_host else None,
