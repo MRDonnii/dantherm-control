@@ -258,6 +258,12 @@ def _afterheat_patch(settings: dict, patch: dict) -> dict:
     return {"current": current, "proposed": proposed}
 
 
+def _shelly_drove(row: dict, level: float) -> bool:
+    """The Shelly drove the valve this minute (its opening is not HAC1's level x 10): not HAC1's control."""
+    valve = _finite(row.get("afterheat_valve_percent"))
+    return valve is not None and abs(valve - 10 * level) > 0.05
+
+
 def _afterheat_stretches(rows: list[dict]) -> list[list[dict]]:
     stretches, current, previous = [], [], None
     for row in sorted(rows, key=lambda item: item.get("ts") or 0):
@@ -266,7 +272,8 @@ def _afterheat_stretches(rows: list[dict]) -> list[list[dict]]:
         usable = (ts is not None and _finite(row.get("heating_coil_after_temperature")) is not None
                   and _finite(row.get("afterheat_target")) is not None and fan is not None and fan > 0
                   and level is not None and 0 <= level <= 10 and active is not None and active > 0
-                  and row.get("afterheat_context") not in AFTERHEAT_REPLAY_SKIP_CONTEXTS)
+                  and row.get("afterheat_context") not in AFTERHEAT_REPLAY_SKIP_CONTEXTS
+                  and not _shelly_drove(row, level))
         if not usable or (previous is not None and not 0 < ts - previous <= AFTERHEAT_REPLAY_GAP_S):
             if len(current) >= AFTERHEAT_REPLAY_MIN_ROWS:
                 stretches.append(current)

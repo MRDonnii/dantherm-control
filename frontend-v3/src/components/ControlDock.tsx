@@ -18,6 +18,7 @@ import {
   num,
   str,
   type Dict,
+  valveInfo,
 } from "../types";
 
 interface ControlDockProps {
@@ -234,7 +235,9 @@ export function ControlDock({ unit, controller, csrf, onUpdated }: ControlDockPr
         >
           <span>Eftervarme-termostat</span>
           <span className="tabular" style={{ color: afterheatActive ? "var(--accent-amber)" : "var(--text-muted)" }}>
-            {afterheatLevel !== null ? `HAC 1 trin ${fmtInt(afterheatLevel)}/10` : "HAC 1"}
+            {valveInfo(controller).pct !== null
+              ? `Ventil ${valveInfo(controller).text} · ${valveInfo(controller).driver}`
+              : afterheatLevel !== null ? `HAC 1 trin ${fmtInt(afterheatLevel)}/10` : "HAC 1"}
             {afterheatPowerW !== null ? ` · ${fmtInt(afterheatPowerW, "W")}` : ""}
           </span>
         </div>

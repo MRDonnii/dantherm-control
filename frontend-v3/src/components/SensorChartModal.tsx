@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { fetchJson } from "../api";
-import { fmt, num, type Dict, type SensorChartKey } from "../types";
+import { fmt, fmtValve, num, type Dict, type SensorChartKey } from "../types";
 
 type HistoryRange = "6h" | "24h" | "7d" | "30d";
 type Sample = Record<string, number | null>;
@@ -73,6 +73,7 @@ const PLAUSIBLE_BOUNDS: Record<string, [number, number]> = {
   return_temperature: [-10, 95],
   afterheat_target: [5, 45],
   afterheat_level: [0, 10],
+  afterheat_valve_percent: [0, 100],
   max_room_co2: [250, 5000],
   co2: [250, 5000],
   indoor_rh_average: [0, 100],
@@ -760,7 +761,10 @@ export function SensorChartModal({
   const crossX = hoverIndex !== null && samples[hoverIndex] ? chart.xForIdx(hoverIndex) : null;
   const crossPercent = crossX !== null ? (crossX / width) * 100 : 50;
   const showTooltip = hoverIndex !== null && activeSample !== null && crossX !== null;
-  const afterheatLevelVal = activeSample ? num(activeSample.afterheat_level) : null;
+  const afterheatValveVal = activeSample
+    ? num(activeSample.afterheat_valve_percent) ??
+      (num(activeSample.afterheat_level) !== null ? (num(activeSample.afterheat_level) as number) * 10 : null)
+    : null;
   const barStepWidth = samples.length > 1 ? Math.max(1.6, plotW / samples.length) : 8;
 
   return (
@@ -941,9 +945,9 @@ export function SensorChartModal({
                     flexShrink: 0,
                   }}
                 />
-                <span>HAC 1 trin</span>
+                <span>Ventil</span>
                 <strong className="tabular" style={{ color: "var(--text-primary)", fontWeight: 630 }}>
-                  {afterheatLevelVal !== null ? `${Math.round(afterheatLevelVal)}/10` : "—"}
+                  {fmtValve(afterheatValveVal)}
                 </strong>
               </span>
             )}
@@ -1201,12 +1205,12 @@ export function SensorChartModal({
                       fill="var(--text-muted)"
                       fontSize="9.5"
                     >
-                      Trin 0–10
+                      Ventil 0–100 %
                     </text>
                     {samples.map((sample, idx) => {
-                      const lvl = num(sample.afterheat_level);
+                      const lvl = num(sample.afterheat_valve_percent) ?? (num(sample.afterheat_level) !== null ? (num(sample.afterheat_level) as number) * 10 : null);
                       if (lvl === null || lvl <= 0) return null;
-                      const norm = Math.max(0, Math.min(1, lvl / 10));
+                      const norm = Math.max(0, Math.min(1, lvl / 100));
                       const barH = Math.max(2, norm * (levelStripHeight - 2));
                       const x = chart.xForIdx(idx) - barStepWidth / 2;
                       const y = levelTop + levelStripHeight - barH;
@@ -1359,10 +1363,10 @@ export function SensorChartModal({
                               flexShrink: 0,
                             }}
                           />
-                          HAC 1 ventiltrin
+                          Ventilåbning
                         </span>
                         <strong className="tabular" style={{ color: "var(--text-primary)" }}>
-                          {afterheatLevelVal !== null ? `${Math.round(afterheatLevelVal)} / 10` : "—"}
+                          {fmtValve(afterheatValveVal)}
                         </strong>
                       </div>
                     )}

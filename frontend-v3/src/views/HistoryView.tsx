@@ -69,6 +69,7 @@ const PLAUSIBLE_BOUNDS: Record<string, [number, number]> = {
   afterheat_target: [5, 40],
   afterheat_setpoint: [5, 40],
   afterheat_level: [0, 10],
+  afterheat_valve_percent: [0, 100],
   max_room_co2: [250, 5000],
   co2: [250, 5000],
   indoor_rh_average: [0, 100],
@@ -93,6 +94,9 @@ function cleanSamples(raw: Record<string, unknown>[]): Sample[] {
       }
       const bounds = PLAUSIBLE_BOUNDS[k];
       item[k] = bounds && (val < bounds[0] || val > bounds[1]) ? null : val;
+    }
+    if (item.afterheat_valve_percent == null && typeof item.afterheat_level === "number") {
+      item.afterheat_valve_percent = item.afterheat_level * 10;
     }
     cleaned.push(item);
   }
@@ -1054,24 +1058,23 @@ export function HistoryView({ controller }: { controller: Dict }) {
         <SyncChartPanel
           id="water"
           title="Eftervarme & Vandkreds"
-          subtitle="HAC 1 ventiltrin (0–10) samt fremløbs- og returtemperatur"
+          subtitle="Ventilåbning (0–100 % med én decimal) samt fremløbs- og returtemperatur"
           icon={<Flame size={17} style={{ color: "var(--accent-amber)" }} />}
           samples={samples}
           range={range}
           leftUnit="°C"
-          rightUnit="trin"
-          rightDomain={[0, 10]}
+          rightUnit="%"
+          rightDomain={[0, 100]}
           hoverIndex={hoverIndex}
           activeChart={activeChart}
           onHover={handleHover}
           series={[
             {
-              key: "afterheat_level",
-              label: "HAC 1 ventiltrin",
-              unit: "",
+              key: "afterheat_valve_percent",
+              label: "Ventilåbning",
+              unit: "%",
               color: "var(--accent-amber)",
-              decimals: 0,
-              stepped: true,
+              decimals: 1,
               fill: true,
               axis: "right",
             },

@@ -545,6 +545,9 @@ class Diagnostics:
             detail["coil_frost"] = f"{frost:.1f} °C"
         # HAC1 level and the water pipes.
         level = _num(s.get("afterheat_level"))
+        if s.get("afterheat_valve_active") is True and _num(s.get("afterheat_valve_percent")) is not None:
+            # The Shelly drives the valve (1.14.0-beta.8): its opening, not HAC1's shadowing level.
+            level = _num(s.get("afterheat_valve_percent")) / 10
         flow, back = _num(s.get("water_flow_temperature")), _num(s.get("water_return_temperature"))
         t2ah = _num(s.get("heating_coil_after_temperature"))
         conditions["afterheat_water_cold"] = bool(
@@ -567,7 +570,8 @@ class Diagnostics:
         # shows the T2 sensor error directly: it is a suggestion for "Korrektion T2", nothing is changed.
         raw_t2 = _num(s.get("actual_supply_before_heater_temperature"))
         estimate = _num(s.get("actual_supply_before_heater_estimate"))
-        if level == 0 and s.get("actual_afterheat") is not True:
+        # Closed: HAC1 level 0, or the Shelly at its "closed" 1 % (level 0.1) while it drives the valve.
+        if level is not None and level < 0.15 and s.get("actual_afterheat") is not True:
             self.level_zero_since = self.level_zero_since or now
         else:
             self.level_zero_since = None

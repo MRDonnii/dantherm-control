@@ -21,6 +21,8 @@ import {
   type Dict,
   type InspectorZone,
   type ViewId,
+  valveInfo,
+  fmtValve,
 } from "../types";
 
 interface InspectorDrawerProps {
@@ -505,8 +507,13 @@ export function InspectorDrawer({
                 <ZoneRow
                   label="HAC 1 ventilstilling"
                   value={
-                    num(controller.afterheat_level) !== null
-                      ? `Trin ${fmtInt(controller.afterheat_level)} / 10 (${fmtInt(controller.afterheat_valve_percent, "%")})`
+                    valveInfo(controller).pct !== null
+                      ? `${valveInfo(controller).text} · ${valveInfo(controller).driver}` +
+                        (valveInfo(controller).shelly && valveInfo(controller).commanded !== null
+                          ? ` (bedt om ${fmtValve(valveInfo(controller).commanded)})`
+                          : num(controller.afterheat_level) !== null
+                            ? ` · HAC1 trin ${fmtInt(controller.afterheat_level)}/10`
+                            : "")
                       : "—"
                   }
                 />

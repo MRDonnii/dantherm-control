@@ -468,6 +468,23 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(self.runtime.calls[-1], ("config", {"co2_target": 900}, "apikey:Script"))
 
+    def test_control_key_cannot_change_the_afterheat_valve_settings(self):
+        key, _ = self.server.api_keys.create("Home Assistant 2", "control")
+        for patch in ({"afterheat_actuator": "shelly"}, {"afterheat_shelly_host": "192.168.1.50"},
+                      {"afterheat_shelly_ble": True}, {"afterheat_shelly_ble_mac": "AA:BB:CC:DD:EE:FF"},
+                      {"afterheat_shelly_relay_min_w": 0}, {"afterheat_valve_min_percent": 5},
+                      {"afterheat_valve_max_percent": 50}, {"afterheat_shelly_watchdog_s": 300},
+                      {"afterheat_shelly_renew_s": 60}):
+            with self.subTest(patch=patch):
+                calls = len(self.runtime.calls)
+                status, body, _ = self.call("POST", "/api/controller/command", key, {"mode": "auto", **patch})
+                self.assertEqual(status, 403)
+                self.assertIn("administratornøgle", body["error"])
+                self.assertEqual(len(self.runtime.calls), calls)
+        admin, _ = self.server.api_keys.create("Script", "admin")
+        status, _body, _ = self.call("POST", "/api/controller/config", admin, {"afterheat_actuator": "hac1"})
+        self.assertEqual(status, 200)
+
     def test_wrong_key_answers(self):
         status, body, headers = self.call("POST", "/api/controller/command", "dth_" + "z" * 43, {})
         self.assertEqual(status, 401)

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.14.0-beta.8
+- **Trinløs eftervarmeventil gennem en Shelly (beta, slået fra):** Pi'en kan nu styre eftervarmeventilen direkte og trinløst gennem en Shelly Dimmer 0/1-10V PM Gen3 og et skifterelæ, i stedet for kun HAC1's hele trin. Ventilen stilles i 0,1 %, og Pi'en sørger for, at indblæsningen ikke dykker under målet og aldrig kommer over 30 °C. Den virker kun med Pi-styring af eftervarmen og vælges under *Controller & Hardware → Ventilstyring med Shelly* (`afterheat_actuator`: `hac1` som standard eller `shelly`).
+- **HAC1 tager altid over, hvis noget går galt:** Slukker Shellyen, falder relæet, og HAC1 styrer ventilen igen. Det sker, når Shellyen ikke svarer eller ikke gør som den får besked på, når relæet ikke trækker, når målingerne er for gamle, når frostføleren er kold eller luften efter fladen er for kold, når Køl eller frikøling er slået til, når Pi'en ikke er master, og når Pi'en stopper. Går Pi'en ned, slukker Shellyens egen sikkerhedstid den. Mens Shellyen styrer, får HAC1 hele tiden et fornuftigt mål, så den lander blødt, hvis den overtager. Tre fejl inden for 2 timer slår Shellyen fra, til indstillingerne gemmes igen.
+- **Relætjek:** Pi'en måler relæspolens strøm i Shellyen. Trækker relæet ikke (under 0,8 W, kan ændres eller slås fra med 0), giver den ventilen tilbage til HAC1.
+- **Bluetooth som reserve (valgfrit, slået fra):** Svarer Shellyen ikke over WiFi, kan Pi'en prøve det samme kald over Bluetooth. Kræver Shellyens Bluetooth-adresse og en parring én gang; se [installationsvejledningen](docs/installation.da.md).
+- **Ventilen vises præcist:** Ventilåbningen vises med én decimal (fx "14,6 %") i Controller & Hardware, på anlægget og i historikken, og `actual_afterheat_valve_percent` (Home Assistants "Eftervarme ventil") er Shellyens egen åbning, mens den styrer. Nye statusfelter `afterheat_valve_*` og `afterheat_shelly_*` er beskrevet i [CONTROLLER_API.md](docs/CONTROLLER_API.md).
+- **Kun administratorer:** Ventilstyringens indstillinger kan kun ændres i WebUI'en eller med en administratornøgle, ikke med Home Assistants styrenøgle.
+
 ## 1.14.0-beta.7
 - **Klassisk v2 WebUI deaktiveret:** `/classic`, `/classic.html` og `/v2` viderestiller nu til Studio v3 (`/`), knapperne til Klassisk v2 er fjernet fra interface/sidebar, og de gamle `v2-*` bundles samt `classic.html` ryddes automatisk af `update.sh`.
 - **Ny README & billeder:** Opdateret `README.md` med friske billeder af Dantherm Control Studio v3 (mørkt/lyst tema, 24t graf-popup, mobil to-korts visning, indstillinger, historik og system) samt fuld funktionsoversigt.

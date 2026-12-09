@@ -24,6 +24,9 @@ required_source=(
   gateway/api_keys.py
   gateway/event_log.py
   gateway/balancing_store.py
+  gateway/afterheat_valve.py
+  gateway/shelly_valve.py
+  gateway/shelly_ble.py
   gateway/webui/index.html
   gateway/webui/controller.html
   gateway/webui/login.html

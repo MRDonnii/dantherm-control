@@ -287,13 +287,20 @@ class AlgorithmPilot(AfterheatPilot):
                 self.hold_bias[phase] = clamp(bias, -HOLD_BIAS_LIMIT_K, HOLD_BIAS_LIMIT_K)
 
     def _feed_model(self, inp: PilotInputs) -> None:
-        """Every fresh look at the coil teaches the shared model, whoever steers (also HAC1 alone)."""
-        if not (inp.afterheat_on and self._fresh(inp.level, inp.level_age) and self._fresh(inp.t2ah, inp.t2ah_age)):
+        """Every fresh look at the coil teaches the shared model, whoever steers (also HAC1 alone).
+
+        While the Shelly drives the valve (afterheat_valve) the output is its opening / 10, not
+        HAC1's level: HAC1 is cut off from the valve then and its level would teach garbage.
+        """
+        valve = num(getattr(inp, "valve_percent", None))
+        if not (inp.afterheat_on and self._fresh(inp.t2ah, inp.t2ah_age)
+                and (valve is not None or self._fresh(inp.level, inp.level_age))):
             return
+        output = valve / 10.0 if valve is not None else float(int(inp.level))
         target = num(inp.target) if inp.target is not None else None
-        self.control.observe(inp.now, self._raw(inp), float(int(inp.level)), inp.fan_supply, inp.water_flow,
+        self.control.observe(inp.now, self._raw(inp), output, inp.fan_supply, inp.water_flow,
                              inp.before_heater, target)
-        self.control.telemetry.sample(inp.now, self._raw(inp), target, float(int(inp.level)))
+        self.control.telemetry.sample(inp.now, self._raw(inp), target, output)
         # The model's view a minute and ten minutes ahead, once a tick (read-only, for the HA block).
         self.prediction = predict(self.control.model, inp.now)
 

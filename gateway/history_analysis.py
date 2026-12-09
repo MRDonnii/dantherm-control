@@ -40,7 +40,8 @@ SCALE_SKIP_CONTEXTS = (4, 5)
 SUMMER_OUTDOOR_C = 15.0
 SCALE_FIELDS = ("afterheat_level", "heating_coil_after_temperature", "afterheat_before_temperature",
                 "outdoor_temp", "extract_temp", "exhaust_temp", "fan_supply_percent",
-                "return_temperature", "flow_temperature", "afterheat_target", "afterheat_context")
+                "return_temperature", "flow_temperature", "afterheat_target", "afterheat_context",
+                "afterheat_valve_percent")
 MAX_FAN_GROUPS = 6
 HEALTH_FIELDS = ("heating_coil_after_temperature", "afterheat_target", "afterheat_active",
                  "afterheat_level", "fan_supply_percent", "afterheat_context", "afterheat_algorithm_code",
@@ -122,6 +123,20 @@ def heat_scale(fan: float, water: float | None, target: float | None) -> float:
     return scale
 
 
+def shelly_row(row: dict) -> bool:
+    """The Shelly drove the valve in this minute (1.14.0-beta.8): the opening is not HAC1's level x 10.
+
+    HAC1's level only shadows the valve then, so the per-level analyses leave the minute out.
+    """
+    valve, level = _number(row.get("afterheat_valve_percent")), _number(row.get("afterheat_level"))
+    return valve is not None and (level is None or abs(valve - 10 * level) > 0.05)
+
+
+def output_level(row: dict) -> float | None:
+    """The valve opening in level units (0..10): the Shelly's / 10 while it drove, else HAC1's level."""
+    return _number(row.get("afterheat_valve_percent")) / 10 if shelly_row(row) else _number(row.get("afterheat_level"))
+
+
 def _settled(rows: list[dict]):
     """Rows on a level held SETTLE_MINUTES samples in a row at the same fan."""
     run, previous = 0, None
@@ -131,7 +146,8 @@ def _settled(rows: list[dict]):
         outdoor = _temperature(row, "outdoor_temp")
         usable = (level is not None and fan is not None and fan > 0 and ts is not None
                   and _number(row.get("heating_coil_after_temperature")) is not None
-                  and context not in SCALE_SKIP_CONTEXTS and (outdoor is None or outdoor < SUMMER_OUTDOOR_C))
+                  and context not in SCALE_SKIP_CONTEXTS and (outdoor is None or outdoor < SUMMER_OUTDOOR_C)
+                  and not shelly_row(row))
         if not usable:
             run, previous = 0, None
             continue
@@ -325,7 +341,7 @@ def _scan(rows: list[dict], *, since: float, until: float, context: str, total: 
                 else:
                     total.gap_minutes += gap / 60
             elif 0 < gap <= SAMPLE_GAP_S:
-                level, before = _number(row.get("afterheat_level")), _number(previous.get("afterheat_level"))
+                level, before = output_level(row), output_level(previous)
                 fan, fan_before = _number(row.get("fan_supply_percent")), _number(previous.get("fan_supply_percent"))
                 both_selected = selected and row_matches(previous, context)
                 if level is not None and before is not None and both_selected:
@@ -468,7 +484,8 @@ def weekly_health(rows: list[dict], *, events: list[dict], restarts: list[dict],
 # --- Before/after a software update -------------------------------------------------------
 
 COMPARE_FIELDS = ("heating_coil_after_temperature", "afterheat_target", "afterheat_active", "afterheat_level",
-                  "fan_supply_percent", "afterheat_context", "outdoor_temp", "afterheat_algorithm_code")
+                  "fan_supply_percent", "afterheat_context", "outdoor_temp", "afterheat_algorithm_code",
+                  "afterheat_valve_percent")
 COMPARE_WINDOWS = {"24h": 86400, "3d": 3 * 86400, "7d": 7 * 86400}
 # Start-up and settling after an update are left out of both windows.
 COMPARE_SETTLE_S = 30 * 60

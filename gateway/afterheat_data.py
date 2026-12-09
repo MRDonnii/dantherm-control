@@ -194,10 +194,13 @@ def build_block(control, telemetry: Telemetry, state: dict, forecast: list | Non
     model = control.model
     status = control.status_summary()
     level = num(state.get("afterheat_level"))
+    if state.get("afterheat_valve_active") is True and num(state.get("afterheat_valve_percent")) is not None:
+        level = num(state.get("afterheat_valve_percent")) / 10  # the Shelly drives the valve (afterheat_valve)
     scale = model.last_scale
     step_now = step_next = None
     if level is not None:
-        lvl = int(round(level))
+        # A Shelly opening between two whole levels: the step of the segment it is in.
+        lvl = int(round(level)) if abs(level - round(level)) < 1e-6 else math.ceil(level)
         if 1 <= lvl <= LEVEL_MAX:
             step_now = scale * (model.lift[lvl] - model.lift[lvl - 1])
         if 0 <= lvl < LEVEL_MAX:

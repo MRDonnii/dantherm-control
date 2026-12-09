@@ -155,3 +155,34 @@ export function extractRooms(controller: Dict): RoomStatusRow[] {
   }
   return rows.sort((a, b) => Number(b.isDriver) - Number(a.isDriver) || b.loadPercent - a.loadPercent || a.name.localeCompare(b.name, "da"));
 }
+
+/** Ventilens rigtige åbning (én decimal) og hvem der styrer den. */
+export interface ValveInfo {
+  pct: number | null;
+  text: string;
+  driver: string;
+  shelly: boolean;
+  commanded: number | null;
+}
+
+export function fmtValve(v: unknown): string {
+  const n = num(v);
+  return n === null ? "—" : `${n.toLocaleString("da-DK", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
+}
+
+export function valveInfo(controller: Dict): ValveInfo {
+  const shelly = controller.afterheat_valve_active === true;
+  let pct = num(controller.actual_afterheat_valve_percent) ?? num(controller.afterheat_valve_percent);
+  if (pct === null) {
+    const lvl = num(controller.actual_afterheat_level) ?? num(controller.afterheat_level);
+    if (lvl !== null) pct = Math.max(0, Math.min(10, lvl)) * 10;
+  }
+  if (pct !== null) pct = Math.max(0, Math.min(100, pct));
+  return {
+    pct,
+    text: fmtValve(pct),
+    driver: shelly ? "Pi via Shelly" : "HAC1",
+    shelly,
+    commanded: num(controller.afterheat_valve_command),
+  };
+}

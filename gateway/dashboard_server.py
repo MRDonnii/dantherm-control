@@ -30,7 +30,9 @@ HISTORY_FIELDS = ("humidity", "outdoor_temp", "supply_temp", "extract_temp", "ex
                   "fan_level", "level_source_code", "bypass_active", "unit_frost_protection", "unit_frost_supply_percent",
                   "frost_lock_active", "unit_power_w", "indoor_rh_average", "indoor_rh_lowest", "outdoor_rh", "max_room_co2",
                   # Added 1.13.0-beta.16: the dry-air protection holding the level down (0/1) and its tier (0, 1, 2).
-                  "dry_limit_active", "dry_tier")
+                  "dry_limit_active", "dry_tier",
+                  # Added 1.14.0-beta.8: the valve's real opening (%), the Shelly's in 0.1 % while it drives.
+                  "afterheat_valve_percent")
 # Values outside these limits are sensor glitches (T1 read 655 C for a day before the signed decode): they are
 # never stored, and rows stored before are read as missing and cleaned when the history is opened.
 AIR_RANGE, WATER_RANGE = (-50.0, 60.0), (-20.0, 110.0)

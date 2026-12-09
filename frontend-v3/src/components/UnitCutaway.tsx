@@ -8,6 +8,7 @@ import {
   type Dict,
   type InspectorZone,
   type SensorChartKey,
+  valveInfo,
 } from "../types";
 
 interface UnitCutawayProps {
@@ -358,10 +359,8 @@ export function UnitCutaway({
 
   const afterheatLevel =
     num(controller.afterheat_level) ?? num(controller.actual_afterheat_level);
-  const afterheatValvePct =
-    num(controller.afterheat_valve_percent) ??
-    num(controller.actual_afterheat_valve_percent) ??
-    (afterheatLevel !== null ? Math.round(Math.max(0, Math.min(10, afterheatLevel)) * 10) : null);
+  const valve = valveInfo(controller);
+  const afterheatValvePct = valve.pct;
   const afterheatW = num(controller.afterheat_power_w);
   const afterheatActive =
     controller.actual_afterheat === true ||
@@ -1244,8 +1243,7 @@ export function UnitCutaway({
             fill={afterheatActive ? "var(--accent-amber)" : "var(--text-primary)"}
             style={{ fontVariantNumeric: "tabular-nums" }}
           >
-            {afterheatLevel !== null ? `Trin ${Math.round(afterheatLevel)}/10` : "Passiv"}
-            {afterheatValvePct !== null ? ` (${Math.round(afterheatValvePct)}%)` : ""}
+            {afterheatValvePct !== null ? `Ventil ${valve.text}` : "Passiv"}
           </text>
           {/* Valve opening bar 0..100% */}
           <rect
@@ -2000,7 +1998,7 @@ export function UnitCutaway({
             <div>
               <div className="mobile-pill-label">HAC 1 Varmeflade · 0–10 V</div>
               <div className="mobile-pill-value" style={{ color: afterheatActive ? "var(--accent-amber)" : "var(--text-primary)" }}>
-                {afterheatValvePct !== null ? `${Math.round(afterheatValvePct)}% ventil` : "Klar"}
+                {afterheatValvePct !== null ? `${valve.text} ventil` : "Klar"}
                 {afterheatW !== null ? ` · ${fmtInt(afterheatW, "W")}` : ""}
               </div>
             </div>

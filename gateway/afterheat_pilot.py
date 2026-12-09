@@ -542,6 +542,10 @@ class PilotInputs:
     min_dwell_ticks: int = PI_MIN_DWELL_TICKS_DEFAULT
     # The selectable algorithm (afterheat_actuators.AlgorithmPilot); this class is "standard".
     algorithm: str = "standard"
+    # The Pi drives the valve itself through the Shelly (afterheat_valve): the pilot stands aside,
+    # and the coil model learns from the Shelly's opening (%) instead of HAC1's level.
+    valve_driving: bool = False
+    valve_percent: float | None = None
 
 
 class AfterheatPilot:
@@ -664,6 +668,8 @@ class AfterheatPilot:
         """Why the Pi must leave HAC1 to itself right now, or None."""
         if inp.mode != "pi":
             return "HAC1 styrer selv (valgt i indstillinger)"
+        if inp.valve_driving:
+            return "Pi'en styrer ventilen direkte (Shelly)"
         if not inp.afterheat_on or inp.target is None:
             return "HAC1 styrer selv (eftervarmen er slukket)"
         if inp.override:

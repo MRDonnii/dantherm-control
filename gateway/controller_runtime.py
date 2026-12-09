@@ -32,6 +32,7 @@ from weather_bridge import humidity_at_t1, validate_weather
 from room_quality import quality_rooms, age_observations
 from operating_context import afterheat_context
 from pi_health import PiHealth
+from shelly_valve import ShellyValveDriver
 
 # Plausible T5 (HRC2 room sensor) range; anything else means no HRC2.
 ROOM_T5_RANGE = (5.0, 40.0)
@@ -66,7 +67,7 @@ HISTORY_STALE_SECONDS = 180.0
 class ControllerRuntime:
     def __init__(self, *, gateway_state: dict[str, object], hardware: HardwareAdapter,
                  state_path: str | Path | None = None, tick_seconds: float = 2.0,
-                 master_config: dict | None = None) -> None:
+                 master_config: dict | None = None, valve_transport=None) -> None:
         self.gateway_state = gateway_state
         self.config = ControllerState(state_path)
         self.diagnostics = Diagnostics(self.config.path.parent / "diagnostics.json")
@@ -83,6 +84,9 @@ class ControllerRuntime:
             self.config.data["enabled"] = True
             self.config.save()
         self.engine = ControllerEngine(self.config, hardware)
+        # The Shelly valve's driver thread (shelly_valve.py). ``valve_transport`` is the transport
+        # factory, factory(host, ble_mac) -> [transport, ...] (None: WiFi RPC, plus Bluetooth if present).
+        self.valve_driver = ShellyValveDriver(self.engine.valve_link, transport_factory=valve_transport)
         self.tick_seconds = max(1.0, float(tick_seconds))
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
@@ -360,8 +364,11 @@ class ControllerRuntime:
     # continuous target level) only while it steers, else None ("HAC1 styrer selv").
     # Per decision also which algorithm steered (code, None: HAC1 alone), what it wanted and
     # whether the safety layer overrode it (afterheat_control.OVERRIDE_*), for the comparison per algorithm.
+    # afterheat_valve_percent (1.14.0-beta.8): the valve's real opening, the Shelly's (0.1 %) while it
+    # drives, else HAC1's level x 10; afterheat_level stays HAC1's own level.
     HISTORY_KEYS = ("afterheat_level", "afterheat_level_target", "afterheat_level_wanted", "afterheat_target",
-                    "afterheat_algorithm_code", "afterheat_algorithm_wanted", "afterheat_safety_override")
+                    "afterheat_algorithm_code", "afterheat_algorithm_wanted", "afterheat_safety_override",
+                    "afterheat_valve_percent")
 
     # Level, source, frost lock and the room values the controller steers by, for the history.
     # None is stored for what is not known; level_source_code counts into history_analysis.LEVEL_SOURCES.
@@ -414,11 +421,15 @@ class ControllerRuntime:
             isinstance(level, (int, float)) and not isinstance(level, bool)
             and isinstance(stamp, (int, float))
             and time.monotonic() - stamp <= self.AFTERHEAT_LEVEL_MAX_AGE_SECONDS)
+        # While the Shelly drives the valve (afterheat_valve) its read-back opening is the valve's,
+        # in 0.1 %; the level stays HAC1's own (it only shadows the opening then).
+        shelly = self.engine.valve_percent(None, None)
         if not fresh:
-            return {"actual_afterheat_level": None, "actual_afterheat_valve_percent": None}
+            return {"actual_afterheat_level": None, "actual_afterheat_valve_percent": shelly}
         return {
             "actual_afterheat_level": level,
-            "actual_afterheat_valve_percent": int(max(0, min(100, round(float(level) * 10)))),
+            "actual_afterheat_valve_percent": (
+                shelly if shelly is not None else int(max(0, min(100, round(float(level) * 10))))),
         }
 
     MAX_MISSING_SENSORS = 8
@@ -2063,6 +2074,7 @@ class ControllerRuntime:
             self._evaluate_master()
             if not self.master.writes_allowed():
                 self.engine.resolve()
+                self.engine.want_valve("Pi er ikke master")
                 self.last_tick_at = time.time()
                 return self.snapshot()
             self._reassert_drifted_outputs()
@@ -2138,7 +2150,9 @@ class ControllerRuntime:
         self._evaluate_master()
         if not self.master.writes_allowed():
             self._publish_history_values(self.engine.resolve())
+            self.engine.want_valve("Pi er ikke master")
             self._note_frost_lock()
+            self._note_valve_events()
             self.last_tick_at = time.time()
             return
         try:
@@ -2156,6 +2170,7 @@ class ControllerRuntime:
                 self._write_error_count += 1
             self.last_tick_at = time.time()
         self._note_frost_lock()
+        self._note_valve_events()
 
     def _run(self) -> None:
         LOG.info("Local HCH controller runtime started (automatic master=%s)", self.master.master)
@@ -2262,6 +2277,14 @@ class ControllerRuntime:
                               "reason": getattr(pilot, "fallback_reason", None) or "Tilbage til HAC1's egen styring"})
         self._pilot_fallbacks_logged = total
 
+    def _note_valve_events(self) -> None:
+        """Write the Shelly valve taking over and handing back to HAC1 to the change log."""
+        with self.engine.lock:
+            events = self.engine.afterheat_valve.drain_events()
+        for wall, old, new, reason in events:
+            self._log_change({"timestamp": wall or time.time(), "source": "Eftervarme",
+                              "changes": {"afterheat_valve_state": [old, new]}, "reason": reason})
+
     def _expire_history_values(self) -> None:
         """Mark the afterheat values in the history stale when they have not been refreshed.
 
@@ -2284,12 +2307,21 @@ class ControllerRuntime:
         self.thread = threading.Thread(target=self._run, name="hch-controller", daemon=True)
         self.thread.start()
         self.onewire.start()
+        self.valve_driver.start()
 
     def stop(self) -> None:
         self.stop_event.set()
         if self.thread:
             self.thread.join(timeout=self.tick_seconds + 2)
             self.thread = None
+        # The Shelly off once more (the relay gives the valve back to HAC1) before the gateway
+        # restores HAC1's own setpoint (run() and run_mk2() both stop the runtime first). The
+        # driver's stop is bounded (shelly_valve.STOP_DEADLINE_S, 10 s), so join + stop stay well
+        # inside the gateway's hard-exit time and the restore still runs.
+        try:
+            self.valve_driver.stop()
+        except Exception:  # noqa: BLE001 - shutdown must finish; the Shelly's own timer is the net
+            LOG.exception("Unable to turn the Shelly valve off on stop")
 
 
 __all__ = ["ControllerRuntime", "ControllerError", "HardwareAdapter"]

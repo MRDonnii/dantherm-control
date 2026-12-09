@@ -125,6 +125,56 @@ none and never had one. The answer, like `GET /api/controller/rooms`, is the roo
 HA then sends the values of the chosen sensors to `/api/controller/inputs` under the room names; the room setup on
 the Pi decides type, priority and control, and drops excluded rooms.
 
+## Afterheat valve through a Shelly (beta, off by default)
+
+From 1.14.0-beta.8 the Pi can drive the afterheat valve steplessly through a Shelly Dimmer 0/1-10V PM Gen3
+whose switched output pulls a changeover relay: Shelly off → the relay drops and HAC1's own 0-10 V drives the
+valve; Shelly on → the Shelly's 0-10 V drives it. It only takes effect with `afterheat_control_mode: "pi"`.
+Any fault turns the Shelly off, so HAC1 drives again; the Shelly's own off-timer (`toggle_after`) does the same
+if the Pi stops answering.
+
+These settings are changed in the WebUI (technician/administrator) or with an `admin` key; a `control` key gets
+`403` for them on both `/command` and `/config`.
+
+| Key | Default | Values |
+| --- | --- | --- |
+| `afterheat_actuator` | `"hac1"` | `"hac1"` or `"shelly"` (`shelly` needs a host) |
+| `afterheat_shelly_host` | `""` | IPv4 address or host name, optional `:port`, e.g. `"192.168.1.50"` |
+| `afterheat_shelly_watchdog_s` | `90` | 30..300; the Shelly's off-timer (at most 60 under the frost lock) |
+| `afterheat_shelly_renew_s` | `20` | 5..60, at most a third of the watchdog |
+| `afterheat_valve_min_percent` | `1.0` | 1..30 |
+| `afterheat_valve_max_percent` | `100.0` | 20..100, at least min + 5 |
+| `afterheat_shelly_relay_min_w` | `0.8` | 0..20 W; relay coil power below this means the relay did not pull (0 = no check) |
+| `afterheat_shelly_ble` | `false` | Bluetooth as reserve when WiFi fails (needs a MAC) |
+| `afterheat_shelly_ble_mac` | `""` | `"AA:BB:CC:DD:EE:FF"` |
+
+```json
+{"afterheat_actuator":"shelly","afterheat_shelly_host":"192.168.1.50"}
+```
+
+State fields in `GET /api/controller/state`:
+
+| Key | Meaning |
+| --- | --- |
+| `actual_afterheat_valve_percent` | The valve opening: the Shelly's read-back brightness with one decimal while it drives, else HAC1's level × 10 |
+| `actual_afterheat_level` | HAC1's own level register (unchanged) |
+| `afterheat_actuator` | The chosen actuator |
+| `afterheat_valve_state` | `hac1`, `starting`, `shelly`, `cooldown` (10 min after a fault) or `latched` (off until the next save) |
+| `afterheat_valve_active` | `true` while the Shelly drives (starting or shelly) |
+| `afterheat_valve_percent` | Same opening as `actual_afterheat_valve_percent` (also in history, one decimal) |
+| `afterheat_valve_command` / `afterheat_valve_wanted` | The opening sent to the Shelly / the control law's own wish (%) |
+| `afterheat_valve_low_percent` / `afterheat_valve_high_percent` | The limits in force (%) |
+| `afterheat_valve_reason` | Plain Danish: what the valve control does now |
+| `afterheat_valve_handback_reason` / `afterheat_valve_handback_at` | Why and when HAC1 last took over |
+| `afterheat_valve_retry_seconds` | Seconds until the Shelly may take over again after a fault |
+| `afterheat_valve_shadow_setpoint` | The setpoint HAC1 gets while the Shelly drives (so a takeover lands softly) |
+| `afterheat_valve_relay_ok` | `true`/`false` from the relay coil power, `null` unknown or check off |
+| `afterheat_shelly_online` / `afterheat_shelly_error` / `afterheat_shelly_last_ok_seconds` | Connection to the Shelly |
+| `afterheat_shelly_output` / `afterheat_shelly_brightness` | The Shelly's own read-back output and brightness (%) |
+| `afterheat_shelly_power_w` / `afterheat_shelly_temperature` | Relay coil power (W) and the Shelly's temperature (°C) |
+| `afterheat_shelly_channel` | `"wifi"`, `"bluetooth"` or `null`: the channel of the last good call |
+| `afterheat_shelly_ble_state` | Plain Danish state of the Bluetooth reserve |
+
 ## Master rule
 
 The user-facing temporary **OFF** control stops ventilation for a selected duration and then restores the prior operating state; it does not disable RS485 master arbitration. Pi becomes master automatically whenever the RS485 bus is healthy and HCP4 is absent. Any detected HCP4 FC06/FC16 activity immediately pauses Pi writes. During `unknown` arbitration state writes are blocked.

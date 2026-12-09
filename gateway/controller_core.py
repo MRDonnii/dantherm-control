@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 from collections import deque
+from dataclasses import replace
 import json
 import math
 import os
@@ -34,6 +35,10 @@ from afterheat_pilot import (
     PilotInputs,
 )
 from afterheat_actuators import AlgorithmPilot
+from afterheat_valve import ACTUATORS as AFTERHEAT_ACTUATORS, SETTING_DEFAULTS as VALVE_SETTING_DEFAULTS
+from afterheat_valve import ValveSettings, ValveSupervisor, hac1_percent, shelly_percent
+from shelly_valve import HOST_ERROR as SHELLY_HOST_ERROR, MAC_ERROR as SHELLY_MAC_ERROR
+from shelly_valve import ValveLink, clean_host as clean_shelly_host, clean_mac as clean_shelly_mac
 from afterheat_control import ALGORITHM_DEFAULT as AFTERHEAT_ALGORITHM_DEFAULT, ALGORITHMS as AFTERHEAT_ALGORITHMS
 from afterheat_control import (HARD_FLOOR_DEFAULT_K as AFTERHEAT_HARD_FLOOR_DEFAULT_K,
                                HARD_FLOOR_RANGE_K as AFTERHEAT_HARD_FLOOR_RANGE_K,
@@ -463,6 +468,11 @@ class ControllerState:
         "afterheat_soft_floor_k": AFTERHEAT_SOFT_FLOOR_DEFAULT_K,
         "afterheat_hard_floor_k": AFTERHEAT_HARD_FLOOR_DEFAULT_K,
         "afterheat_warm_bias_k": AFTERHEAT_WARM_BIAS_DEFAULT_K,
+        # Who drives the afterheat valve while the Pi steers ("pi" mode): HAC1 through its setpoint
+        # ("hac1") or the Pi steplessly through a Shelly 0-10 V dimmer and a changeover relay
+        # ("shelly", afterheat_valve.py / shelly_valve.py). Off until chosen; the address is the
+        # owner's, never a default. Bluetooth is a reserve channel when WiFi does not answer.
+        **VALVE_SETTING_DEFAULTS,
         # Fireplace mode held by a stove sensor or an external switch.
         "fireplace_auto_enabled": False,
         "fireplace_auto_source": "",
@@ -590,6 +600,8 @@ class ControllerState:
         self.path = Path(path or os.getenv("DANTHERM_CONTROLLER_STATE", "/var/lib/dantherm-hch5-ha/controller.json"))
         self.lock = threading.RLock()
         self.balance_error: str | None = None
+        # Counts the saves that touched a valve setting (lifts the valve's latch, see afterheat_valve).
+        self.valve_saves = 0
         # Base level set by the engine's winter dry-air mode (never saved).
         self.winter_base: int | None = None
         self.data = dict(self.DEFAULTS)
@@ -838,7 +850,7 @@ class ControllerState:
                  "afterheat_room_weighted", "night_cool_enabled", "fireplace_cold_guard_enabled",
                  "top_level_limit_enabled", "dry_release_steps_enabled", "vacation_afterheat_enabled",
                  "cooling_afterheat_hold_enabled", "dry_dynamic_enabled",
-                 "dry_co2_soft_enabled")
+                 "dry_co2_soft_enabled", "afterheat_shelly_ble")
     TIME_KEYS = (("night_cool_start", "Natkøling start", "23:00"), ("night_cool_end", "Natkøling slut", "07:00"))
 
     def _sanitize_advanced(self) -> None:
@@ -877,6 +889,7 @@ class ControllerState:
                 self.data[key] = self.DEFAULTS[key]
         if self.data["afterheat_room_min"] > self.data["afterheat_room_max"]:
             self.data["afterheat_room_min"], self.data["afterheat_room_max"] = 17, 24
+        self._sanitize_valve()
         if self.data["fireplace_auto_off_temp"] >= self.data["fireplace_auto_on_temp"]:
             self.data["fireplace_auto_off_temp"] = self.data["fireplace_auto_on_temp"] - 1.0
         if self.data["afterheat_soft_floor_k"] >= self.data["afterheat_hard_floor_k"]:
@@ -919,6 +932,24 @@ class ControllerState:
             self.data["room_setup"] = []
         self.data["room_setup_migrated"] = self.data.get("room_setup_migrated") is True
 
+    def _sanitize_valve(self) -> None:
+        """The Shelly valve settings as loaded: anything odd falls back to HAC1, an empty address, no Bluetooth."""
+        d = self.data
+        for key, clean in (("afterheat_shelly_host", clean_shelly_host), ("afterheat_shelly_ble_mac", clean_shelly_mac)):
+            try:
+                d[key] = clean(d.get(key, ""))
+            except ValueError:
+                d[key] = ""
+        if not d["afterheat_shelly_ble_mac"]:
+            d["afterheat_shelly_ble"] = False
+        if d.get("afterheat_actuator") not in AFTERHEAT_ACTUATORS or (
+                d["afterheat_actuator"] == "shelly" and not d["afterheat_shelly_host"]):
+            d["afterheat_actuator"] = "hac1"
+        d["afterheat_shelly_renew_s"] = min(int(d["afterheat_shelly_renew_s"]), int(d["afterheat_shelly_watchdog_s"]) // 3)
+        if float(d["afterheat_valve_max_percent"]) < float(d["afterheat_valve_min_percent"]) + 5:
+            d["afterheat_valve_min_percent"] = self.DEFAULTS["afterheat_valve_min_percent"]
+            d["afterheat_valve_max_percent"] = self.DEFAULTS["afterheat_valve_max_percent"]
+
     ADVANCED_FLOATS = (
         ("house_area_m2", 20.0, 1000.0), ("ceiling_height_m", 1.8, 6.0),
         ("afterheat_room_target", 15.0, 26.0), ("afterheat_room_gain", 0.0, 5.0),
@@ -948,6 +979,8 @@ class ControllerState:
         ("afterheat_soft_floor_k", *AFTERHEAT_SOFT_FLOOR_RANGE_K),
         ("afterheat_hard_floor_k", *AFTERHEAT_HARD_FLOOR_RANGE_K),
         ("afterheat_warm_bias_k", *AFTERHEAT_WARM_BIAS_RANGE_K),
+        ("afterheat_valve_min_percent", 1.0, 30.0), ("afterheat_valve_max_percent", 20.0, 100.0),
+        ("afterheat_shelly_relay_min_w", 0.0, 20.0),
     )
     ADVANCED_INTS = (
         ("house_bathrooms", 0, 10), ("house_utility_rooms", 0, 10),
@@ -962,6 +995,7 @@ class ControllerState:
         ("dry_co2_release_ppm", 600, 2000),
         ("afterheat_pi_min_dwell_ticks", *PI_MIN_DWELL_TICKS_RANGE),
         ("night_cool_level", 1, None),
+        ("afterheat_shelly_watchdog_s", 30, 300), ("afterheat_shelly_renew_s", 5, 60),
     )
 
     @staticmethod
@@ -1240,7 +1274,7 @@ class ControllerState:
         with self.lock:
             backup = copy.deepcopy(self.data)
             try:
-                return self._configure(patch)
+                result = self._configure(patch)
             except ControllerError:
                 self.data = backup
                 raise
@@ -1253,6 +1287,9 @@ class ControllerState:
             except Exception:
                 self.data = backup
                 raise
+            if self.VALVE_KEYS & set(patch):
+                self.valve_saves += 1
+            return result
 
     def _configure(self, patch: dict[str, object]) -> dict[str, object]:
         with self.lock:
@@ -1564,6 +1601,9 @@ class ControllerState:
         "afterheat_control_mode", "afterheat_pi_gain", "afterheat_pi_integral_minutes",
         "afterheat_pi_band", "afterheat_pi_min_dwell_ticks", "afterheat_algorithm",
         "afterheat_soft_floor_k", "afterheat_hard_floor_k", "afterheat_warm_bias_k",
+        "afterheat_actuator", "afterheat_shelly_host", "afterheat_shelly_watchdog_s", "afterheat_shelly_renew_s",
+        "afterheat_valve_min_percent", "afterheat_valve_max_percent", "afterheat_shelly_relay_min_w",
+        "afterheat_shelly_ble", "afterheat_shelly_ble_mac",
         "afterheat_room_integral_minutes", "afterheat_room_max_step", "afterheat_room_weighted",
         "afterheat_room_band_k", "afterheat_room_offset_k",
         "night_cool_enabled", "top_level_limit_enabled", "night_cool_start", "night_cool_end", "night_cool_forecast_c", "night_cool_today_c",
@@ -1617,7 +1657,14 @@ class ControllerState:
         "afterheat_soft_floor_k": "Eftervarme: må gerne gå ned til (grader under målet)",
         "afterheat_hard_floor_k": "Eftervarme: aldrig mere end (grader under målet)",
         "afterheat_warm_bias_k": "Eftervarme: lige over målet (grader)",
+        "afterheat_shelly_watchdog_s": "Shelly: sikkerhedstid (sekunder)",
+        "afterheat_shelly_renew_s": "Shelly: forny hvert (sekunder)",
+        "afterheat_valve_min_percent": "Shelly: mindste åbning (%)",
+        "afterheat_valve_max_percent": "Shelly: største åbning (%)",
+        "afterheat_shelly_relay_min_w": "Shelly: relæet trækker mindst (W)",
     }
+    # The valve settings: saving any of them also lifts a "Slået fra til næste gem" (afterheat_valve).
+    VALVE_KEYS = frozenset(VALVE_SETTING_DEFAULTS)
 
     def frost_lock_in_force(self) -> bool:
         """The frost lock holds the afterheat: enabled, a water coil and frost latched by the engine."""
@@ -1682,6 +1729,29 @@ class ControllerState:
             validate_ladder(table)
         self.data["six_step_profiles"] = table
 
+    def _configure_valve(self, patch: dict[str, object]) -> None:
+        """The Shelly valve settings (afterheat_valve): checked together, as forms send every field."""
+        d = self.data
+        if "afterheat_actuator" in patch:
+            if patch["afterheat_actuator"] not in AFTERHEAT_ACTUATORS:
+                raise ControllerError("Ventilstyring skal være hac1 eller shelly")
+            d["afterheat_actuator"] = patch["afterheat_actuator"]
+        for key, clean, error in (("afterheat_shelly_host", clean_shelly_host, SHELLY_HOST_ERROR),
+                                  ("afterheat_shelly_ble_mac", clean_shelly_mac, SHELLY_MAC_ERROR)):
+            if key in patch:
+                try:
+                    d[key] = clean(patch[key])
+                except ValueError as exc:
+                    raise ControllerError(error) from exc
+        if d["afterheat_actuator"] == "shelly" and not d["afterheat_shelly_host"]:
+            raise ControllerError("Shellyens adresse mangler")
+        if int(d["afterheat_shelly_renew_s"]) * 3 > int(d["afterheat_shelly_watchdog_s"]):
+            raise ControllerError("Shelly: \"Forny hvert\" må højst være en tredjedel af sikkerhedstiden")
+        if float(d["afterheat_valve_max_percent"]) < float(d["afterheat_valve_min_percent"]) + 5:
+            raise ControllerError("Shelly: største åbning skal være mindst 5 % over mindste åbning")
+        if d["afterheat_shelly_ble"] is True and not d["afterheat_shelly_ble_mac"]:
+            raise ControllerError("Bluetooth-reserven kræver Shellyens Bluetooth-adresse")
+
     def _configure_advanced(self, patch: dict[str, object]) -> None:
         for key in self.BOOL_KEYS:
             if key in patch:
@@ -1735,6 +1805,7 @@ class ControllerState:
             raise ControllerError("Grænsen for meget tør luft skal være under grænsen for tør luft")
         if float(self.data["afterheat_soft_floor_k"]) >= float(self.data["afterheat_hard_floor_k"]):
             raise ControllerError("Eftervarme: \"Må gerne gå ned til\" skal være mindre end \"Aldrig mere end\"")
+        self._configure_valve(patch)
         if int(self.data["dry_tier1_level"]) > int(self.data["dry_tier2_level"]):
             raise ControllerError("Trinnet ved meget tør luft må ikke være over trinnet ved tør luft")
         for key, label, _default in self.TIME_KEYS:
@@ -2041,6 +2112,11 @@ class ControllerEngine:
             store_path=Path(config_path).with_name("afterheat_algorithms.json") if config_path else None)
         self.afterheat_inputs: dict[str, object] = {}
         self.last_afterheat: dict[str, object] = {}
+        # The Shelly valve (afterheat_valve.py): the supervisor decides in resolve(), the link carries
+        # the wish to the driver thread (shelly_valve.py), which the runtime starts and stops.
+        self.valve_link = ValveLink()
+        self.afterheat_valve = ValveSupervisor()
+        self.last_valve: dict[str, object] = {}
         self.current_auto_level: int | None = None
         self.last_level_change = 0.0
         self.boost_until = 0.0
@@ -3214,6 +3290,18 @@ class ControllerEngine:
         """'high' when the afterheat is at full output and the supply is still too cold, 'low' when off and too warm."""
         level = self.last_pilot.get("afterheat_level")
         error = self.last_pilot.get("afterheat_control_error")
+        valve = self.last_valve
+        if valve.get("afterheat_valve_active") is True and _is_number(error):
+            # The Shelly drives: its opening against the limits it may use (the frost minimum included).
+            percent, low, high = (valve.get(key) for key in (
+                "afterheat_valve_percent", "afterheat_valve_low_percent", "afterheat_valve_high_percent"))
+            if not all(_is_number(value) for value in (percent, low, high)):
+                return None
+            if float(percent) >= float(high) - 0.5 and float(error) < -SATURATION_MARGIN_K:
+                return "high"
+            if float(percent) <= float(low) + 0.5 and float(error) > SATURATION_MARGIN_K:
+                return "low"
+            return None
         if not _is_number(level) or not _is_number(error):
             return None
         if int(level) >= AFTERHEAT_LEVEL_MAX and float(error) < -SATURATION_MARGIN_K:
@@ -3285,6 +3373,12 @@ class ControllerEngine:
     def _afterheat_pilot(self, now: float, d: dict, target: float, afterheat_on: bool, frost_lock: bool,
                          frost_floor: float, flags: dict, fans_stopped: bool, override: bool) -> dict[str, object]:
         """Run the Pi afterheat control on the latest HAC1 values (see afterheat_pilot)."""
+        return self.afterheat_pilot.update(self._pilot_inputs(now, d, target, afterheat_on, frost_lock, frost_floor,
+                                                              flags, fans_stopped, override))
+
+    def _pilot_inputs(self, now: float, d: dict, target: float, afterheat_on: bool, frost_lock: bool,
+                      frost_floor: float, flags: dict, fans_stopped: bool, override: bool) -> PilotInputs:
+        """The latest HAC1 values for the afterheat control (the pilot and the Shelly valve)."""
         values = self.afterheat_inputs
 
         def age(key: str) -> float | None:
@@ -3294,7 +3388,7 @@ class ControllerEngine:
         # The owner's tolerance for the selectable algorithms (the standard pilot keeps its own).
         self.afterheat_pilot.control.set_tolerance(d.get("afterheat_soft_floor_k"), d.get("afterheat_hard_floor_k"),
                                                    d.get("afterheat_warm_bias_k"))
-        return self.afterheat_pilot.update(PilotInputs(
+        return PilotInputs(
             now=now, mode=str(d.get("afterheat_control_mode") or "native"),
             afterheat_on=afterheat_on, target=target,
             frost_lock=frost_lock, frost_floor=frost_floor,
@@ -3313,7 +3407,7 @@ class ControllerEngine:
             band=float(d.get("afterheat_pi_band", PI_BAND_DEFAULT)),
             min_dwell_ticks=int(d.get("afterheat_pi_min_dwell_ticks", PI_MIN_DWELL_TICKS_DEFAULT)),
             algorithm=str(d.get("afterheat_algorithm") or AFTERHEAT_ALGORITHM_DEFAULT),
-        ))
+        )
 
     def afterheat_native_setpoint(self, lock_timeout: float | None = None) -> int | None:
         """The plain whole-degree target HAC1 should keep on its own (gateway stop), or None.
@@ -3450,11 +3544,26 @@ class ControllerEngine:
             elif not float(afterheat_setpoint).is_integer():
                 # HAC1 uses whole degrees: natively the target is rounded.
                 afterheat_setpoint = math.floor(float(afterheat_setpoint) + 0.5)
-            pilot = self._afterheat_pilot(now, d, afterheat_target, afterheat_on, frost_lock, frost_floor,
-                                          flags, fans_stopped, override is not None)
+            inputs = self._pilot_inputs(now, d, afterheat_target, afterheat_on, frost_lock, frost_floor,
+                                        flags, fans_stopped, override is not None)
+            # The Shelly valve first: while it drives, the pilot leaves HAC1's setpoint to it and the
+            # coil model learns from the Shelly's opening (afterheat_valve).
+            valve_view = self.valve_link.status()
+            valve = self.afterheat_valve.update(
+                inputs, d, valve_view, self.afterheat_pilot.control.model,
+                tolerance=self.afterheat_pilot.control.tolerance, clock=interval_now, saves=self.config.valve_saves)
+            valve_driving = self.afterheat_valve.driving
+            pilot = self.afterheat_pilot.update(replace(
+                inputs, valve_driving=valve_driving, valve_percent=self.afterheat_valve.model_percent(valve_view)))
             self.last_pilot = dict(pilot)
+            self.last_valve = dict(valve)
             afterheat_command = afterheat_setpoint if afterheat_on else None
-            if pilot["afterheat_control_active"] == "pi" and pilot["afterheat_hac1_setpoint"] is not None:
+            if valve_driving and self.afterheat_valve.shadow is not None:
+                # HAC1 is cut off from the valve: its setpoint only keeps its own level near the opening.
+                afterheat_command = int(self.afterheat_valve.shadow)
+                if frost_lock:
+                    afterheat_command = max(afterheat_command, math.ceil(frost_floor))
+            elif pilot["afterheat_control_active"] == "pi" and pilot["afterheat_hac1_setpoint"] is not None:
                 afterheat_command = int(pilot["afterheat_hac1_setpoint"])
                 if frost_lock:
                     afterheat_command = max(afterheat_command, math.ceil(frost_floor))
@@ -3503,6 +3612,7 @@ class ControllerEngine:
                 "afterheat_effective_setpoint": afterheat_setpoint,
                 "afterheat_command": afterheat_command,
                 **pilot,
+                **valve,
                 "afterheat_override_setpoint": override,
                 "afterheat_frost_lock": frost_lock,
                 "afterheat_frost_lock_reason": self.frost_lock_reason,
@@ -3608,6 +3718,29 @@ class ControllerEngine:
             self._failure_counts[key] = 0
             self._retry_at.pop(key, None)
 
+    def want_valve(self, off_reason: str | None = None) -> None:
+        """Hand the Shelly valve's wish to the driver thread (memory only, never blocks on the network).
+
+        With a host set the driver also keeps an eye on the Shelly while HAC1 drives, so the WebUI
+        can show the connection before the Shelly is switched on. ``off_reason``: off whatever the
+        supervisor says (e.g. the Pi is not master).
+        """
+        with self.lock:
+            valve = self.afterheat_valve
+            settings = ValveSettings.from_config(self.config.data)
+            driving = valve.driving and off_reason is None and valve.command is not None
+            self.valve_link.want(
+                valve.command if driving else None, watchdog_s=valve.watchdog_s, renew_s=valve.renew_s,
+                host=settings.host, reason=off_reason or valve.reason, relay_min_w=settings.relay_min_w,
+                ble_mac=settings.ble_mac if settings.ble else None, session=valve.session)
+
+    def valve_percent(self, hac1_level: object, hac1_age: object) -> float | int | None:
+        """The valve's real opening: the Shelly's while it drives (0.1 %), else HAC1's level x 10."""
+        view = self.valve_link.status()
+        with self.lock:
+            shelly = shelly_percent(view, self.afterheat_valve.driving, self.afterheat_valve.command)
+        return shelly if shelly is not None else hac1_percent(hac1_level, hac1_age)
+
     def _apply_afterheat(self, snapshot: dict[str, object]) -> None:
         command = snapshot.get("afterheat_command")
         frost_lock = snapshot.get("afterheat_frost_lock") is True
@@ -3626,6 +3759,7 @@ class ControllerEngine:
     def apply(self) -> dict[str, object]:
         """Apply only changed desired values; arbitration is enforced below this layer."""
         snapshot = self.resolve()
+        self.want_valve()
         frost_error: Exception | None = None
         if snapshot.get("afterheat_frost_lock") is True:
             # Frost: the afterheat goes first, so a failing write below can never skip it.

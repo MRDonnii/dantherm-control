@@ -40,11 +40,15 @@ from webui_permissions import admin_action_allowed, can, capabilities, config_al
 LOG = logging.getLogger("passivelink-controller-web")
 
 # Safety settings a "control" API key (Home Assistant) never sends: the frost
-# lock, the sensor roles and room setup, and the coil type. Only an
+# lock, the sensor roles and room setup, the coil type, and who drives the
+# afterheat valve (the Shelly, its addresses and limits). Only an
 # administrator key, or a logged-in user, may change them.
 API_ADMIN_ONLY_KEYS = frozenset({
     "frost_lock_enabled", "frost_lock_outdoor_c", "frost_lock_coil_c", "frost_lock_min_setpoint_c",
     "onewire_roles", "room_setup", "afterheat_coil",
+    "afterheat_actuator", "afterheat_shelly_host", "afterheat_shelly_ble", "afterheat_shelly_ble_mac",
+    "afterheat_shelly_watchdog_s", "afterheat_shelly_renew_s", "afterheat_shelly_relay_min_w",
+    "afterheat_valve_min_percent", "afterheat_valve_max_percent",
 })
 
 # Sign-in from Kontrolrum is an extra. If the module cannot be loaded the WebUI
@@ -213,7 +217,16 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         "afterheat_next_action", "afterheat_algorithm", "afterheat_algorithm_label", "afterheat_algorithm_active",
         "afterheat_algorithm_wanted", "afterheat_algorithm_why", "afterheat_algorithm_state",
         "afterheat_safety_override", "afterheat_algorithm_forecast", "afterheat_model", "afterheat_ha", "afterheat_pilot_learned",
-        "actual_supply_air_temperature", "heating_coil_after_temperature", "afterheat_frost_lock")
+        "actual_supply_air_temperature", "heating_coil_after_temperature", "afterheat_frost_lock",
+        # The Shelly valve (1.14.0-beta.8, afterheat_valve).
+        "afterheat_actuator", "afterheat_valve_state", "afterheat_valve_active", "afterheat_valve_percent",
+        "afterheat_valve_wanted", "afterheat_valve_command", "afterheat_valve_low_percent",
+        "afterheat_valve_high_percent", "afterheat_valve_reason", "afterheat_valve_handback_reason",
+        "afterheat_valve_handback_at", "afterheat_valve_retry_seconds", "afterheat_valve_shadow_setpoint",
+        "afterheat_valve_relay_ok", "afterheat_shelly_online", "afterheat_shelly_output",
+        "afterheat_shelly_brightness", "afterheat_shelly_temperature", "afterheat_shelly_power_w",
+        "afterheat_shelly_error", "afterheat_shelly_last_ok_seconds", "afterheat_shelly_channel",
+        "afterheat_shelly_ble_state", "actual_afterheat_valve_percent")
 
     def afterheat_algorithm(self, now: float | None = None) -> dict:
         """The afterheat algorithm view: the decision now, the results per algorithm, what is learned (read-only)."""

@@ -1,5 +1,5 @@
 import { Flame, Gauge, Snowflake, Wind } from "lucide-react";
-import { fmt, num, str, type Dict } from "../types";
+import { fmt, fmtValve, num, str, type Dict } from "../types";
 import {
   ControllerSaveBar,
   ControllerSaveStatus,
@@ -11,6 +11,11 @@ const HARDWARE_NUMERIC_KEYS = new Set<string>([
   "afterheat_pi_band",
   "afterheat_pi_min_dwell_ticks",
   "afterheat_soft_floor_k",
+  "afterheat_shelly_watchdog_s",
+  "afterheat_shelly_renew_s",
+  "afterheat_valve_min_percent",
+  "afterheat_valve_max_percent",
+  "afterheat_shelly_relay_min_w",
   "afterheat_hard_floor_k",
   "frost_lock_outdoor_c",
   "frost_lock_coil_c",
@@ -69,6 +74,13 @@ export function ControllerHardwarePanel({
 
   const stepCount = numVal("fan_step_count", 4) === 6 ? 6 : 4;
   const piMode = strVal("afterheat_control_mode", "native") === "pi";
+  const shellyOn = strVal("afterheat_actuator", "hac1") === "shelly";
+  const shellyChannel = str(controller.afterheat_shelly_channel);
+  const handbackAt = num(controller.afterheat_valve_handback_at);
+  const handbackWhat = str(controller.afterheat_valve_handback_reason);
+  const handbackText = handbackWhat
+    ? `${handbackWhat}${handbackAt !== null ? ` (${new Date(handbackAt * 1000).toLocaleString("da-DK", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })})` : ""}`
+    : "Aldrig";
   const balanceEnabled = boolVal("balance_enabled", false);
   const ratioMode = strVal("balance_ratio_mode", "auto");
 
@@ -207,6 +219,107 @@ export function ControllerHardwarePanel({
               />
               <small>Absolut undergrænse, hvor der altid skrues op.</small>
             </div>
+          </div>
+        </div>
+      </SectionCard>
+
+
+      {/* 1b. Ventilstyring med Shelly */}
+      <SectionCard
+        title="Ventilstyring med Shelly"
+        subtitle="Lader Pi'en styre eftervarmeventilen helt præcist. Fejler noget, tager HAC1 over igen"
+        icon={<Gauge size={18} />}
+        badge={
+          <span className="chip">
+            Styres af: <strong>{shellyOn ? "Pi via Shelly" : "HAC1"}</strong>
+          </span>
+        }
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <span style={{ fontSize: "0.82rem", color: "var(--text-secondary)", fontWeight: 580 }}>Ventilen styres af:</span>
+            <div className="theme-seg" role="radiogroup" aria-label="Ventilstyring" style={{ gridTemplateColumns: "repeat(2, 1fr)", minWidth: 260 }}>
+              <button type="button" role="radio" aria-checked={!shellyOn} className={!shellyOn ? "active" : ""} onClick={() => setField("afterheat_actuator", "hac1")}>
+                HAC1
+              </button>
+              <button type="button" role="radio" aria-checked={shellyOn} className={shellyOn ? "active" : ""} onClick={() => setField("afterheat_actuator", "shelly")}>
+                Pi via Shelly
+              </button>
+            </div>
+          </div>
+
+          <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
+            <div className="field">
+              <label htmlFor="tech-shelly-host">Shellyens adresse</label>
+              <input
+                id="tech-shelly-host"
+                type="text"
+                placeholder="192.168.1.50"
+                value={strVal("afterheat_shelly_host", "")}
+                onChange={e => setField("afterheat_shelly_host", e.target.value.trim())}
+              />
+              <small>IP-nummer eller navn. Skal udfyldes, før Shellyen kan bruges.</small>
+            </div>
+            <div className="field">
+              <label htmlFor="tech-shelly-wd">Sikkerhedstid (sek.)</label>
+              <input id="tech-shelly-wd" type="number" min={30} max={300} step={1} value={numInputVal("afterheat_shelly_watchdog_s", 90)} onChange={e => setNumberField("afterheat_shelly_watchdog_s", e.target.value)} />
+              <small>Shellyen slukker selv og giver ventilen tilbage til HAC1, hvis Pi'en tier så længe.</small>
+            </div>
+            <div className="field">
+              <label htmlFor="tech-shelly-renew">Forny hvert (sek.)</label>
+              <input id="tech-shelly-renew" type="number" min={5} max={60} step={1} value={numInputVal("afterheat_shelly_renew_s", 20)} onChange={e => setNumberField("afterheat_shelly_renew_s", e.target.value)} />
+              <small>Højst en tredjedel af sikkerhedstiden.</small>
+            </div>
+            <div className="field">
+              <label htmlFor="tech-valve-min">Mindste åbning (%)</label>
+              <input id="tech-valve-min" type="number" min={1} max={30} step={0.1} value={numInputVal("afterheat_valve_min_percent", 1)} onChange={e => setNumberField("afterheat_valve_min_percent", e.target.value)} />
+              <small>Ventilen lukkes ikke helt under dette, mens Pi'en styrer.</small>
+            </div>
+            <div className="field">
+              <label htmlFor="tech-valve-max">Største åbning (%)</label>
+              <input id="tech-valve-max" type="number" min={20} max={100} step={0.1} value={numInputVal("afterheat_valve_max_percent", 100)} onChange={e => setNumberField("afterheat_valve_max_percent", e.target.value)} />
+              <small>Mindst 5 % over mindste åbning.</small>
+            </div>
+            <div className="field">
+              <label htmlFor="tech-shelly-relay">Tjek at relæet trækker (W)</label>
+              <input id="tech-shelly-relay" type="number" min={0} max={20} step={0.1} value={numInputVal("afterheat_shelly_relay_min_w", 0.8)} onChange={e => setNumberField("afterheat_shelly_relay_min_w", e.target.value)} />
+              <small>Giver ventilen tilbage til HAC1, hvis relæet ikke trækker. 0 slår tjekket fra.</small>
+            </div>
+          </div>
+
+          <label className="switch-row">
+            <div>
+              <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Bluetooth som reserve</div>
+              <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                Bruger Bluetooth, hvis WiFi ikke svarer. Kræver Shellyens Bluetooth-adresse.
+              </div>
+            </div>
+            <input type="checkbox" checked={boolVal("afterheat_shelly_ble", false)} onChange={e => setField("afterheat_shelly_ble", e.target.checked)} />
+          </label>
+          <div className="field">
+            <label htmlFor="tech-shelly-mac">Shellyens Bluetooth-adresse</label>
+            <input
+              id="tech-shelly-mac"
+              type="text"
+              placeholder="AA:BB:CC:DD:EE:FF"
+              value={strVal("afterheat_shelly_ble_mac", "")}
+              onChange={e => setField("afterheat_shelly_ble_mac", e.target.value.trim().toUpperCase())}
+            />
+          </div>
+
+          <div className="kv-list">
+            <div className="kv-row"><span>Ventilåbning nu</span><strong className="tabular">{fmtValve(controller.afterheat_valve_percent)}</strong></div>
+            <div className="kv-row"><span>Bedt om</span><strong className="tabular">{shellyOn || controller.afterheat_valve_active === true ? fmtValve(controller.afterheat_valve_command) : "—"}</strong></div>
+            <div className="kv-row"><span>Hvad sker der</span><strong style={{ maxWidth: "68%", textAlign: "right" }}>{str(controller.afterheat_valve_reason, "—")}</strong></div>
+            <div className="kv-row"><span>Shellyen svarer</span><strong>{controller.afterheat_shelly_online === true ? "Ja" : controller.afterheat_shelly_online === false ? "Nej" : "—"}</strong></div>
+            <div className="kv-row"><span>Forbindelse</span><strong>{shellyChannel === "wifi" ? "WiFi" : shellyChannel === "bluetooth" ? "Bluetooth" : "—"}</strong></div>
+            {str(controller.afterheat_shelly_ble_state) && (
+              <div className="kv-row"><span>Bluetooth-reserve</span><strong>{str(controller.afterheat_shelly_ble_state)}</strong></div>
+            )}
+            <div className="kv-row"><span>Shellyens temperatur</span><strong className="tabular">{fmt(controller.afterheat_shelly_temperature, 1, "°C")}</strong></div>
+            <div className="kv-row"><span>Relæet trækker</span><strong>{controller.afterheat_valve_relay_ok === true ? "Ja" : controller.afterheat_valve_relay_ok === false ? "Nej" : "—"}</strong></div>
+            <div className="kv-row"><span>Sidst tilbage til HAC1</span><strong style={{ maxWidth: "68%", textAlign: "right" }}>{handbackText}</strong></div>
+            <div className="kv-row"><span>Seneste fejl</span><strong style={{ maxWidth: "68%", textAlign: "right" }}>{str(controller.afterheat_shelly_error, "Ingen")}</strong></div>
           </div>
         </div>
       </SectionCard>

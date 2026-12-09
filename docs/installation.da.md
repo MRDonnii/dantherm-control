@@ -136,6 +136,82 @@ sudo ufw allow from HOME_ASSISTANT_IP to any port 4196 proto tcp
 
 Tilpas subnet og adresse. Eksponér ikke portene direkte på internettet; brug HTTPS og en betroet reverse proxy/VPN ved fjernadgang.
 
+## Shelly-ventil: Bluetooth som reserve (valgfrit)
+
+Styrer Pi'en eftervarmeventilen gennem en Shelly 0-10 V-dimmer, sker det over WiFi. Bluetooth kan slås til som reserve: svarer Shellyen ikke over WiFi, prøver Pi'en det samme kald over Bluetooth. WiFi bruges altid først, og reserven er slået fra, indtil du slår den til. Den sættes op én gang. Ret `192.168.1.50` til Shellyens IP-nummer og `AA:BB:CC:DD:EE:FF` til dens Bluetooth-adresse.
+
+1. **Slå Bluetooth til i Shellyen** (over WiFi):
+
+   ```bash
+   curl -s -X POST -d '{"id":1,"method":"BLE.SetConfig","params":{"config":{"enable":true,"rpc":{"enable":true}}}}' http://192.168.1.50/rpc
+   ```
+
+   Står der `"restart_required":true` i svaret, så genstart Shellyen. Den starter slukket, så HAC1 styrer ventilen imens:
+
+   ```bash
+   curl -s -X POST -d '{"id":1,"method":"Shelly.Reboot"}' http://192.168.1.50/rpc
+   ```
+
+2. **Slå Bluetooth til på Pi'en.** Står der `dtoverlay=disable-bt` i `/boot/firmware/config.txt` (ældre systemer: `/boot/config.txt`), så fjern linjen og genstart Pi'en. Gør det kun, når RS485 sidder på en USB-adapter. Bruger RS485 Pi'ens egen serieport på GPIO-benene, skal linjen blive, og så bruges en Bluetooth-USB-dongle i stedet.
+
+   ```bash
+   sudo apt install bluez
+   sudo systemctl enable --now bluetooth
+   sudo systemctl enable hciuart   # kun på Raspberry Pi, hvis den har været slået fra
+   ```
+
+3. **Installér Bluetooth-pakken og giv programmet lov til at bruge Bluetooth:**
+
+   ```bash
+   sudo apt install python3-bleak
+   sudo usermod -aG bluetooth passivelink-webui
+   sudo systemctl restart dantherm-webui-gateway
+   ```
+
+   Programmet finder selv `python3-bleak`, selvom det kører i sit eget Python-miljø. Uden `apt` kan pakken i stedet lægges i programmets miljø: `sudo -u passivelink-webui /opt/dantherm-passivelink-webui/venv/bin/pip install bleak`. Afprøvet med bleak 0.20.
+
+4. **Find Shellyens Bluetooth-adresse.** Den er ikke altid den samme som WiFi-adressen:
+
+   ```bash
+   sudo bluetoothctl
+   scan le
+   ```
+
+   Shellyen dukker op med et navn, der begynder med `Shelly`. Skriv adressen ned, og stop søgningen med `scan off`.
+
+5. **Par Pi'en med Shellyen.** Start parringen i Shellyen. Den venter i 3 minutter:
+
+   ```bash
+   curl -s -X POST -d '{"id":1,"method":"BLE.StartPairing"}' http://192.168.1.50/rpc
+   ```
+
+   Inden for de 3 minutter, i `sudo bluetoothctl`:
+
+   ```text
+   agent NoInputNoOutput
+   default-agent
+   pair AA:BB:CC:DD:EE:FF
+   trust AA:BB:CC:DD:EE:FF
+   quit
+   ```
+
+   Parringen huskes, også når Pi'en eller Shellyen genstarter.
+
+6. **Slå reserven til i WebUI'en.** Gå til Teknik & Styring → Ventilstyring med Shelly. Slå "Bluetooth som reserve" til, skriv Bluetooth-adressen og gem. Efter få sekunder skal der stå "Forbundet" ud for "Bluetooth-reserve".
+
+Hvis der står noget andet ud for "Bluetooth-reserve":
+
+| Der står | Gør sådan |
+|---|---|
+| Ikke parret – se vejledningen | Gentag trin 5. Hjælper det ikke, så kør `remove AA:BB:CC:DD:EE:FF` i `sudo bluetoothctl`, og par igen. |
+| Shellyen tager ikke imod styring over Bluetooth – se vejledningen | Gentag trin 1. Kør så `remove AA:BB:CC:DD:EE:FF` i `sudo bluetoothctl`, og par igen (trin 5). |
+| Bluetooth mangler på Pi'en – se vejledningen | Trin 2. Pi'en har ingen Bluetooth tændt. |
+| Bluetooth er slukket på Pi'en – se vejledningen | `sudo rfkill unblock bluetooth` og derefter `power on` i `sudo bluetoothctl`. |
+| Bluetooth-tjenesten kører ikke på Pi'en – se vejledningen | `sudo systemctl enable --now bluetooth` |
+| Bluetooth-pakken mangler på Pi'en – se vejledningen | Trin 3, og genstart derefter programmet. |
+| Pi'ens program må ikke bruge Bluetooth – se vejledningen | `usermod`-linjen i trin 3, og genstart derefter programmet. |
+| Shellyen kan ikke findes over Bluetooth | Tjek adressen (trin 4), og at Shellyen har strøm og ikke er for langt væk. |
+
 ## Afinstallation
 
 Kør repositoryets `uninstall.sh`. Det stopper services og fjerner units, men bevarer som udgangspunkt konfiguration, login og historik, så data ikke slettes ved et uheld.

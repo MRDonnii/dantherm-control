@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Flame, Gauge, RefreshCw, Sparkles } from "lucide-react";
 import { fetchJson } from "../api";
-import { fmt, fmtInt, fmtTemp, num, str, type Dict } from "../types";
+import { fmt, fmtInt, fmtTemp, fmtValve, num, str, valveInfo, type Dict } from "../types";
 
 interface PerformanceRow {
   algorithm: string;
@@ -219,6 +219,7 @@ export function AfterheatControlPanel({ controller }: { controller: Dict }) {
   const activeAlgoKey = str(controller.afterheat_algorithm_active ?? now?.afterheat_algorithm_active) || null;
   const wantedLevel = num(controller.afterheat_algorithm_wanted ?? now?.afterheat_algorithm_wanted ?? controller.afterheat_level_wanted ?? now?.afterheat_level_wanted);
   const currentLevel = num(controller.afterheat_level ?? now?.afterheat_level);
+  const valveNow = valveInfo({ ...(now ?? {}), ...controller } as Dict);
   const targetTemp = num(controller.afterheat_target ?? now?.afterheat_target);
   const coilTemp = num(controller.heating_coil_after_temperature ?? now?.heating_coil_after_temperature);
   const reason = str(controller.afterheat_control_reason ?? now?.afterheat_control_reason, "—");
@@ -321,6 +322,25 @@ export function AfterheatControlPanel({ controller }: { controller: Dict }) {
                 ({wantedLevel !== null ? `ønske ${fmt(wantedLevel, 1)}` : "—"})
               </small>
             </strong>
+          </div>
+          <div className="chart-stat-box">
+            <span>Ventilåbning · {valveNow.driver}</span>
+            <strong className="tabular">{valveNow.text}</strong>
+            <div
+              style={{ height: 6, borderRadius: 3, background: "var(--bg-inset)", marginTop: 6, overflow: "hidden" }}
+              aria-hidden="true"
+            >
+              <div
+                style={{
+                  width: `${valveNow.pct ?? 0}%`,
+                  height: "100%",
+                  background: valveNow.shelly ? "var(--accent-amber)" : "var(--accent-teal)",
+                }}
+              />
+            </div>
+            {valveNow.shelly && valveNow.commanded !== null && (
+              <small style={{ color: "var(--text-secondary)" }}>Bedt om {fmtValve(valveNow.commanded)}</small>
+            )}
           </div>
           <div className="chart-stat-box">
             <span>Luft efter fladen</span>

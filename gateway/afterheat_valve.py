@@ -1,0 +1,730 @@
+"""The afterheat valve driven steplessly by the Pi through a Shelly 0-10 V dimmer (1.14.0-beta.8).
+
+A changeover relay on the Shelly's switched output decides who drives the valve: Shelly off,
+HAC1's own 0-10 V; Shelly on, the Shelly's. This module is pure logic (no I/O):
+
+* ``ValveLaw``: the control law. A PI on a Smith predictor with the shared coil model's
+  feed-forward, fan/water gain schedule and lift linearisation, slew limits, anti-windup and
+  a 0.1 % output with 0.3 % hysteresis. It never sends 0 (that turns the Shelly off).
+* ``ValveSupervisor``: when the Shelly may drive and when it hands back to HAC1 (the table in
+  the design: settings, Køl, master, stale values, frost, a Shelly that does not answer or obey,
+  a relay that does not pull, a fault in the law). It also keeps HAC1's setpoint next to the
+  Shelly's opening (``shadow_setpoint``) so HAC1 lands softly whenever it takes over.
+* ``shadow_setpoint``: the whole-degree setpoint that keeps HAC1's own level near the valve.
+
+The HTTP side (gateway/shelly_valve.py) runs in its own thread; the supervisor only reads the
+link's report (ages and counters), never the network.
+"""
+from __future__ import annotations
+
+import logging
+import math
+from collections import deque
+from dataclasses import dataclass
+
+from afterheat_control import (HARD_FLOOR_DEFAULT_K, SOFT_FLOOR_DEFAULT_K, WARM_BIAS_K, CoilModel, clamp, danish,
+                               interp, inverse, num)
+from afterheat_pilot import (FROST_TARGET_MARGIN_K, LEVEL_MAX, PI_GAIN_DEFAULT, PI_INTEGRAL_MINUTES_DEFAULT,
+                             SETPOINT_MAX, SETPOINT_MIN, STALE_S, SUMMER_EXTRACT_C, SUMMER_OUTDOOR_C, AfterheatPilot,
+                             PilotInputs, hac1_action, hac1_setpoint)
+
+LOG = logging.getLogger("afterheat-valve")
+
+ACTUATORS = ("hac1", "shelly")
+ACTUATOR_DEFAULT = "hac1"
+
+# ------------------------------------------------------------------ the law
+UPDATE_S = 4.0                # at most one update this often
+DT_MAX_S = 10.0               # a longer gap counts as this
+COLD_WEIGHT = 1.5             # an error on the cold side costs this much more
+KP_GAIN_RANGE = (0.3, 2.0)    # the owner's gain, clamped
+KP_TAU_REF_S = 150.0          # Kp = gain * tau_up / KP_TAU_REF_S (about 0.73 with the prior)
+TI_MINUTES_RANGE = (1.0, 20.0)
+Y_FILTER_S = 20.0             # small wiggles of the measured air are smoothed this much for the PI ...
+Y_NOISE_K = 0.15              # ... a move larger than this passes at once
+SLEW_K_PER_MIN = 1.0          # the air may be moved this fast by the valve (K/min) ...
+SLEW_COLD_K_PER_MIN = 4.0     # ... upwards this fast while it is too cold
+SLEW_PERCENT_PER_MIN = 15.0   # and the valve at most this many % a minute
+OUTPUT_MIN_PERCENT = 1.0      # 0 % turns the Shelly off (= HAC1 drives): 1 % is "closed"
+OUTPUT_STEP = 0.1             # the valve is set in 0.1 % (the Shelly reads it back exactly)
+OUTPUT_HYSTERESIS = 0.3       # a new opening only when the wish moved this far from the one in force
+FROST_MIN_PERCENT = 10.0      # under the frost lock with a cold coil (HAC1's level 1)
+FROST_GUARD_PERCENT = 20.0    # while the frost sensor is within FROST_GUARD_K of the frost limit
+FROST_GUARD_K = 4.0
+FROST_RAISE_MARGIN_K = 0.2    # air under ceil(frost floor) + this: open 2 % more every update
+FROST_RAISE_PERCENT = 2.0
+AIR_STEER_DOWN_C = 29.0       # the air after the coil: from here never open more ...
+AIR_MAX_C = 30.0              # ... and from here close every update
+AIR_TARGET_MAX_C = 28.0       # the law never aims higher than this
+CEILING_STEP_PERCENT = 1.0
+
+# ------------------------------------------------------------ the supervisor
+START_TIMEOUT_S = 15.0        # a good readback within this long after starting, or hand back
+FAULT_COOLDOWN_S = 600.0      # after a Shelly fault HAC1 drives this long
+FROST_HOLD_S = 1800.0         # after a cold frost sensor or too cold air, HAC1 drives at least this long
+COLD_AIR_BELOW_FLOOR_K = 0.5
+LATCH_FAULTS = 3              # this many faults ...
+LATCH_WINDOW_S = 7200.0       # ... within this long: off until the next save
+FAILED_PASSES = 3
+MISMATCH_LIMIT = 2
+RELAY_LOW_LIMIT = 2
+FROST_WATCHDOG_MAX_S = 60     # the Shelly's own timer under the frost lock
+
+STATE_HAC1, STATE_STARTING, STATE_SHELLY, STATE_COOLDOWN, STATE_LATCHED = (
+    "hac1", "starting", "shelly", "cooldown", "latched")
+DRIVING_STATES = (STATE_STARTING, STATE_SHELLY)
+
+# Settings (controller_core.ControllerState): key -> default.
+SETTING_DEFAULTS = {
+    "afterheat_actuator": ACTUATOR_DEFAULT,
+    "afterheat_shelly_host": "",
+    "afterheat_shelly_watchdog_s": 90,
+    "afterheat_shelly_renew_s": 20,
+    "afterheat_valve_min_percent": 1.0,
+    "afterheat_valve_max_percent": 100.0,
+    "afterheat_shelly_relay_min_w": 0.8,
+    "afterheat_shelly_ble": False,
+    "afterheat_shelly_ble_mac": "",
+}
+SETTING_KEYS = tuple(SETTING_DEFAULTS)
+
+ERROR_WORDS = {"overtemp": "for varm", "overpower": "for høj effekt", "overvoltage": "for høj spænding",
+               "undervoltage": "for lav spænding", "overcurrent": "for høj strøm", "cal_abort": "kalibrering afbrudt"}
+
+
+def _pct(value: float | None) -> str:
+    return "–" if value is None else f"{danish(float(value), 1)} %"
+
+
+@dataclass(frozen=True)
+class ValveSettings:
+    actuator: str = ACTUATOR_DEFAULT
+    host: str = ""
+    watchdog_s: int = 90
+    renew_s: int = 20
+    min_percent: float = 1.0
+    max_percent: float = 100.0
+    relay_min_w: float = 0.8
+    ble: bool = False
+    ble_mac: str = ""
+    coil_c: float = 8.0
+
+    @classmethod
+    def from_config(cls, data: dict) -> "ValveSettings":
+        """The settings as stored (already cleaned by ControllerState); odd values fall back."""
+        def number(key: str, default: float) -> float:
+            value = num(data.get(key))
+            return default if value is None else value
+
+        actuator = data.get("afterheat_actuator")
+        host = data.get("afterheat_shelly_host")
+        mac = data.get("afterheat_shelly_ble_mac")
+        watchdog = int(clamp(number("afterheat_shelly_watchdog_s", 90), 30, 300))
+        low = clamp(number("afterheat_valve_min_percent", 1.0), 1.0, 30.0)
+        high = clamp(number("afterheat_valve_max_percent", 100.0), 20.0, 100.0)
+        if high < low + 5:
+            low, high = 1.0, 100.0
+        return cls(
+            actuator=actuator if actuator in ACTUATORS else ACTUATOR_DEFAULT,
+            host=host.strip() if isinstance(host, str) else "",
+            watchdog_s=watchdog,
+            renew_s=int(clamp(number("afterheat_shelly_renew_s", 20), 5, max(5, watchdog // 3))),
+            min_percent=low, max_percent=high,
+            relay_min_w=clamp(number("afterheat_shelly_relay_min_w", 0.8), 0.0, 20.0),
+            ble=data.get("afterheat_shelly_ble") is True and isinstance(mac, str) and bool(mac),
+            ble_mac=mac if isinstance(mac, str) else "",
+            coil_c=number("frost_lock_coil_c", 8.0))
+
+
+# ------------------------------------------------------------------ helpers
+def shadow_setpoint(level: int | None, b: float, raw: float | None, target: float, frost_lock: bool,
+                    floor: float, min_level: int, prev: int | None) -> int | None:
+    """The whole-degree HAC1 setpoint that keeps HAC1's own level next to the Shelly's opening ``b`` (%).
+
+    HAC1 is not connected to the valve while the Shelly drives, but it keeps stepping its own level
+    after its setpoint. Should the Pi die, HAC1 takes over from that level and that setpoint, so
+    both stay close: the level near b/10 (rounded to the warm side), the setpoint within
+    round(target) +-2 (never 10 or 35), at least ceil(floor) under the frost lock.
+    """
+    if raw is None:
+        return prev
+    if level is None:
+        setpoint = math.floor(raw)
+    else:
+        want = int(clamp(math.ceil(b / 10.0 - 0.2), min_level, LEVEL_MAX))
+        action = "up" if level < want else "down" if level > want + 1 else "hold"
+        if prev is not None and hac1_action(prev, raw) == action:
+            setpoint = prev
+        else:
+            setpoint = hac1_setpoint(action, raw)
+            if setpoint is None:  # no whole degree holds: lean to the warm side
+                setpoint = hac1_setpoint("up" if level <= want else "down", raw)
+    centre = math.floor(float(target) + 0.5)
+    setpoint = clamp(setpoint, centre - 2, centre + 2)
+    if frost_lock:
+        setpoint = max(setpoint, math.ceil(float(floor)))
+    return int(clamp(setpoint, SETPOINT_MIN, SETPOINT_MAX))
+
+
+def shelly_percent(link: dict, driving: bool, command: float | None) -> float | None:
+    """The valve opening (%) when the Shelly is the one driving the valve right now, else None.
+
+    The Shelly is driving when it is on and its relay has pulled. The opening is its read-back
+    brightness when read after the last set, else the last brightness it accepted. While the Pi
+    drives and nothing says the Shelly is off, the opening sent is used until it is confirmed.
+    """
+    is_on, relay_ok = link.get("is_on"), link.get("relay_ok")
+    if is_on is True and relay_ok is not False:
+        brightness = num(link.get("brightness"))
+        if link.get("readback_after_set") and brightness is not None:
+            return round(brightness, 1)
+        sent = num(link.get("sent"))
+        if sent is not None:
+            return round(sent, 1)
+    if driving and is_on is not False and relay_ok is not False and command is not None:
+        return round(float(command), 1)
+    return None
+
+
+def hac1_percent(level: object, level_age: object) -> int | None:
+    """HAC1's level as the valve opening (1 V = 10 %), None while unknown or older than STALE_S."""
+    level, age = num(level), num(level_age)
+    if level is None or age is None or not 0 <= age <= STALE_S:
+        return None
+    return int(clamp(round(level * 10), 0, 100))
+
+
+def error_text(errors: object) -> str:
+    """The Shelly's own error words in plain Danish."""
+    if not isinstance(errors, (list, tuple)) or not errors:
+        return ""
+    return ", ".join(ERROR_WORDS.get(str(e), str(e)) for e in errors)
+
+
+# ------------------------------------------------------------------ the law
+class ValveLaw:
+    """PI on a Smith predictor with the coil model's feed-forward; output in % (1..100, 0.1 steps).
+
+    ``update`` takes the keywords of tests/afterheat_sim.run_direct plus the owner's settings and
+    limits, and returns {output_percent, wanted_percent, override, why}. With ``learn`` (the
+    simulator only) the law teaches its model itself; in the gateway the pilot feeds the shared
+    model and the law only reads it.
+    """
+
+    def __init__(self, learn: bool = False, model: CoilModel | None = None) -> None:
+        self.learn = learn
+        self.model = model if model is not None else CoilModel()
+        self.reset()
+
+    def reset(self) -> None:
+        """The next update starts afresh (bumpless) from the output it is given."""
+        self.started = False
+        self.last_update: float | None = None
+        self.u: float | None = None          # the continuous command (%)
+        self.b: float | None = None          # the output in force (%)
+        self.z_f = self.z_d = 0.0            # predictor: undelayed and delayed model response (K)
+        self.y_f: float | None = None        # the smoothed air for the PI
+        self.history: deque[tuple[float, float]] = deque()
+        self.integral = 0.0
+        self.kp: float | None = None
+        self.limits = (OUTPUT_MIN_PERCENT, 100.0)
+        self.result: dict[str, object] = {"output_percent": None, "wanted_percent": None, "override": "none",
+                                          "why": ""}
+
+    # -------------------------------------------------------------- parts
+    def _lift(self, model: CoilModel, percent: float) -> float:
+        return interp(model.lift, percent / 10.0)
+
+    def _percent(self, model: CoilModel, lift: float) -> float:
+        return 10.0 * inverse(model.lift, max(0.0, lift))
+
+    @staticmethod
+    def _kp(gain: float, model: CoilModel) -> float:
+        return clamp(gain, *KP_GAIN_RANGE) * model.tau_up / KP_TAU_REF_S
+
+    def _delayed(self, now: float, dead: float) -> float:
+        """The output that was in force ``dead`` seconds ago."""
+        value = self.history[0][1]
+        for when, output in self.history:
+            if when > now - dead:
+                break
+            value = output
+        while len(self.history) > 2 and self.history[1][0] < now - dead - 60.0:
+            self.history.popleft()
+        return value
+
+    def update(self, *, now: float, air: float, output: float | None, target: float, fan: float | None = None,
+               water: float | None = None, air_in: float | None = None, frost_lock: bool = False,
+               frost_floor: float = 18.0, gain: float = PI_GAIN_DEFAULT,
+               integral_minutes: float = PI_INTEGRAL_MINUTES_DEFAULT, warm_bias_k: float = WARM_BIAS_K,
+               soft_floor_k: float = SOFT_FLOOR_DEFAULT_K, hard_floor_k: float = HARD_FLOOR_DEFAULT_K,
+               min_percent: float = OUTPUT_MIN_PERCENT, max_percent: float = 100.0, coil_warm: bool = False,
+               frost_guard: bool = False, no_raise: bool = False, model: CoilModel | None = None,
+               trend: float | None = None) -> dict[str, object]:
+        """One look at the coil; ``output`` is the opening in force (%). The result holds the one to send."""
+        del trend  # same keywords as DirectValveController.update
+        model = model if model is not None else self.model
+        y = float(air)
+        if not math.isfinite(y) or num(target) is None:
+            raise ValueError("ingen gyldig lufttemperatur eller mål")
+        u_in = num(output)
+        if self.learn and u_in is not None:
+            model.observe(now, y, u_in / 10.0, fan, water, air_in)
+        if self.started and self.last_update is not None and 0 <= now - self.last_update < UPDATE_S - 1e-6:
+            return self.result
+        dt = 0.0 if self.last_update is None else clamp(now - self.last_update, 0.0, DT_MAX_S)
+        self.last_update = now
+
+        scale = model.scale(fan, water, air_in)
+        base = model.base(air_in)
+        cold_coil = frost_lock and not coil_warm
+        goal = float(target)
+        if cold_coil:
+            goal = max(goal, math.ceil(float(frost_floor)) + FROST_TARGET_MARGIN_K)
+        goal = min(goal, AIR_TARGET_MAX_C)
+        r = goal + clamp(float(warm_bias_k), 0.0, 1.0)
+        u_lo = max(clamp(float(min_percent), OUTPUT_MIN_PERCENT, 30.0),
+                   FROST_MIN_PERCENT if cold_coil else 0.0, FROST_GUARD_PERCENT if frost_guard else 0.0)
+        u_hi = max(u_lo, clamp(float(max_percent), 20.0, 100.0))
+        kp = self._kp(float(gain), model)
+        ti = 60.0 * clamp(float(integral_minutes), *TI_MINUTES_RANGE)
+
+        if not self.started:
+            return self._start(now, y, u_in, r, base, scale, kp, u_lo, u_hi, model)
+
+        u0 = u_in if u_in is not None else self.b
+        u_prev = self.u if self.u is not None else u0
+        b_prev = self.b if self.b is not None else u0
+        # 4. Smith predictor: the model's lag without and with the dead time, in kelvin.
+        steady_f = scale * self._lift(model, u0)
+        tau = model.tau_up if steady_f > self.z_f else model.tau_down
+        self.z_f += (steady_f - self.z_f) * (1 - math.exp(-dt / tau))
+        self.history.append((now, u0))
+        steady_d = scale * self._lift(model, self._delayed(now, model.dead))
+        tau = model.tau_up if steady_d > self.z_d else model.tau_down
+        self.z_d += (steady_d - self.z_d) * (1 - math.exp(-dt / tau))
+        if self.y_f is None or abs(y - self.y_f) > Y_NOISE_K:
+            self.y_f = y
+        else:
+            self.y_f += (1 - math.exp(-dt / Y_FILTER_S)) * (y - self.y_f)
+        predicted = self.y_f + self.z_f - self.z_d
+        # 5.-6. Error with the cold side weighted, and the gains.
+        e = r - predicted
+        e_w = COLD_WEIGHT * e if e > 0 else e
+        if self.kp is not None and abs(kp - self.kp) > 1e-12:
+            self.integral += (self.kp - kp) * e_w  # bumpless gain change
+        self.kp = kp
+        # 7. Feed-forward + PI in kelvin of lift, linearised through the model's lift table.
+        v = (r - base) + kp * e_w + self.integral
+        wanted = clamp(self._percent(model, v / scale), 0.0, 100.0)
+        # 8. Limits: summer lock and the air ceiling never open further than now.
+        override = "none"
+        if no_raise:
+            capped = min(u_hi, max(u0, u_lo))
+            if wanted > capped + 1e-9:
+                override = "summer"
+            u_hi = capped
+        if y >= AIR_STEER_DOWN_C:
+            u_hi = min(u_hi, max(u0, u_lo))
+            override = "ceiling"
+        # 9. Too cold now (or soon): never close.
+        cold = y < goal - float(soft_floor_k) or predicted < goal - float(hard_floor_k)
+        u_c = max(wanted, u_prev) if cold else wanted
+        # 10. Slew: the air moves at most so fast, the valve at most so far.
+        rate = SLEW_COLD_K_PER_MIN if cold and u_c > u_prev else SLEW_K_PER_MIN
+        step_k = rate * dt / 60.0 / scale
+        lift_prev = self._lift(model, u_prev)
+        low_u = min(u_prev, self._percent(model, lift_prev - step_k))
+        high_u = max(u_prev, self._percent(model, lift_prev + step_k))
+        move = SLEW_PERCENT_PER_MIN * dt / 60.0
+        u_s = clamp(u_c, max(low_u, u_prev - move), min(high_u, u_prev + move))
+        if y >= AIR_MAX_C:
+            u_s = min(u_s, u_prev - CEILING_STEP_PERCENT)
+        u_star = clamp(u_s, u_lo, u_hi)
+        if not math.isfinite(u_star) or not math.isfinite(v):
+            raise ValueError("ventilstyringen regnede et ugyldigt tal")
+        # 11. Anti-windup: no integration against a limit, nor towards cold while cold.
+        up_blocked = u_c > u_star + 1e-9 or u_star >= u_hi - 1e-9
+        down_blocked = u_c < u_star - 1e-9 or u_star <= u_lo + 1e-9
+        if not ((e_w > 0 and up_blocked) or (e_w < 0 and down_blocked) or (cold and e_w < 0)):
+            self.integral += kp * e_w * dt / ti
+        self._clamp_integral(model, scale, r, base, u_lo, u_hi)
+        # 12. 0.1 % output, changed only when the wish moved OUTPUT_HYSTERESIS away.
+        low_b = max(OUTPUT_MIN_PERCENT, math.ceil(u_lo * 10 - 1e-9) / 10)
+        high_b = max(low_b, math.floor(u_hi * 10 + 1e-9) / 10)
+        # A command at a limit is followed all the way (fully closed / the most allowed).
+        at_limit = u_star <= low_b + 1e-9 or u_star >= high_b - 1e-9
+        b = round(u_star, 1) if at_limit or abs(u_star - b_prev) >= OUTPUT_HYSTERESIS - 1e-9 else b_prev
+        b = round(clamp(b, low_b, high_b), 1)
+        # 13. Frost: the air is at the frost floor and will still be so (the predictor sees what is
+        # already on its way through the dead time): open 2 % more this update, and the PI goes on
+        # from the raised opening instead of steering it back down afterwards.
+        frost_limit = math.ceil(float(frost_floor)) + FROST_RAISE_MARGIN_K
+        if cold_coil and y < frost_limit and predicted < frost_limit:
+            b = round(min(high_b, max(b, b_prev + FROST_RAISE_PERCENT)), 1)
+            override = "frost"
+            self.integral = max(self.integral, scale * self._lift(model, b) - (r - base) - kp * e_w)
+            self._clamp_integral(model, scale, r, base, u_lo, u_hi)
+        self.u = max(u_star, b) if override == "frost" else u_star
+        self.b = b
+        self.limits = (u_lo, u_hi)
+        if override == "none":
+            override = ("cold" if cold and u_c > wanted + 1e-9 else
+                        "low" if b <= low_b + 1e-9 and wanted < b else "high" if b >= high_b - 1e-9 and wanted > b
+                        else "none")
+        self.result = {"output_percent": b, "wanted_percent": round(wanted, 1), "override": override,
+                       "why": self._why(override, b, b_prev, y, goal, u_lo, cold_coil, frost_guard),
+                       "continuous_percent": round(u_star, 2), "limits": (round(low_b, 1), round(high_b, 1))}
+        return self.result
+
+    def _start(self, now: float, y: float, u_in: float | None, r: float, base: float, scale: float, kp: float,
+               u_lo: float, u_hi: float, model: CoilModel) -> dict[str, object]:
+        """Bumpless: from the output in force, the predictor settled on it, the integral matching it."""
+        low_b = max(OUTPUT_MIN_PERCENT, math.ceil(u_lo * 10 - 1e-9) / 10)
+        high_b = max(low_b, math.floor(u_hi * 10 + 1e-9) / 10)
+        u0 = round(clamp(u_in if u_in is not None else low_b, low_b, high_b), 1)
+        self.z_f = self.z_d = scale * self._lift(model, u0)
+        self.history = deque([(now, u0)])
+        self.y_f = y
+        e = r - y
+        e_w = COLD_WEIGHT * e if e > 0 else e
+        self.kp = kp
+        self.integral = scale * self._lift(model, u0) - (r - base) - kp * e_w
+        self._clamp_integral(model, scale, r, base, u_lo, u_hi)
+        self.u = self.b = u0
+        self.limits = (u_lo, u_hi)
+        self.started = True
+        self.result = {"output_percent": u0, "wanted_percent": u0, "override": "start",
+                       "why": f"Overtager fra HAC1 ved {_pct(u0)}", "continuous_percent": u0,
+                       "limits": (round(low_b, 1), round(high_b, 1))}
+        return self.result
+
+    def _clamp_integral(self, model: CoilModel, scale: float, r: float, base: float, u_lo: float,
+                        u_hi: float) -> None:
+        low = scale * self._lift(model, u_lo) - (r - base) - 1.0
+        high = scale * self._lift(model, u_hi) - (r - base) + 1.0
+        self.integral = clamp(self.integral, low, high)
+
+    @staticmethod
+    def _why(override: str, b: float, b_prev: float, y: float, goal: float, u_lo: float, cold_coil: bool,
+             frost_guard: bool) -> str:
+        where = f"luft {danish(y)} °C, mål {danish(goal)} °C"
+        if override == "frost":
+            return f"Frostsikring: luften er for kold, åbner til {_pct(b)}"
+        if override == "ceiling":
+            return f"Luften er over {danish(AIR_STEER_DOWN_C, 0)} °C: åbner ikke mere · {where}"
+        if override == "summer":
+            return f"Sommerspærre: åbner ikke mere · {where}"
+        if override == "cold":
+            return f"Luften er for kold: åbner hurtigere · {where}"
+        if override == "low" and frost_guard and u_lo >= FROST_GUARD_PERCENT:
+            return f"Frostføleren er kølig: mindst {_pct(u_lo)} åben · {where}"
+        if override == "low" and cold_coil and u_lo >= FROST_MIN_PERCENT:
+            return f"Frostsikring: mindst {_pct(u_lo)} åben · {where}"
+        if override == "low":
+            return f"Ventilen står på det mindste · {where}"
+        if override == "high":
+            return f"Ventilen står på det højeste · {where}"
+        if b > b_prev:
+            return f"Åbner lidt mere · {where}"
+        if b < b_prev:
+            return f"Lukker lidt · {where}"
+        return f"Holder ventilen · {where}"
+
+
+# ------------------------------------------------------------ the supervisor
+class ValveSupervisor:
+    """Decides whether the Shelly drives the valve, runs the law and keeps HAC1's shadow setpoint."""
+
+    def __init__(self) -> None:
+        self.law = ValveLaw()
+        self.state = STATE_HAC1
+        self.command: float | None = None
+        self.shadow: int | None = None
+        self.reason = "HAC1 styrer ventilen (valgt)"
+        self.handback_reason: str | None = None
+        self.handback_at: float | None = None
+        self.retry_at: float | None = None
+        self.started_at: float | None = None
+        self.start_output = 0.0
+        # Each takeover is a new session; the driver reports its counters per session.
+        self.session = 0
+        self.host = ""
+        self.faults: deque[float] = deque()
+        self.frost_hold_until: float | None = None
+        self.cold_hold_until: float | None = None
+        self.saves_seen: int | None = None
+        self.watchdog_s = SETTING_DEFAULTS["afterheat_shelly_watchdog_s"]
+        self.renew_s = SETTING_DEFAULTS["afterheat_shelly_renew_s"]
+        self.settings = ValveSettings()
+        # (wall time, old state, new state, reason) for the change log; drained by the runtime.
+        self.events: list[tuple[float, str, str, str]] = []
+        self.last_result: dict[str, object] = {}
+        self.status: dict[str, object] = self._status({}, None, None)
+
+    @property
+    def driving(self) -> bool:
+        return self.state in DRIVING_STATES
+
+    # ---------------------------------------------------------------- rules
+    def _blocker(self, inp: PilotInputs, s: ValveSettings, frost: float | None, clock: float) -> str | None:
+        """Rows 1-8: why the Shelly must not drive right now (HAC1 drives), or None."""
+        if s.actuator != "shelly" or not s.host or inp.mode != "pi":
+            return "HAC1 styrer ventilen (valgt)"
+        if not inp.afterheat_on or inp.target is None:
+            return "HAC1 styrer ventilen (eftervarmen er slukket)"
+        if inp.override:
+            return "HAC1 styrer ventilen (forsøg i gang)"
+        if inp.fans_stopped:
+            return "HAC1 styrer ventilen (anlægget er slukket)"
+        if inp.cool_boost:
+            return "Køl: HAC1 lukker ventilen"
+        if inp.free_cooling:
+            return "Frikøling: HAC1 styrer ventilen"
+        if not inp.master:
+            return "Pi er ikke master"
+        if not AfterheatPilot._fresh(inp.level, inp.level_age) or not AfterheatPilot._fresh(inp.t2ah, inp.t2ah_age):
+            return "Forældet måling"
+        if self.frost_hold_until is not None:
+            if clock >= self.frost_hold_until and frost is not None and frost >= s.coil_c + FROST_GUARD_K:
+                self.frost_hold_until = None
+            else:
+                return "Frostføleren er kold – HAC1 tager over"
+        if inp.frost_lock and frost is None:
+            return "Frostføleren svarer ikke"
+        if self.cold_hold_until is not None:
+            if clock >= self.cold_hold_until:
+                self.cold_hold_until = None
+            else:
+                return "For kold luft efter varmefladen"
+        return None
+
+    def _fault(self, link: dict, s: ValveSettings, clock: float, wall: float) -> str | None:
+        """Rows 9-11 and the relay check, judged on the driver's report for this session."""
+        if int(num(link.get("failures")) or 0) >= FAILED_PASSES:
+            return "Shellyen svarer ikke"
+        if link.get("host") not in (None, s.host):
+            return None  # the driver has not caught up with a new address yet
+        if link.get("session") == self.session:
+            errors = error_text(link.get("errors"))
+            if errors:
+                return f"Shellyen melder fejl: {errors}"
+            if int(num(link.get("mismatches")) or 0) >= MISMATCH_LIMIT:
+                return "Shellyen gør ikke, som den får besked på"
+            if s.relay_min_w > 0 and int(num(link.get("relay_low")) or 0) >= RELAY_LOW_LIMIT:
+                return "Relæet trækker ikke – HAC1 styrer"
+            if self.state == STATE_STARTING and int(num(link.get("ok_readbacks")) or 0) > 0:
+                self._set_state(STATE_SHELLY, "Shellyen styrer ventilen", wall)
+        if self.state == STATE_STARTING and self.started_at is not None and clock - self.started_at > START_TIMEOUT_S:
+            # One low readback is all a start gets in time (the next comes with the renewal).
+            if (s.relay_min_w > 0 and link.get("session") == self.session
+                    and (link.get("relay_ok") is False or int(num(link.get("relay_low")) or 0) >= 1)):
+                return "Relæet trækker ikke – HAC1 styrer"
+            return "Shellyen gør ikke, som den får besked på"
+        return None
+
+    @staticmethod
+    def _not_ready(link: dict, s: ValveSettings) -> str | None:
+        """Why the Shelly cannot take over yet (no count towards the latch), or None."""
+        if link.get("host") != s.host or link.get("online") is None:
+            return "Venter på svar fra Shellyen"
+        if link.get("online") is not True:
+            return "Shellyen svarer ikke"
+        errors = error_text(link.get("errors"))
+        if errors:
+            return f"Shellyen melder fejl: {errors}"
+        return None
+
+    # ---------------------------------------------------------- transitions
+    def _set_state(self, state: str, reason: str, wall: float | None = None) -> None:
+        if state != self.state:
+            self.events.append((wall if wall is not None else 0.0, self.state, state, reason))
+            del self.events[:-20]
+            self.state = state
+
+    def _handback(self, reason: str, clock: float, wall: float, fault: bool) -> None:
+        old = self.state
+        self.handback_reason, self.handback_at = reason, wall
+        self.command, self.shadow = None, None
+        self.law.reset()
+        if fault:
+            self.faults.append(clock)
+            while self.faults and clock - self.faults[0] > LATCH_WINDOW_S:
+                self.faults.popleft()
+            if len(self.faults) >= LATCH_FAULTS:
+                self.retry_at = None
+                self._set_state(STATE_LATCHED, f"{reason} · slået fra til næste gem", wall)
+            else:
+                self.retry_at = clock + FAULT_COOLDOWN_S
+                self._set_state(STATE_COOLDOWN, reason, wall)
+        else:
+            self.retry_at = None
+            self._set_state(STATE_HAC1, reason, wall)
+        LOG.warning("Afterheat valve: %s -> %s (%s)", old, self.state, reason)
+
+    def _start(self, inp: PilotInputs, s: ValveSettings, clock: float, wall: float) -> None:
+        self.law.reset()
+        self.started_at = clock
+        self.session += 1
+        self.host = s.host
+        self.shadow = None
+        self.start_output = 10.0 * float(int(num(inp.level) or 0))
+        self._set_state(STATE_STARTING, "Shellyen tager over", wall)
+        LOG.warning("Afterheat valve: the Shelly takes over from HAC1 level %s", inp.level)
+
+    # --------------------------------------------------------------- update
+    def update(self, inp: PilotInputs, cfg: dict, link: dict | None, model: CoilModel, *,
+               tolerance: dict | None = None, clock: float | None = None, saves: int = 0) -> dict[str, object]:
+        """One look: the state, the opening to send (``command``), HAC1's setpoint (``shadow``), the status."""
+        clock = inp.now if clock is None else clock
+        wall = inp.now
+        link = dict(link or {})
+        s = self.settings = ValveSettings.from_config(cfg)
+        tolerance = tolerance or {}
+        if self.saves_seen is None:
+            self.saves_seen = saves
+        elif saves != self.saves_seen:
+            self.saves_seen = saves
+            self.faults.clear()
+            if self.state == STATE_LATCHED:
+                self._set_state(STATE_HAC1, "Indstillingerne er gemt igen", wall)
+        fresh_air = AfterheatPilot._fresh(inp.t2ah, inp.t2ah_age)
+        raw = AfterheatPilot._raw(inp) if fresh_air else None
+        frost = num(inp.frost_sensor)
+        coil_warm = AfterheatPilot.coil_warm(inp)
+        # Rows 6 and 8 hold HAC1 for a while after their condition (refreshed while it lasts).
+        if frost is not None and frost <= s.coil_c:
+            self.frost_hold_until = clock + FROST_HOLD_S
+        if (inp.frost_lock and not coil_warm and raw is not None
+                and raw < float(inp.frost_floor) - COLD_AIR_BELOW_FLOOR_K):
+            self.cold_hold_until = clock + FROST_HOLD_S
+        block = self._blocker(inp, s, frost, clock)
+        if self.driving:
+            fault = self._fault(link, s, clock, wall)
+            if fault is not None:
+                self._handback(fault, clock, wall, fault=True)
+            elif block is not None:
+                self._handback(block, clock, wall, fault=False)
+            elif s.host != self.host:
+                self._handback("Shellyens adresse er ændret", clock, wall, fault=False)
+        if self.state == STATE_COOLDOWN and self.retry_at is not None and clock >= self.retry_at:
+            self.retry_at = None
+            self._set_state(STATE_HAC1, "Pausen er forbi", wall)
+        waiting = None
+        if self.state == STATE_HAC1 and block is None:
+            waiting = self._not_ready(link, s)
+            if waiting is None:
+                self._start(inp, s, clock, wall)
+        # The Shelly's own timer: shorter under the frost lock, renewed well inside it.
+        self.watchdog_s = min(s.watchdog_s, FROST_WATCHDOG_MAX_S) if inp.frost_lock else s.watchdog_s
+        self.renew_s = max(1, min(s.renew_s, self.watchdog_s // 3))
+        result = None
+        if self.driving:
+            try:
+                result = self._drive(inp, s, raw, coil_warm, frost, model, tolerance)
+            except Exception as error:  # noqa: BLE001 - a fault in the law hands back, never leaves the valve unsteered
+                LOG.exception("Afterheat valve law failed: %s", error)
+                self._handback("Fejl i ventilstyringen", clock, wall, fault=True)
+                result = None
+        if self.driving and result is not None:
+            self.command = float(result["output_percent"])
+            min_level = AfterheatPilot.frost_min_level(inp)
+            level = int(inp.level) if AfterheatPilot._fresh(inp.level, inp.level_age) else None
+            self.shadow = shadow_setpoint(level, self.command, raw, float(inp.target), inp.frost_lock,
+                                          float(inp.frost_floor), min_level, self.shadow)
+            self.reason = str(result.get("why") or "Pi'en styrer ventilen")
+        else:
+            self.command, self.shadow = None, None
+            self.reason = self._idle_reason(block, waiting, clock)
+        self.last_result = result or {}
+        self.status = self._status(link, inp, clock)
+        return self.status
+
+    def _drive(self, inp: PilotInputs, s: ValveSettings, raw: float | None, coil_warm: bool, frost: float | None,
+               model: CoilModel, tolerance: dict) -> dict[str, object]:
+        if raw is None:
+            raise ValueError("ingen frisk lufttemperatur")
+        no_raise = not inp.frost_lock and (
+            (num(inp.outdoor) is not None and float(inp.outdoor) >= SUMMER_OUTDOOR_C)
+            or (num(inp.extract) is not None and float(inp.extract) >= SUMMER_EXTRACT_C))
+        output = self.start_output if not self.law.started else self.law.b
+        result = self.law.update(
+            now=inp.now, air=raw, output=output, target=float(inp.target), fan=inp.fan_supply,
+            water=num(inp.water_flow), air_in=num(inp.before_heater), frost_lock=inp.frost_lock,
+            frost_floor=float(inp.frost_floor), gain=float(inp.gain), integral_minutes=float(inp.integral_minutes),
+            warm_bias_k=float(tolerance.get("warm_bias_k", WARM_BIAS_K)),
+            soft_floor_k=float(tolerance.get("soft_floor_k", SOFT_FLOOR_DEFAULT_K)),
+            hard_floor_k=float(tolerance.get("hard_floor_k", HARD_FLOOR_DEFAULT_K)),
+            min_percent=s.min_percent, max_percent=s.max_percent, coil_warm=coil_warm,
+            frost_guard=frost is not None and frost <= s.coil_c + FROST_GUARD_K, no_raise=no_raise, model=model)
+        output = num(result.get("output_percent"))
+        if output is None or not OUTPUT_MIN_PERCENT <= output <= 100.0:
+            raise ValueError(f"ugyldig åbning {result.get('output_percent')!r}")
+        return result
+
+    def _idle_reason(self, block: str | None, waiting: str | None, clock: float) -> str:
+        if self.state == STATE_LATCHED:
+            return f"Slået fra til næste gem: {self.handback_reason or 'for mange fejl'}"
+        if block is not None:
+            return block
+        if self.state == STATE_COOLDOWN and self.retry_at is not None:
+            left = max(1, math.ceil((self.retry_at - clock) / 60))
+            return f"{self.handback_reason} · HAC1 styrer {left} min endnu"
+        return waiting or "HAC1 styrer ventilen"
+
+    def retry_seconds(self, clock: float) -> int | None:
+        """Seconds until the Shelly may take over again (cooldown or a frost hold), None when not waiting."""
+        until = [t for t in (self.retry_at if self.state == STATE_COOLDOWN else None,
+                             self.frost_hold_until, self.cold_hold_until) if t is not None and t > clock]
+        if not until:
+            return None
+        return max(0, int(math.ceil(max(until) - clock)))
+
+    def model_percent(self, link: dict | None) -> float | None:
+        """The opening to teach the coil model while the Shelly drives it (None: HAC1's level)."""
+        return shelly_percent(dict(link or {}), self.driving, self.command)
+
+    def _status(self, link: dict, inp: PilotInputs | None, clock: float | None) -> dict[str, object]:
+        s = self.settings
+        hac1 = hac1_percent(inp.level, inp.level_age) if inp is not None else None
+        shelly = shelly_percent(link, self.driving, self.command)
+        result = self.last_result if self.driving else {}
+        limits = result.get("limits") if isinstance(result.get("limits"), tuple) else (None, None)
+        has_host = bool(link.get("host"))
+        last_ok = num(link.get("last_ok_age"))
+        return {
+            "afterheat_actuator": s.actuator,
+            "afterheat_valve_state": self.state,
+            "afterheat_valve_active": self.driving,
+            # The valve's real opening: the Shelly's while it drives (0.1 %), else HAC1's level x 10.
+            "afterheat_valve_percent": shelly if shelly is not None else hac1,
+            "afterheat_valve_wanted": result.get("wanted_percent"),
+            "afterheat_valve_command": self.command if self.driving else None,
+            "afterheat_valve_low_percent": limits[0],
+            "afterheat_valve_high_percent": limits[1],
+            "afterheat_valve_reason": self.reason,
+            "afterheat_valve_handback_reason": self.handback_reason,
+            "afterheat_valve_handback_at": self.handback_at,
+            "afterheat_valve_retry_seconds": self.retry_seconds(clock) if clock is not None else None,
+            "afterheat_valve_shadow_setpoint": self.shadow if self.driving else None,
+            "afterheat_valve_relay_ok": link.get("relay_ok") if has_host else None,
+            "afterheat_shelly_online": link.get("online") if has_host else None,
+            "afterheat_shelly_output": link.get("output") if has_host else None,
+            "afterheat_shelly_brightness": (round(num(link.get("brightness")), 1)
+                                            if has_host and num(link.get("brightness")) is not None else None),
+            "afterheat_shelly_temperature": num(link.get("temperature")) if has_host else None,
+            "afterheat_shelly_power_w": num(link.get("apower")) if has_host else None,
+            "afterheat_shelly_error": (link.get("error") or error_text(link.get("errors")) or None) if has_host else None,
+            "afterheat_shelly_last_ok_seconds": int(round(last_ok)) if has_host and last_ok is not None else None,
+            "afterheat_shelly_channel": link.get("channel") if has_host else None,
+            "afterheat_shelly_ble_state": (link.get("ble_state") if s.ble
+                                           else "Ikke slået til" if has_host else None),
+        }
+
+    def drain_events(self) -> list[tuple[float, str, str, str]]:
+        events, self.events = self.events, []
+        return events
+
+
+__all__ = ["ACTUATORS", "ACTUATOR_DEFAULT", "SETTING_DEFAULTS", "SETTING_KEYS", "ValveLaw", "ValveSettings",
+           "ValveSupervisor", "error_text", "hac1_percent", "shadow_setpoint", "shelly_percent"]

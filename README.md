@@ -69,7 +69,8 @@ To let weather humidity inform ventilation, also enable humidity smart control a
 - Raspberry Pi 2B or newer with Raspberry Pi OS Bookworm, Debian 12 or Ubuntu 22.04/24.04;
 - a Linux-supported USB-RS485 adapter (preferably galvanically isolated), bus settings `19200 8E1`;
 - optional DS18B20 1-Wire sensors on the Pi's GPIO4 (T2, afterheat water, loft);
-- optional power meter on the unit's supply (for example a Shelly) in Home Assistant.
+- optional power meter on the unit's supply (for example a Shelly) in Home Assistant;
+- optional (beta, off by default): a Shelly Dimmer 0/1-10V PM Gen3 and a changeover relay, so the Pi drives the afterheat valve steplessly (see [Stepless afterheat valve](#stepless-afterheat-valve-through-a-shelly-beta)).
 
 Turn off the ventilation unit and the adapter before changing RS485 wiring. Connect A to A and B to B, do not add termination blindly and never use an M-Bus adapter. The [Danish installation guide](docs/installation.da.md) has the full wiring notes.
 
@@ -163,6 +164,16 @@ Every setting is grouped into four clean tabs: daily comfort & winter dry-air pr
 ### Teknik & Styring (`Eftervarmens styring`, `Controller & Hardware`, `Diagnostik & Alarmer`)
 
 Dedicated technician workspace for afterheat regulator selection (MPC, simple MPC, PID, TPI, power) with 72h/168h step-scale analysis, frost lock, fan step calibration, live system tests, alarm history and diagnostic report downloads.
+
+### Stepless afterheat valve through a Shelly (beta)
+
+Under **Controller & Hardware → Ventilstyring med Shelly** the Pi can drive the afterheat valve itself, in 0.1 % steps, through a Shelly Dimmer 0/1-10V PM Gen3 whose output pulls a changeover relay. With the Shelly off the relay drops and HAC1 drives the valve exactly as before. It ships off (`afterheat_actuator: hac1`) and only works with Pi control of the afterheat.
+
+- The supply air is kept at the target without dips, and never above 30 °C.
+- HAC1 takes over by itself when the Shelly does not answer or obey, the relay does not pull (coil power under `afterheat_shelly_relay_min_w`, 0.8 W by default), readings are old, the frost sensor or the air after the coil is cold, cooling is on, the Pi is not master, or the Pi stops. If the Pi dies, the Shelly's own off-timer turns it off.
+- While the Shelly drives, HAC1 always holds a sensible setpoint near the Shelly's opening, so a takeover lands softly.
+- Optional Bluetooth reserve (`afterheat_shelly_ble`): when WiFi fails, the same call goes over Bluetooth. Setup is in the [Danish installation guide](docs/installation.da.md).
+- The valve opening is shown with one decimal in the WebUI and history, and `actual_afterheat_valve_percent` carries it to Home Assistant. Settings and state fields: [CONTROLLER_API.md](docs/CONTROLLER_API.md#afterheat-valve-through-a-shelly-beta-off-by-default).
 
 ### Ugeplan
 
@@ -271,6 +282,7 @@ Open **Opdateringer** in the WebUI.
 5. Data from Home Assistant is leased and expires; the Pi falls back to Local Auto.
 6. Fireplace mode prevents automatic bypass requests.
 7. Updates keep configuration and create rollback backups.
+8. The optional Shelly valve actuator always fails back to HAC1: any fault turns the Shelly off, and its own off-timer does so if the Pi dies.
 
 This software cannot make an altered HVAC installation risk-free. Check frost protection, afterheat, airflow and bypass on the actual installation after changes. If behaviour is unexpected, stop the Pi controller and restore the original HCP4.
 
