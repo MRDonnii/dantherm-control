@@ -175,6 +175,7 @@ State fields in `GET /api/controller/state`:
 | `afterheat_shelly_power_w` / `afterheat_shelly_temperature` | Relay coil power (W) and the Shelly's temperature (°C) |
 | `afterheat_shelly_channel` | `"wifi"`, `"bluetooth"` or `null`: the channel of the last good call |
 | `afterheat_shelly_ble_state` | Plain Danish state of the Bluetooth reserve |
+| `afterheat_shelly_resolution` | The opening's step on the Shelly (%): `0.1` (firmware 1.x), or `1` once the Shelly has refused decimals (firmware 2.x takes whole percent only; the valve then moves in whole percent, a new one only when the wish is 0.65 % away); `null` without a Shelly address |
 
 ## Master rule
 

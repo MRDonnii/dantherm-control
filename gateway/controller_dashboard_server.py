@@ -227,7 +227,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         "afterheat_valve_relay_ok", "afterheat_shelly_online", "afterheat_shelly_output",
         "afterheat_shelly_brightness", "afterheat_shelly_temperature", "afterheat_shelly_power_w",
         "afterheat_shelly_error", "afterheat_shelly_last_ok_seconds", "afterheat_shelly_channel",
-        "afterheat_shelly_ble_state", "actual_afterheat_valve_percent")
+        "afterheat_shelly_ble_state", "afterheat_shelly_resolution", "actual_afterheat_valve_percent")
 
     def afterheat_algorithm(self, now: float | None = None) -> dict:
         """The afterheat algorithm view: the decision now, the results per algorithm, what is learned (read-only)."""

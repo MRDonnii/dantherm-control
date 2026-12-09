@@ -10,8 +10,9 @@ from urllib.error import HTTPError, URLError
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "gateway"))
 
-from shelly_valve import (HOST_ERROR, READBACK_AFTER_S, WISH_STALE_S, ShellyError, ShellyRpc,  # noqa: E402
-                          ShellyValveDriver, ValveLink, clean_host, clean_mac, parse_status)
+from shelly_valve import (HOST_ERROR, READBACK_AFTER_S, RETRY_S, WISH_STALE_S, ShellyError,  # noqa: E402
+                          ShellyRefused, ShellyRpc, ShellyValveDriver, ValveLink, clean_host, clean_mac,
+                          light_set_on, parse_status, round_whole)
 
 HOST = "192.168.1.50"
 STATUS = {"id": 0, "output": True, "brightness": 25.0, "timer_started_at": 1796838825.39, "timer_duration": 300.0,
@@ -37,6 +38,20 @@ class FakeOpener:
         if isinstance(answer, Exception):
             raise answer
         return FakeResponse(answer if isinstance(answer, bytes) else json.dumps(answer).encode())
+
+
+# Firmware 2.2.0 (live 2026-12-09) refuses a decimal opening.
+REFUSED_103 = {"code": -103, "message": "Invalid argument 'brightness': should be a valid integer!"}
+MAC = "AA:BB:CC:DD:EE:FF"
+
+
+def http_refusal(body):
+    """An RPC error over HTTP GET: an error status with the JSON error as the body."""
+    return HTTPError("u", 500, "Internal Server Error", {}, io.BytesIO(json.dumps(body).encode()))
+
+
+def brightness_sent(opener):
+    return [url.split("brightness=")[1].split("&")[0] for url, _t in opener.urls]
 
 
 class RpcTests(unittest.TestCase):
@@ -87,6 +102,61 @@ class RpcTests(unittest.TestCase):
                        b"not json", b"[1, 2]", {"code": -103, "message": "Bad id"}):
             with self.subTest(answer=answer), self.assertRaises(ShellyError):
                 ShellyRpc(HOST, opener=FakeOpener([answer])).status()
+
+    def test_whole_percent_firmware_is_retried_at_once_and_remembered(self):
+        for refusal in (http_refusal(REFUSED_103), REFUSED_103, {"id": 1, "src": "shelly", "error": REFUSED_103}):
+            with self.subTest(refusal=refusal):
+                opener = FakeOpener([refusal, b"null", b"null", b"null", b"null"])
+                rpc = ShellyRpc(HOST, opener=opener)
+                self.assertFalse(rpc.whole_percent)
+                self.assertEqual(rpc.set_on(14.6, 90), {})  # refused, then sent again at once as 15
+                self.assertTrue(rpc.whole_percent)
+                rpc.set_on(14.4, 90)   # whole percent at once from now on (rounded half up)
+                rpc.set_on(14.5, 90)
+                rpc.set_on(1.0, 90)    # never 0 (that would turn the Shelly off)
+                self.assertEqual(brightness_sent(opener), ["14.6", "15", "14", "15", "1"])
+
+    def test_firmware_1x_keeps_tenths(self):
+        opener = FakeOpener([b"null", b"null", b"null"])
+        rpc = ShellyRpc(HOST, opener=opener)
+        for value in (14.6, 14.64, 15.0):
+            rpc.set_on(value, 90)
+        self.assertEqual(brightness_sent(opener), ["14.6", "14.6", "15.0"])
+        self.assertFalse(rpc.whole_percent)
+
+    def test_other_refusals_are_not_retried(self):
+        for body in ({"code": -105, "message": "Argument 'id', value 0 not found!"},
+                     {"code": -103, "message": "Invalid argument 'toggle_after'"},
+                     {"code": -103, "message": "Invalid argument 'toggle_after': should be a valid integer!"},
+                     {"code": -103, "message": "Invalid argument 'id': should be a valid integer!"}):
+            with self.subTest(body=body):
+                opener = FakeOpener([http_refusal(body)])
+                rpc = ShellyRpc(HOST, opener=opener)
+                with self.assertRaises(ShellyRefused) as caught:
+                    rpc.set_on(14.6, 90)
+                self.assertEqual(caught.exception.code, body["code"])
+                self.assertIn("Shellyen afviste kaldet", str(caught.exception))
+                self.assertEqual((len(opener.urls), rpc.whole_percent), (1, False))
+        # Refused in whole percent too: one retry only, and the refusal is raised.
+        opener = FakeOpener([http_refusal(REFUSED_103), http_refusal(REFUSED_103)])
+        rpc = ShellyRpc(HOST, opener=opener)
+        with self.assertRaises(ShellyRefused):
+            rpc.set_on(14.6, 90)
+        self.assertEqual(brightness_sent(opener), ["14.6", "15"])
+        # An HTTP error without an RPC body stays a plain error.
+        with self.assertRaises(ShellyError) as caught:
+            ShellyRpc(HOST, opener=FakeOpener([HTTPError("u", 500, "x", {}, None)])).set_off()
+        self.assertNotIsInstance(caught.exception, ShellyRefused)
+
+    def test_whole_percent_rounds_half_up_and_never_to_0(self):
+        for value, whole in ((0.4, 1), (0.5, 1), (1.0, 1), (1.49, 1), (1.5, 2), (14.5, 15), (14.45, 14),
+                             (99.6, 100), (100.4, 100)):
+            with self.subTest(value=value):
+                self.assertEqual(round_whole(value), whole)
+        rpc = ShellyRpc(HOST, opener=FakeOpener([]))
+        rpc.whole_percent = True
+        with self.assertRaises(ValueError):
+            rpc.set_on(0.4, 90)  # refused before any call, as with tenths
 
     def test_status_without_values(self):
         self.assertEqual(parse_status({"output": "yes", "errors": ["overtemp"]}),
@@ -163,6 +233,25 @@ class FakeShelly:
 
     def close(self):
         self.closed = True
+
+
+class Firmware2Shelly(FakeShelly):
+    """Firmware 2.x: a decimal opening is refused with -103 (the transport sends it again in whole
+    percent through the shared light_set_on); ``refuse_all``: every opening is refused."""
+
+    def __init__(self, channel="wifi"):
+        super().__init__(channel)
+        self.whole_percent = False
+        self.refuse_all = False
+
+    def set_on(self, brightness, toggle_after):
+        return light_set_on(self, self._send_on, brightness, toggle_after)
+
+    def _send_on(self, value, seconds):
+        if self.refuse_all or not isinstance(value, int):
+            self.calls.append(("refused", value, seconds))
+            raise ShellyRefused(REFUSED_103["code"], REFUSED_103["message"])
+        return FakeShelly.set_on(self, value, seconds)
 
 
 class DriverTests(unittest.TestCase):
@@ -444,6 +533,120 @@ class DriverTests(unittest.TestCase):
     def test_refused_opening_in_the_wish_means_off(self):
         self.link.want(0.0, host=HOST)
         self.assertIsNone(self.link.desired().percent)
+        self.link.want(0.4, host=HOST)  # never rounded up to an 'on'
+        self.assertIsNone(self.link.desired().percent)
+
+    def test_firmware_1x_keeps_tenths(self):
+        self.want(14.6)
+        self.driver.run_pass()
+        status = self.tick(percent=14.6)
+        self.assertEqual((self.wifi().calls[-1], status["sent"], status["resolution"]), (("on", 14.6, 90), 14.6, 0.1))
+        self.tick(percent=14.9)
+        self.assertEqual(self.wifi().calls[-1], ("on", 14.9, 90))
+
+    def test_other_rpc_errors_still_count_as_failed(self):
+        self.want(15.0)
+        self.driver.run_pass()
+        self.wifi().set_on = lambda *_a: (_ for _ in ()).throw(ShellyRefused(-105, "Argument 'id' not found"))
+        status = self.tick(percent=15.0)
+        self.assertEqual((status["failures"], status["online"], status["mismatches"]), (1, False, 0))
+
+
+class WholePercentDriverTests(unittest.TestCase):
+    """A Shelly on firmware 2.x (whole percent only) behind the driver."""
+
+    def setUp(self):
+        self.clock = Clock()
+        self.link = ValveLink(clock=self.clock)
+        self.shellies = {}
+
+        def factory(host, ble_mac):
+            made = [Firmware2Shelly("wifi")] + ([Firmware2Shelly("bluetooth")] if ble_mac else [])
+            self.shellies[host] = made
+            return made
+        self.driver = ShellyValveDriver(self.link, transport_factory=factory, clock=self.clock)
+
+    def want(self, percent, **kw):
+        self.link.want(percent, **{"host": HOST, "watchdog_s": 90, "renew_s": 20, "session": 1, **kw})
+
+    def tick(self, seconds=1.0, percent=None, **kw):
+        self.clock.now += seconds
+        self.want(percent, **kw)
+        self.driver.run_pass()
+        return self.link.status()
+
+    def start(self, percent=14.6, **kw):
+        self.want(percent, **kw)
+        self.driver.run_pass()  # transports made
+        return self.tick(percent=percent, **kw)
+
+    def sets(self, shelly=None):
+        return [call for call in (shelly or self.shellies[HOST][0]).calls if call[0] in ("on", "refused")]
+
+    def test_103_is_sent_again_at_once_in_whole_percent(self):
+        status = self.start(14.6)
+        self.assertEqual(self.sets(), [("refused", 14.6, 90), ("on", 15, 90)])
+        # What went out is what the driver remembers; a -103 is no failure and no "svarer ikke".
+        self.assertEqual((status["is_on"], status["sent"], status["resolution"]), (True, 15.0, 1))
+        self.assertEqual((status["online"], status["failures"], status["error"], status["mismatches"]),
+                         (True, 0, None, 0))
+        # The Shelly reads back 14 for 14 (here 15 for 15): a good readback.
+        status = self.tick(seconds=READBACK_AFTER_S, percent=14.6)
+        self.assertEqual((status["brightness"], status["ok_readbacks"], status["mismatches"]), (15.0, 1, 0))
+
+    def test_whole_percent_is_sticky_on_every_channel(self):
+        self.start(14.6, ble_mac=MAC)
+        wifi, ble = self.shellies[HOST]
+        self.assertTrue(ble.whole_percent)  # the same Shelly: Bluetooth sends whole percent too
+        self.tick(seconds=READBACK_AFTER_S, percent=14.6, ble_mac=MAC)
+        self.tick(percent=13.8, ble_mac=MAC)
+        self.tick(seconds=20, percent=13.8, ble_mac=MAC)  # the renewal
+        self.assertEqual(self.sets(wifi)[2:], [("on", 14, 90), ("on", 14, 90)])
+        wifi.fail = True
+        status = self.tick(seconds=20, percent=13.2, ble_mac=MAC)
+        self.assertEqual((self.sets(ble), status["channel"], status["sent"]), ([("on", 13, 90)], "bluetooth", 13.0))
+        self.assertEqual(sum(1 for call in self.sets(wifi) if call[0] == "refused"), 1)
+
+    def test_no_flapping_for_a_wish_around_x5(self):
+        self.start(14.6)
+        hover = [14.5, 14.36, 14.64, 14.4, 14.6, 14.45, 14.55, 14.37, 14.63] * 4
+        for i, wish in enumerate(hover):
+            status = self.tick(seconds=READBACK_AFTER_S if i == 0 else 2.0, percent=wish)
+        self.assertEqual({call[1] for call in self.sets()[1:]}, {15})
+        self.assertEqual((status["sent"], status["mismatches"]), (15.0, 0))
+        status = self.tick(percent=14.3)  # 0.7 % away: the next whole percent
+        self.assertEqual((self.sets()[-1], status["sent"]), (("on", 14, 90), 14.0))
+        count = len(self.sets())
+        for wish in hover:
+            self.tick(seconds=2.0, percent=wish)
+        self.assertEqual({call[1] for call in self.sets()[count:]}, {14})  # renewals only, at 14
+
+    def test_a_103_that_stays_is_an_answer_that_does_not_obey(self):
+        self.start(14.6, ble_mac=MAC)
+        self.tick(seconds=READBACK_AFTER_S, percent=14.6, ble_mac=MAC)
+        wifi, ble = self.shellies[HOST]
+        wifi.refuse_all = True
+        status = self.tick(seconds=20, percent=14.6, ble_mac=MAC)  # the renewal is refused
+        self.assertEqual((status["online"], status["failures"], status["mismatches"]), (True, 0, 1))
+        self.assertIn("Shellyen afviste kaldet", status["error"])
+        self.assertEqual(self.sets(ble), [])  # an answer: Bluetooth is not asked the same
+        calls = len(wifi.calls)
+        self.tick(percent=14.6, ble_mac=MAC)
+        self.assertEqual(len(wifi.calls), calls)  # waits RETRY_S before asking again
+        status = self.tick(seconds=RETRY_S, percent=14.6, ble_mac=MAC)
+        self.assertEqual((status["failures"], status["mismatches"]), (0, 2))  # the supervisor hands back
+        wifi.refuse_all = False
+        status = self.tick(seconds=RETRY_S, percent=14.6, ble_mac=MAC)
+        self.assertEqual((status["error"], status["sent"]), (None, 15.0))
+
+    def test_a_new_address_starts_in_tenths_again(self):
+        self.start(14.6)
+        self.assertEqual(self.link.status()["resolution"], 1)
+        self.want(14.6, host="192.168.1.51")
+        self.driver.run_pass()  # the old one off, new transports
+        status = self.tick(percent=14.6, host="192.168.1.51")
+        self.assertEqual(self.sets(self.shellies["192.168.1.51"][0]), [("refused", 14.6, 90), ("on", 15, 90)])
+        self.assertEqual(status["resolution"], 1)
 
 
 if __name__ == "__main__":

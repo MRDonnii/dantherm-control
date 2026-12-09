@@ -1,4 +1,4 @@
-"""The Shelly 0-10 V dimmer that drives the afterheat valve: client, shared link and driver thread (1.14.0-beta.8).
+"""The Shelly 0-10 V dimmer that drives the afterheat valve: client, shared link and driver thread (1.14.0-beta.10).
 
 * ``ShellyRpc``: the Shelly's HTTP RPC (Light.Set / Light.GetStatus, id 0). Every call has a short
   timeout and raises ``ShellyError`` on any transport, JSON or RPC error.
@@ -15,6 +15,14 @@ transport has ``channel`` ("wifi" or "bluetooth"), ``set_on(brightness, toggle_a
 ``set_off()`` and ``status()`` (the dict ``parse_status`` returns) and raises ``ShellyError``; an
 optional ``close()`` is called when it is replaced. Every call tries the transports in order and
 moves to the next only when one fails, so WiFi is always first and Bluetooth only a reserve.
+
+Whole percent (1.14.0-beta.10): firmware 1.x takes the opening in 0.1 %, firmware 2.x (2.2.0) only
+in whole percent (Light.Set with 14.6 is refused with -103 "Invalid argument 'brightness': should
+be a valid integer!"). Both transports set the opening through ``light_set_on``: a decimal refused
+like that marks the transport ``whole_percent`` and the same call is sent again at once in whole
+percent (rounded half up, never under 1). The driver then sends whole percent on every channel,
+holds the one in force until the wish is WHOLE_HYSTERESIS away from it, and reports
+``resolution`` (0.1 or 1). A -103 is an answer, never "Shellyen svarer ikke".
 """
 from __future__ import annotations
 
@@ -41,6 +49,11 @@ WISH_STALE_S = 15.0          # a wish not renewed this long turns the Shelly off
 STOP_JOIN_S = RPC_TIMEOUT_S + BLE_CALL_BUDGET_S + 0.5  # a call in flight (WiFi, then Bluetooth) ends first
 STOP_DEADLINE_S = 10.0       # stop() as a whole: the gateway restores HAC1 after it, inside its hard-exit time
 BRIGHTNESS_TOLERANCE = 0.3   # read back further from the sent opening than this: it did not obey
+# Whole percent only: a new opening when the wish is this far from the one in force. A turn back then
+# needs the wish to move 2 x 0.65 - 1 = 0.3 %, as in 0.1 % (0.3 % hysteresis): a wish wandering
+# +-0.15 % around x.5 never flips the valve between two neighbours.
+WHOLE_HYSTERESIS = 0.65
+INVALID_ARGUMENT = -103      # the Shelly's RPC error for an argument it does not take
 PASS_WARN_S = 7.0
 WATCHDOG_RANGE_S = (5, 3600)
 
@@ -52,6 +65,48 @@ _MAC = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
 
 class ShellyError(Exception):
     """A Shelly call failed (no answer, an odd answer or an error from the Shelly); the text is plain Danish."""
+
+
+class ShellyRefused(ShellyError):
+    """The Shelly answered, with an RPC error (``code``, ``detail``: its own message)."""
+
+    def __init__(self, code: object, message: object) -> None:
+        self.code = code if isinstance(code, int) and not isinstance(code, bool) else None
+        self.detail = "" if message is None else str(message)
+        super().__init__(f"Shellyen afviste kaldet: {self.detail}")
+
+
+def rpc_refusal(data: object) -> ShellyRefused | None:
+    """The RPC error in an answer ({"code", "message"} or a frame's {"error": {...}}), else None."""
+    if not isinstance(data, dict):
+        return None
+    if "code" in data and "message" in data and len(data) <= 3:
+        return ShellyRefused(data.get("code"), data.get("message"))
+    error = data.get("error")
+    if isinstance(error, dict) and "code" in error:
+        return ShellyRefused(error.get("code"), error.get("message"))
+    return None
+
+
+def is_answer(error: BaseException) -> bool:
+    """A refusal that proves the Shelly is there: -103 (an argument it does not take). The driver
+    never counts it as "Shellyen svarer ikke"; other RPC errors count as failed calls as before."""
+    return isinstance(error, ShellyRefused) and error.code == INVALID_ARGUMENT
+
+
+_NAMED_ARGUMENT = re.compile(r"argument\s+['\"]([^'\"]+)['\"]")
+
+
+def wants_whole_percent(error: BaseException) -> bool:
+    """The Shelly refused a decimal opening (firmware 2.x takes whole percent only): a -103 about
+    'brightness', or about an integer without naming another argument (toggle_after, id, ...)."""
+    if not is_answer(error):
+        return False
+    text = error.detail.lower()
+    named = _NAMED_ARGUMENT.findall(text)
+    if named:
+        return "brightness" in named
+    return "brightness" in text or ("integer" in text and "toggle_after" not in text)
 
 
 def clean_host(value: object) -> str:
@@ -108,6 +163,37 @@ def check_brightness(brightness: object) -> float:
     return round(value, 1)
 
 
+def round_whole(percent: float) -> int:
+    """The opening in whole percent: rounded half up, 1..100 (an 'on' never becomes 0 = off)."""
+    return int(min(100, max(1, math.floor(float(percent) + 0.5 + 1e-9))))
+
+
+def check_watchdog(toggle_after: object) -> int:
+    seconds = int(toggle_after)
+    if not WATCHDOG_RANGE_S[0] <= seconds <= WATCHDOG_RANGE_S[1]:
+        raise ValueError(f"Sikkerhedstiden skal være {WATCHDOG_RANGE_S[0]}..{WATCHDOG_RANGE_S[1]} s")
+    return seconds
+
+
+def light_set_on(transport: object, send, brightness: float, toggle_after: int) -> dict:
+    """Light.Set on through ``send(brightness, seconds)`` (the transport's own call), shared by WiFi
+    and Bluetooth: 0.1 % (a float), or whole percent (an int) once the transport is ``whole_percent``.
+    A decimal refused as not whole marks the transport and is sent again at once in whole percent."""
+    value = check_brightness(brightness)
+    seconds = check_watchdog(toggle_after)
+    if getattr(transport, "whole_percent", False) is True:
+        return send(round_whole(value), seconds)
+    try:
+        return send(value, seconds)
+    except ShellyRefused as error:
+        if not wants_whole_percent(error):
+            raise
+        transport.whole_percent = True
+        LOG.warning("Shelly %s: the firmware takes whole percent only (%s); %.1f %% is sent as %d %%",
+                    getattr(transport, "channel", "?"), error.detail, value, round_whole(value))
+        return send(round_whole(value), seconds)
+
+
 def parse_status(data: object) -> dict[str, object]:
     """Light.GetStatus (or a Bluetooth transport's answer) as {output, brightness, timer_duration,
     temperature, apower, errors}; a missing value is None (errors: a list of words)."""
@@ -134,6 +220,7 @@ class ShellyRpc:
         self.host = host
         self.timeout = timeout
         self.opener = opener if opener is not None else build_opener(ProxyHandler({}))
+        self.whole_percent = False  # the firmware takes whole percent only (learnt from a -103)
 
     def _get(self, method: str, query: str, need_dict: bool = True) -> dict:
         """One RPC. ``need_dict`` False (Light.Set): the Shelly answers ``null`` on success, so any
@@ -143,6 +230,9 @@ class ShellyRpc:
             with self.opener.open(url, timeout=self.timeout) as response:
                 body = response.read(65536)
         except HTTPError as error:
+            refused = rpc_refusal(self._error_body(error))  # an RPC error comes with an HTTP error status
+            if refused is not None:
+                raise refused from error
             raise ShellyError(f"Shellyen svarede med fejl {error.code}") from error
         except (SocketTimeout, TimeoutError) as error:
             raise ShellyError("Shellyen svarer ikke (for længe om at svare)") from error
@@ -154,20 +244,28 @@ class ShellyRpc:
             data = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, ValueError) as error:
             raise ShellyError("Uventet svar fra Shellyen") from error
-        if isinstance(data, dict) and "code" in data and "message" in data and len(data) <= 3:
-            raise ShellyError(f"Shellyen afviste kaldet: {data.get('message')}")
+        refused = rpc_refusal(data)
+        if refused is not None:
+            raise refused
         if not isinstance(data, dict):
             if need_dict:
                 raise ShellyError("Uventet svar fra Shellyen")
             return {}
         return data
 
+    @staticmethod
+    def _error_body(error: HTTPError) -> object:
+        try:
+            return json.loads(error.read(65536).decode("utf-8"))
+        except Exception:  # noqa: BLE001 - no body, or not JSON: only the status is known
+            return None
+
     def set_on(self, brightness: float, toggle_after: int) -> dict:
-        value = check_brightness(brightness)
-        seconds = int(toggle_after)
-        if not WATCHDOG_RANGE_S[0] <= seconds <= WATCHDOG_RANGE_S[1]:
-            raise ValueError(f"Sikkerhedstiden skal være {WATCHDOG_RANGE_S[0]}..{WATCHDOG_RANGE_S[1]} s")
-        return self._get("Light.Set", f"id=0&on=true&brightness={value:.1f}&toggle_after={seconds}", need_dict=False)
+        return light_set_on(self, self._send_on, brightness, toggle_after)
+
+    def _send_on(self, value: float | int, seconds: int) -> dict:
+        number = str(value) if isinstance(value, int) else f"{value:.1f}"
+        return self._get("Light.Set", f"id=0&on=true&brightness={number}&toggle_after={seconds}", need_dict=False)
 
     def set_off(self) -> dict:
         return self._get("Light.Set", "id=0&on=false", need_dict=False)
@@ -215,6 +313,7 @@ class ValveLink:
         "errors": [], "is_on": None, "sent": None, "sent_watchdog": None, "readback_after_set": False,
         "session": None, "ok_readbacks": 0, "mismatches": 0, "relay_low": 0, "relay_ok": None,
         "ble_state": None, "ok_at": None, "readback_at": None, "sent_at": None, "pass_seconds": None,
+        "resolution": None,
     }
 
     def __init__(self, clock=time.monotonic) -> None:
@@ -290,6 +389,8 @@ class ShellyValveDriver:
         self.sent_watchdog: int | None = None
         self.readback_after_set = False
         self.need_set = True
+        self.whole = False  # the Shelly takes whole percent only (its firmware; learnt from a -103)
+        self.refused: str | None = None  # the last call was refused with -103 (an answer, not a failure)
         self.polled_at: float | None = None
         self.off_tried_at: float | None = None
         self.ok_readbacks = self.mismatches = self.relay_low = 0
@@ -381,8 +482,10 @@ class ShellyValveDriver:
 
     def _call_locked(self, op: str, *args, deadline: float | None = None) -> tuple[bool, object]:
         """``_call`` with call_lock held; with a ``deadline`` (monotonic) a transport whose own time
-        limit no longer fits is skipped."""
+        limit no longer fits is skipped. A -103 is the Shelly's answer: no failure, no next transport
+        (the same Shelly would refuse it there too); ``refused`` says so to the caller."""
         errors = []
+        self.refused = None
         for transport in self.transports:
             channel = getattr(transport, "channel", "wifi")
             if deadline is not None:
@@ -394,6 +497,11 @@ class ShellyValveDriver:
             try:
                 result = getattr(transport, op)(*args)
             except ShellyError as error:
+                self._sync_whole()
+                if is_answer(error):
+                    self.refused = str(error)
+                    self.last_ble = "used" if channel == "bluetooth" else None
+                    break
                 errors.append(str(error))
                 if channel == "bluetooth":
                     self.last_ble = "failed"
@@ -404,11 +512,17 @@ class ShellyValveDriver:
                 if channel == "bluetooth":
                     self.last_ble = "failed"
                 continue
+            self._sync_whole()
             # WiFi answering again ends "Bluetooth bruges"; the reserve is ready once more.
             self.last_ble = "used" if channel == "bluetooth" else None
             self.failures, self.retry_at = 0, None
             self.link.report(online=True, failures=0, error=None, channel=channel, ok_at=self.clock())
             return True, result
+        if self.refused is not None:
+            # It answered: online, no "svarer ikke"; a refused set counts as not obeying (_pass_on).
+            self.failures, self.retry_at = 0, self.clock() + RETRY_S
+            self.link.report(online=True, failures=0, error=self.refused, channel=channel, ok_at=self.clock())
+            return False, None
         self.failures += 1
         self.retry_at = self.clock() + RETRY_S
         text = errors[0] if errors else "Shellyen svarer ikke"
@@ -416,6 +530,28 @@ class ShellyValveDriver:
             text = f"{errors[0]} (Bluetooth: {errors[-1]})"
         self.link.report(online=False, failures=self.failures, error=text)
         return False, None
+
+    def _sync_whole(self) -> None:
+        """Whole percent belongs to the Shelly (its firmware), not to a channel: once one transport has
+        learnt it, the driver and every transport use it, until the address changes."""
+        if not self.whole and any(getattr(t, "whole_percent", False) is True for t in self.transports):
+            self.whole = True
+            LOG.warning("Shelly valve: the Shelly takes whole percent only; the valve is set in 1 % steps")
+        if self.whole:
+            for transport in self.transports:
+                if getattr(transport, "whole_percent", None) is False:
+                    transport.whole_percent = True
+
+    def _target(self, percent: float) -> float:
+        """The opening to send for the wish: the wish itself (0.1 %), or in whole percent the nearest
+        one, while the one in force is kept until the wish is WHOLE_HYSTERESIS away (no flapping
+        between two neighbours for a wish near x.5)."""
+        if not self.whole:
+            return percent
+        sent = self.sent
+        if sent is not None and float(sent).is_integer() and abs(percent - sent) < WHOLE_HYSTERESIS - 1e-9:
+            return float(sent)
+        return float(round_whole(percent))
 
     def _ble_state(self) -> str | None:
         if not self.key or not self.key[1]:
@@ -436,7 +572,7 @@ class ShellyValveDriver:
         self.link.report(is_on=self.on, sent=self.sent, sent_at=self.sent_at, sent_watchdog=self.sent_watchdog,
                          readback_after_set=self.readback_after_set, session=self.session,
                          ok_readbacks=self.ok_readbacks, mismatches=self.mismatches, relay_low=self.relay_low,
-                         relay_ok=self.relay_ok, ble_state=self._ble_state())
+                         relay_ok=self.relay_ok, ble_state=self._ble_state(), resolution=1 if self.whole else 0.1)
 
     def _read(self, now: float) -> dict | None:
         ok, status = self._call("status")
@@ -506,12 +642,18 @@ class ShellyValveDriver:
             if status is not None:
                 self._classify(status, wish)
             return
-        if self.need_set or self.sent != wish.percent or renew:
-            ok, _ = self._call("set_on", wish.percent, wish.watchdog_s)
+        target = self._target(wish.percent)
+        if self.need_set or self.sent != target or renew:
+            ok, _ = self._call("set_on", target, wish.watchdog_s)
             if ok:
-                self.on, self.sent, self.sent_at, self.sent_watchdog = True, wish.percent, now, wish.watchdog_s
+                # What went out: whole percent also when this very call learnt it (light_set_on).
+                sent = float(round_whole(target)) if self.whole else target
+                self.on, self.sent, self.sent_at, self.sent_watchdog = True, sent, now, wish.watchdog_s
                 self.readback_after_set, self.need_set = False, False
-            elif self.on is not True:
+                return
+            if self.refused is not None:
+                self.mismatches += 1  # it answered, but will not do it: the supervisor hands back
+            if self.on is not True:
                 # The set may have reached the Shelly even though its answer was lost: it could be
                 # on now, so an off is always sent before the driver believes it off again.
                 self.on = None
@@ -543,5 +685,6 @@ class ShellyValveDriver:
             self.mismatches += 1
 
 
-__all__ = ["HOST_ERROR", "MAC_ERROR", "ShellyError", "ShellyRpc", "ShellyValveDriver", "ValveLink", "ValveWish",
-           "check_brightness", "clean_host", "clean_mac", "default_transports", "parse_status"]
+__all__ = ["HOST_ERROR", "MAC_ERROR", "ShellyError", "ShellyRefused", "ShellyRpc", "ShellyValveDriver", "ValveLink",
+           "ValveWish", "check_brightness", "check_watchdog", "clean_host", "clean_mac", "default_transports",
+           "is_answer", "light_set_on", "parse_status", "round_whole", "rpc_refusal", "wants_whole_percent"]

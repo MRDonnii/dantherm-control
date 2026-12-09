@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.14.0-beta.10
+- **Shelly med ny firmware:** Shellyen til eftervarmeventilen blev opdateret fra firmware 1.2.99 til 2.2.0, og den tager kun imod hele procent. Pi'en sendte åbningen med én decimal (fx 14,6 %), så Shellyen afviste hver eneste besked, og HAC1 tog ventilen tilbage ("Shellyen svarer ikke" og til sidst "Slået fra til næste gem"). Nu sender Pi'en samme besked igen med det samme i hele procent, når Shellyen siger nej til decimaler, og husker det. Det gælder både over WiFi og Bluetooth.
+- **Begge slags firmware virker:** Med firmware 1.x stilles ventilen stadig i 0,1 %. Med 2.x stilles den i hele procent (det nærmeste hele tal og aldrig under 1 %), og den skifter først til en ny hel procent, når styringen ønsker mindst 0,65 % fra den nuværende, så ventilen ikke hopper frem og tilbage mellem to tal.
+- **Afvisning er ikke "svarer ikke":** Når Shellyen afviser en besked, har den jo svaret. Det tæller nu som, at den ikke gør som den får besked på, og ikke som en forbindelsesfejl.
+- **Kan ses i status:** Det nye statusfelt `afterheat_shelly_resolution` er `0.1` eller `1` (hele procent).
+
 ## 1.14.0-beta.9
 - **Blødere overtagelse af eftervarmeventilen:** Når Shellyen overtager ventilen fra HAC1, starter den nu ved den åbning, som Pi'ens indlærte model regner ud passer til målet, i stedet for HAC1's trin lige nu. HAC1's trin svinger mellem 0, 10 og 20 % og kan løbe op, når HAC1 ikke selv styrer ventilen (første overtagelse startede ved 40 %, og luften efter fladen steg til 27 °C). Er modellen ikke god nok endnu, bruges HAC1's gennemsnit de sidste 10 minutter, hvor HAC1 selv styrede ventilen efter målet (ikke under Køl, frikøling eller et forsøg), og ellers HAC1's trin som før. Frostsikringens mindste åbning og sommerspærren gælder stadig fra start.
 - **Kan ses i status:** Begrundelsen viser, hvor starten kom fra (fx "Overtager fra HAC1 ved 12,4 % (beregnet)"), og det nye statusfelt `afterheat_valve_start_source` er `model`, `hac1_avg` eller `hac1_level`.

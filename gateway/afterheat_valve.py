@@ -1,4 +1,4 @@
-"""The afterheat valve driven steplessly by the Pi through a Shelly 0-10 V dimmer (1.14.0-beta.8).
+"""The afterheat valve driven steplessly by the Pi through a Shelly 0-10 V dimmer (1.14.0-beta.8, beta.10).
 
 A changeover relay on the Shelly's switched output decides who drives the valve: Shelly off,
 HAC1's own 0-10 V; Shelly on, the Shelly's. This module is pure logic (no I/O):
@@ -7,6 +7,9 @@ HAC1's own 0-10 V; Shelly on, the Shelly's. This module is pure logic (no I/O):
   feed-forward, fan/water gain schedule and lift linearisation, slew limits, anti-windup and
   a 0.1 % output with 0.3 % hysteresis. It never sends 0 (that turns the Shelly off). A takeover
   starts from the model's steady opening, else HAC1's mean opening while it drove (1.14.0-beta.9).
+  With a Shelly firmware that takes whole percent only (the driver reports ``resolution`` 1) the
+  output is whole percent, rounded half up, with 0.65 % hysteresis (1.14.0-beta.10): the output in
+  force is then exactly what the Shelly has, so the predictor sees the real opening.
 * ``ValveSupervisor``: when the Shelly may drive and when it hands back to HAC1 (the table in
   the design: settings, Køl, master, stale values, frost, a Shelly that does not answer or obey,
   a relay that does not pull, a fault in the law). It also keeps HAC1's setpoint next to the
@@ -28,6 +31,7 @@ from afterheat_control import (HARD_FLOOR_DEFAULT_K, SOFT_FLOOR_DEFAULT_K, WARM_
 from afterheat_pilot import (FROST_TARGET_MARGIN_K, LEVEL_MAX, PI_GAIN_DEFAULT, PI_INTEGRAL_MINUTES_DEFAULT,
                              SETPOINT_MAX, SETPOINT_MIN, STALE_S, SUMMER_EXTRACT_C, SUMMER_OUTDOOR_C, AfterheatPilot,
                              PilotInputs, hac1_action, hac1_setpoint)
+from shelly_valve import WHOLE_HYSTERESIS, round_whole
 
 LOG = logging.getLogger("afterheat-valve")
 
@@ -49,6 +53,8 @@ SLEW_PERCENT_PER_MIN = 15.0   # and the valve at most this many % a minute
 OUTPUT_MIN_PERCENT = 1.0      # 0 % turns the Shelly off (= HAC1 drives): 1 % is "closed"
 OUTPUT_STEP = 0.1             # the valve is set in 0.1 % (the Shelly reads it back exactly)
 OUTPUT_HYSTERESIS = 0.3       # a new opening only when the wish moved this far from the one in force
+WHOLE_STEP = 1.0              # firmware 2.x takes whole percent only (the driver's resolution 1): then
+                              # whole percent with shelly_valve.WHOLE_HYSTERESIS (0.65), as the driver
 FROST_MIN_PERCENT = 10.0      # under the frost lock with a cold coil (HAC1's level 1)
 FROST_GUARD_PERCENT = 20.0    # while the frost sensor is within FROST_GUARD_K of the frost limit
 FROST_GUARD_K = 4.0
@@ -199,6 +205,35 @@ def shelly_percent(link: dict, driving: bool, command: float | None) -> float | 
     return None
 
 
+def output_step(link: dict) -> float:
+    """The Shelly's resolution from the driver's report: WHOLE_STEP when it takes whole percent only."""
+    return WHOLE_STEP if num(link.get("resolution")) == WHOLE_STEP else OUTPUT_STEP
+
+
+def _on_grid(value: float, whole: bool) -> float:
+    """The opening on the Shelly's grid: one decimal, or whole percent rounded half up."""
+    return float(round_whole(value)) if whole else round(value, 1)
+
+
+def _grid_limits(u_lo: float, u_hi: float, whole: bool) -> tuple[float, float]:
+    """The lowest and highest opening on the grid inside the limits (never under OUTPUT_MIN_PERCENT)."""
+    if whole:
+        low = max(OUTPUT_MIN_PERCENT, float(math.ceil(u_lo - 1e-9)))
+        return low, max(low, float(math.floor(u_hi + 1e-9)))
+    low = max(OUTPUT_MIN_PERCENT, math.ceil(u_lo * 10 - 1e-9) / 10)
+    return low, max(low, math.floor(u_hi * 10 + 1e-9) / 10)
+
+
+def next_output(command: float, held: float, low: float, high: float, whole: bool = False) -> float:
+    """The opening to send for the continuous ``command`` while ``held`` is in force: the command on
+    the grid once it moved the hysteresis away (0.3 % in 0.1 %, WHOLE_HYSTERESIS in whole percent),
+    else ``held``; a command at a limit is followed all the way (fully closed / the most allowed)."""
+    hysteresis = WHOLE_HYSTERESIS if whole else OUTPUT_HYSTERESIS
+    at_limit = command <= low + 1e-9 or command >= high - 1e-9
+    b = _on_grid(command, whole) if at_limit or abs(command - held) >= hysteresis - 1e-9 else held
+    return _on_grid(clamp(b, low, high), whole)
+
+
 def hac1_percent(level: object, level_age: object) -> int | None:
     """HAC1's level as the valve opening (1 V = 10 %), None while unknown or older than STALE_S."""
     level, age = num(level), num(level_age)
@@ -274,11 +309,13 @@ class ValveLaw:
                soft_floor_k: float = SOFT_FLOOR_DEFAULT_K, hard_floor_k: float = HARD_FLOOR_DEFAULT_K,
                min_percent: float = OUTPUT_MIN_PERCENT, max_percent: float = 100.0, coil_warm: bool = False,
                frost_guard: bool = False, no_raise: bool = False, model: CoilModel | None = None,
-               trend: float | None = None, hac1_mean: float | None = None) -> dict[str, object]:
+               trend: float | None = None, hac1_mean: float | None = None,
+               step: float = OUTPUT_STEP) -> dict[str, object]:
         """One look at the coil; ``output`` is the opening in force (%). The result holds the one to send.
 
         ``hac1_mean`` (the first update only): HAC1's mean opening while it drove the valve lately, a
         better start than its level now when the model is not trusted (see ``_start_opening``).
+        ``step``: the Shelly's resolution, OUTPUT_STEP (0.1 %) or WHOLE_STEP (whole percent only).
         """
         del trend  # same keywords as DirectValveController.update
         model = model if model is not None else self.model
@@ -307,8 +344,9 @@ class ValveLaw:
         kp = self._kp(float(gain), model)
         ti = 60.0 * clamp(float(integral_minutes), *TI_MINUTES_RANGE)
 
+        whole = float(step) >= WHOLE_STEP - 1e-9
         if not self.started:
-            return self._start(now, y, u_in, r, base, scale, kp, u_lo, u_hi, model, hac1_mean, no_raise)
+            return self._start(now, y, u_in, r, base, scale, kp, u_lo, u_hi, model, hac1_mean, no_raise, whole)
 
         u0 = u_in if u_in is not None else self.b
         u_prev = self.u if self.u is not None else u0
@@ -367,13 +405,12 @@ class ValveLaw:
         if not ((e_w > 0 and up_blocked) or (e_w < 0 and down_blocked) or (cold and e_w < 0)):
             self.integral += kp * e_w * dt / ti
         self._clamp_integral(model, scale, r, base, u_lo, u_hi)
-        # 12. 0.1 % output, changed only when the wish moved OUTPUT_HYSTERESIS away.
-        low_b = max(OUTPUT_MIN_PERCENT, math.ceil(u_lo * 10 - 1e-9) / 10)
-        high_b = max(low_b, math.floor(u_hi * 10 + 1e-9) / 10)
-        # A command at a limit is followed all the way (fully closed / the most allowed).
-        at_limit = u_star <= low_b + 1e-9 or u_star >= high_b - 1e-9
-        b = round(u_star, 1) if at_limit or abs(u_star - b_prev) >= OUTPUT_HYSTERESIS - 1e-9 else b_prev
-        b = round(clamp(b, low_b, high_b), 1)
+        # 12. 0.1 % output (whole percent when the Shelly takes nothing else), changed only when the
+        # wish moved the hysteresis away. The continuous command u stays as it is: only b is rounded.
+        low_b, high_b = _grid_limits(u_lo, u_hi, whole)
+        if whole:
+            b_prev = _on_grid(b_prev, True)  # an opening from before the Shelly said "whole percent"
+        b = next_output(u_star, b_prev, low_b, high_b, whole)
         # 13. Frost: the air is at the frost floor and will still be so (the predictor sees what is
         # already on its way through the dead time): open 2 % more this update, and the PI goes on
         # from the raised opening instead of steering it back down afterwards.
@@ -423,14 +460,13 @@ class ValveLaw:
 
     def _start(self, now: float, y: float, u_in: float | None, r: float, base: float, scale: float, kp: float,
                u_lo: float, u_hi: float, model: CoilModel, hac1_mean: float | None = None,
-               no_raise: bool = False) -> dict[str, object]:
+               no_raise: bool = False, whole: bool = False) -> dict[str, object]:
         """Bumpless: from the start opening, the predictor settled on it, the integral matching it."""
-        low_b = max(OUTPUT_MIN_PERCENT, math.ceil(u_lo * 10 - 1e-9) / 10)
-        high_b = max(low_b, math.floor(u_hi * 10 + 1e-9) / 10)
+        low_b, high_b = _grid_limits(u_lo, u_hi, whole)
         u0, source = self._start_opening(model, u_in, r, base, scale, hac1_mean)
         if u_in is not None and u0 is not None and (no_raise or y >= AIR_STEER_DOWN_C) and u_in < u0:
             u0, source = u_in, "hac1_level"  # the summer lock and the air ceiling: never more open than HAC1 had it
-        u0 = round(clamp(u0 if u0 is not None else low_b, low_b, high_b), 1)
+        u0 = _on_grid(clamp(u0 if u0 is not None else low_b, low_b, high_b), whole)
         self.z_f = self.z_d = scale * self._lift(model, u0)
         self.history = deque([(now, u0)])
         self.y_f = y
@@ -706,7 +742,7 @@ class ValveSupervisor:
         result = None
         if self.driving:
             try:
-                result = self._drive(inp, s, raw, coil_warm, frost, model, tolerance)
+                result = self._drive(inp, s, raw, coil_warm, frost, model, tolerance, output_step(link))
             except Exception as error:  # noqa: BLE001 - a fault in the law hands back, never leaves the valve unsteered
                 LOG.exception("Afterheat valve law failed: %s", error)
                 self._handback("Fejl i ventilstyringen", clock, wall, fault=True)
@@ -726,7 +762,7 @@ class ValveSupervisor:
         return self.status
 
     def _drive(self, inp: PilotInputs, s: ValveSettings, raw: float | None, coil_warm: bool, frost: float | None,
-               model: CoilModel, tolerance: dict) -> dict[str, object]:
+               model: CoilModel, tolerance: dict, step: float = OUTPUT_STEP) -> dict[str, object]:
         if raw is None:
             raise ValueError("ingen frisk lufttemperatur")
         no_raise = not inp.frost_lock and (
@@ -743,7 +779,7 @@ class ValveSupervisor:
             hard_floor_k=float(tolerance.get("hard_floor_k", HARD_FLOOR_DEFAULT_K)),
             min_percent=s.min_percent, max_percent=s.max_percent, coil_warm=coil_warm,
             frost_guard=frost is not None and frost <= s.coil_c + FROST_GUARD_K, no_raise=no_raise, model=model,
-            hac1_mean=self.start_mean if starting else None)
+            hac1_mean=self.start_mean if starting else None, step=step)
         output = num(result.get("output_percent"))
         if output is None or not OUTPUT_MIN_PERCENT <= output <= 100.0:
             raise ValueError(f"ugyldig åbning {result.get('output_percent')!r}")
@@ -785,7 +821,7 @@ class ValveSupervisor:
             "afterheat_actuator": s.actuator,
             "afterheat_valve_state": self.state,
             "afterheat_valve_active": self.driving,
-            # The valve's real opening: the Shelly's while it drives (0.1 %), else HAC1's level x 10.
+            # The valve's real opening: the Shelly's while it drives (0.1 % or 1 %), else HAC1's level x 10.
             "afterheat_valve_percent": shelly if shelly is not None else hac1,
             "afterheat_valve_wanted": result.get("wanted_percent"),
             "afterheat_valve_command": self.command if self.driving else None,
@@ -808,6 +844,9 @@ class ValveSupervisor:
             "afterheat_shelly_error": (link.get("error") or error_text(link.get("errors")) or None) if has_host else None,
             "afterheat_shelly_last_ok_seconds": int(round(last_ok)) if has_host and last_ok is not None else None,
             "afterheat_shelly_channel": link.get("channel") if has_host else None,
+            # 0.1 (firmware 1.x) or 1 (a firmware that takes whole percent only), learnt by the driver.
+            "afterheat_shelly_resolution": (None if not has_host or num(link.get("resolution")) is None
+                                            else 1 if output_step(link) == WHOLE_STEP else 0.1),
             "afterheat_shelly_ble_state": (link.get("ble_state") if s.ble
                                            else "Ikke slået til" if has_host else None),
         }
@@ -818,4 +857,5 @@ class ValveSupervisor:
 
 
 __all__ = ["ACTUATORS", "ACTUATOR_DEFAULT", "SETTING_DEFAULTS", "SETTING_KEYS", "ValveLaw", "ValveSettings",
-           "ValveSupervisor", "error_text", "hac1_percent", "shadow_setpoint", "shelly_percent"]
+           "ValveSupervisor", "error_text", "hac1_percent", "next_output", "output_step", "shadow_setpoint",
+           "shelly_percent"]

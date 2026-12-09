@@ -1,4 +1,4 @@
-"""Bluetooth reserve for the Shelly valve dimmer: Shelly RPC over BLE GATT (1.14.0-beta.8).
+"""Bluetooth reserve for the Shelly valve dimmer: Shelly RPC over BLE GATT (1.14.0-beta.8; whole percent beta.10).
 
 ``ShellyBleRpc`` has the same calls as ``shelly_valve.ShellyRpc`` (``set_on``, ``set_off``,
 ``status``; every failure is a ``ShellyError`` with plain Danish text) and is only made when the
@@ -32,7 +32,7 @@ import os
 import sys
 import threading
 
-from shelly_valve import BLE_CALL_BUDGET_S, WATCHDOG_RANGE_S, ShellyError, check_brightness, clean_mac, parse_status
+from shelly_valve import BLE_CALL_BUDGET_S, ShellyError, ShellyRefused, clean_mac, light_set_on, parse_status
 
 LOG = logging.getLogger("shelly-ble")
 
@@ -141,7 +141,7 @@ def classify(error: BaseException) -> str:
     return STATE_FAILED
 
 
-class _Refused(ShellyError):
+class _Refused(ShellyRefused):
     """The Shelly answered with an RPC error: the connection is fine."""
 
 
@@ -191,6 +191,7 @@ class ShellyBleRpc:
         self._probe_task = None
         self._last_activity: float | None = None
         self._next_id = 1
+        self.whole_percent = False  # the firmware takes whole percent only (light_set_on; the driver keeps it in step)
         self.mac = ""
         try:
             self.mac = clean_mac(mac)
@@ -225,11 +226,9 @@ class ShellyBleRpc:
 
     # ------------------------------------------------------------- calls
     def set_on(self, brightness: float, toggle_after: int) -> dict:
-        value = check_brightness(brightness)
-        seconds = int(toggle_after)
-        if not WATCHDOG_RANGE_S[0] <= seconds <= WATCHDOG_RANGE_S[1]:
-            raise ValueError(f"Sikkerhedstiden skal være {WATCHDOG_RANGE_S[0]}..{WATCHDOG_RANGE_S[1]} s")
-        return self._call("Light.Set", {"id": 0, "on": True, "brightness": value, "toggle_after": seconds})
+        # 0.1 % as a JSON float, or a JSON integer once the firmware has refused decimals (shelly_valve).
+        return light_set_on(self, lambda value, seconds: self._call(
+            "Light.Set", {"id": 0, "on": True, "brightness": value, "toggle_after": seconds}), brightness, toggle_after)
 
     def set_off(self) -> dict:
         return self._call("Light.Set", {"id": 0, "on": False})
@@ -418,8 +417,9 @@ class ShellyBleRpc:
             raise ShellyError(STATE_BAD_REPLY)
         error = reply.get("error")
         if error is not None:
-            message = error.get("message") if isinstance(error, dict) else error
-            raise _Refused(f"Shellyen afviste kaldet: {message}")
+            if isinstance(error, dict):
+                raise _Refused(error.get("code"), error.get("message"))
+            raise _Refused(None, error)
         result = reply.get("result")
         if isinstance(result, dict):
             return result

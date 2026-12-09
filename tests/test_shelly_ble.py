@@ -47,6 +47,7 @@ class FakeShelly:
         self.truncate = 0           # bytes cut off the end of the answer
         self.id_delta = 0
         self.error = None           # answer with an RPC error
+        self.whole_only = False     # firmware 2.x: a decimal brightness is refused with -103
         self.null_set = False       # Light.Set answers "result": null (as the Gen3 dimmer documents)
         self.null_status = False
         self.read_delay = 0.0
@@ -66,6 +67,9 @@ class FakeShelly:
         method, params = request["method"], request.get("params") or {}
         if self.error:
             return {"id": request["id"] + self.id_delta, "src": "shelly", "error": self.error}
+        if method == "Light.Set" and self.whole_only and not isinstance(params.get("brightness", 0), int):
+            return {"id": request["id"], "src": "shelly", "error": {
+                "code": -103, "message": "Invalid argument 'brightness': should be a valid integer!"}}
         if method == "Light.Set":
             was_on = self.on
             self.on = bool(params.get("on"))
@@ -248,11 +252,32 @@ class FramingTests(BleTestCase):
     def test_rpc_error_keeps_the_connection(self):
         ble = self.make()
         ble.status()
-        self.shelly.error = {"code": -103, "message": "Invalid argument 'brightness'!"}
+        self.shelly.error = {"code": -105, "message": "Argument 'id', value 0 not found!"}
         with self.assertRaises(ShellyError) as caught:
             ble.set_on(15.0, 90)
         self.assertIn("Shellyen afviste kaldet", str(caught.exception))
+        self.assertEqual((caught.exception.code, ble.whole_percent, len(self.shelly.requests)), (-105, False, 2))
         self.assertEqual((ble.state_text, len(self.shelly.clients)), (STATE_CONNECTED, 1))
+
+    def test_whole_percent_firmware_is_retried_at_once_and_remembered(self):
+        ble = self.make()
+        self.shelly.whole_only = True
+        self.assertFalse(ble.whole_percent)
+        self.assertEqual(ble.set_on(14.6, 90), {"was_on": False})
+        self.assertTrue(ble.whole_percent)
+        ble.set_on(14.4, 90)
+        sent = [request["params"]["brightness"] for request in self.shelly.requests]
+        self.assertEqual(sent, [14.6, 15, 14])
+        self.assertEqual([type(value) for value in sent[1:]], [int, int])  # JSON integers, not 15.0
+        self.assertEqual((ble.state_text, len(self.shelly.clients)), (STATE_CONNECTED, 1))
+
+    def test_firmware_1x_keeps_tenths(self):
+        ble = self.make()
+        ble.set_on(14.6, 90)
+        ble.set_on(15.0, 90)
+        self.assertEqual([request["params"]["brightness"] for request in self.shelly.requests], [14.6, 15.0])
+        self.assertIsInstance(self.shelly.requests[-1]["params"]["brightness"], float)
+        self.assertFalse(ble.whole_percent)
 
     def test_bad_values_are_refused_before_any_call(self):
         ble = self.make()

@@ -14,7 +14,8 @@ from afterheat_control import CoilModel, interp, inverse  # noqa: E402
 from afterheat_pilot import AfterheatPilot, PilotInputs, hac1_action  # noqa: E402
 from afterheat_sim import RLV2_VALVES, DirectValvePlant, quality, run_direct  # noqa: E402
 from afterheat_valve import (FAULT_COOLDOWN_S, FROST_HOLD_S, FROST_WATCHDOG_MAX_S, SLEW_PERCENT_PER_MIN,  # noqa: E402
-                             UPDATE_S, ValveLaw, ValveSupervisor, _pct, shadow_setpoint, shelly_percent)
+                             UPDATE_S, ValveLaw, ValveSupervisor, _pct, next_output, shadow_setpoint,
+                             shelly_percent)
 
 HOST = "192.168.1.50"
 CFG = {"afterheat_actuator": "shelly", "afterheat_shelly_host": HOST, "frost_lock_coil_c": 8.0}
@@ -107,6 +108,50 @@ class LawTests(unittest.TestCase):
         moves = [abs(b - a) for a, b in zip(outputs, outputs[1:]) if b != a]
         self.assertTrue(moves)
         self.assertGreaterEqual(min(moves), 0.3 - 1e-9)
+
+    def test_whole_percent_output(self):
+        # Firmware 2.x (the driver's resolution 1): whole percent, so the output in force is the Shelly's.
+        law = ValveLaw()
+        results = law_run(law, 150, air=lambda i: 21.0 + 0.01 * i, output=12.0, step=1.0)
+        outputs = [r["output_percent"] for r in results]
+        self.assertTrue(all(float(o).is_integer() for o in outputs), outputs)
+        moves = [abs(b - a) for a, b in zip(outputs, outputs[1:]) if b != a]
+        self.assertTrue(moves)
+        self.assertGreaterEqual(min(moves), 1.0)
+        # The continuous command is kept as it is (only the output is rounded).
+        self.assertFalse(all(float(r["continuous_percent"]).is_integer() for r in results))
+        # Noise moves nothing; the frost minimum and 1 % hold (never 0).
+        for kwargs, low in (({}, 1.0), ({"frost_lock": True}, 10.0), ({"min_percent": 2.5}, 3.0)):
+            with self.subTest(**kwargs):
+                law = ValveLaw()
+                outputs = [r["output_percent"] for r in law_run(law, 300, air=27.0, output=40.0, step=1.0, **kwargs)]
+                self.assertEqual((min(outputs), outputs[-1]), (low, low))
+
+    def test_whole_percent_hysteresis_never_flaps_at_x5(self):
+        hover = [14.5, 14.36, 14.64, 14.4, 14.6, 14.45, 14.55] * 3
+        for held in (14.0, 15.0):
+            with self.subTest(held=held):
+                b = held
+                for command in hover:
+                    b = next_output(command, b, 1.0, 100.0, whole=True)
+                    self.assertEqual(b, held)
+        self.assertEqual(next_output(14.35, 15.0, 1.0, 100.0, whole=True), 14.0)  # 0.65 away: moves
+        self.assertEqual(next_output(14.65, 14.0, 1.0, 100.0, whole=True), 15.0)
+        self.assertEqual(next_output(16.2, 15.0, 1.0, 100.0, whole=True), 16.0)  # rounding, not truncation
+        self.assertEqual(next_output(0.4, 2.0, 1.0, 100.0, whole=True), 1.0)     # at the limit, never 0
+        # Tenths are unchanged: 0.3 % hysteresis.
+        self.assertEqual(next_output(14.75, 14.5, 1.0, 100.0), 14.5)
+        self.assertEqual(next_output(14.84, 14.5, 1.0, 100.0), 14.8)
+
+    def test_switch_to_whole_percent_mid_run(self):
+        law = ValveLaw()
+        law_run(law, 20, air=lambda i: 21.0 + 0.02 * i, output=12.0)
+        before = law.b
+        results = law_run(law, 30, air=lambda i: 21.4 + 0.02 * i, output=before, start=1000.0 + 20 * UPDATE_S,
+                          step=1.0)
+        outputs = [r["output_percent"] for r in results]
+        self.assertTrue(all(float(o).is_integer() for o in outputs), outputs)
+        self.assertLessEqual(abs(outputs[0] - before), 1.0)
 
     def test_cold_air_never_closes(self):
         law = ValveLaw()
@@ -485,6 +530,22 @@ class SupervisorTests(unittest.TestCase):
         self.assertAlmostEqual(pilot.control.model.outputs[-1][1], 1.46)
         pilot.update(inputs(1010.0))
         self.assertEqual(pilot.control.model.outputs[-1][1], 2.0)
+
+    def test_whole_percent_shelly(self):
+        # The driver reports resolution 1 (firmware 2.x): every opening sent is whole, and it is shown.
+        self.step(link=online(resolution=1), t2ah=21.3, t2ah_raw=21.3)
+        commands = []
+        for i in range(40):
+            status = self.step(link=online(self.sup, resolution=1), t2ah=21.3 + 0.03 * i, t2ah_raw=21.3 + 0.03 * i)
+            commands.append(status["afterheat_valve_command"])
+        self.assertEqual(self.sup.state, "shelly")
+        self.assertTrue(all(float(c).is_integer() for c in commands), commands)
+        self.assertGreater(len(set(commands)), 1)
+        self.assertEqual(status["afterheat_shelly_resolution"], 1)
+        self.assertEqual(status["afterheat_valve_percent"], status["afterheat_valve_command"])
+        self.assertEqual(self.sup.update(inputs(self.t), CFG, online(resolution=0.1), self.model)
+                         ["afterheat_shelly_resolution"], 0.1)
+        self.assertIsNone(self.sup._status({}, None, None)["afterheat_shelly_resolution"])
 
     def test_events_for_the_change_log(self):
         self.take_over()
