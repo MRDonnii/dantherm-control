@@ -420,3 +420,72 @@ export function valveSubline(v: ValveInfo): string | null {
   }
   return v.reason;
 }
+
+// ---------------------------------------------------------------- luft efter fladen (1.14.0-beta.13)
+// Pi'en kan styre efter HAC1's føler efter eftervarmefladen eller efter en egen 1-wire-føler
+// (rollen "after_coil"). HAC1's føler er altid med som kontrol.
+
+export interface OneWireRoleEntry {
+  role: string;
+  name: string;
+}
+
+export interface AirSourceInfo {
+  setting: "hac1" | "onewire";
+  active: "hac1" | "onewire";
+  reason: string | null;
+  hac1: number | null;
+  own: number | null;
+  ownAge: number | null;
+  assignedId: string | null;
+  suggestionId: string | null;
+  sensors: { id: string; temperature: number | null; role: string; name: string }[];
+}
+
+export function airSourceInfo(c: Dict): AirSourceInfo {
+  const sensors = (Array.isArray(c.onewire_sensors) ? c.onewire_sensors : [])
+    .filter((s): s is Dict => typeof s === "object" && s !== null)
+    .map(s => ({ id: str(s.id), temperature: num(s.temperature), role: str(s.role, "none"), name: str(s.name) }))
+    .filter(s => s.id !== "");
+  const assigned = sensors.find(s => s.role === "after_coil");
+  const suggestion = str(c.onewire_after_coil_suggestion);
+  return {
+    setting: c.afterheat_air_source === "onewire" ? "onewire" : "hac1",
+    active: c.afterheat_air_source_active === "onewire" ? "onewire" : "hac1",
+    reason: str(c.afterheat_air_source_reason) || null,
+    hac1: num(c.actual_supply_air_temperature ?? c.heating_coil_after_temperature),
+    own: num(c.afterheat_after_onewire_temperature),
+    ownAge: num(c.afterheat_after_onewire_age_seconds),
+    assignedId: assigned ? assigned.id : null,
+    suggestionId: !assigned && suggestion && sensors.some(s => s.id === suggestion) ? suggestion : null,
+    sensors,
+  };
+}
+
+/** De følere, der kan vælges som "Efter eftervarmeflade": uden rolle eller med den rolle i forvejen. */
+export function afterCoilCandidates(info: AirSourceInfo): AirSourceInfo["sensors"] {
+  return info.sensors.filter(s => s.role === "none" || s.role === "after_coil");
+}
+
+/** Rollekortet med `sensorId` som eneste føler efter fladen ("" fjerner rollen). Andre følere røres ikke. */
+export function withAfterCoilRole(roles: unknown, sensorId: string): Record<string, OneWireRoleEntry> {
+  const next: Record<string, OneWireRoleEntry> = {};
+  if (roles && typeof roles === "object" && !Array.isArray(roles)) {
+    for (const [id, entry] of Object.entries(roles as Record<string, unknown>)) {
+      const e = (entry && typeof entry === "object" ? entry : {}) as Dict;
+      next[id] = { role: str(e.role, "none"), name: str(e.name) };
+    }
+  }
+  for (const [id, entry] of Object.entries(next)) {
+    if (entry.role === "after_coil" && id !== sensorId) next[id] = { ...entry, role: "none" };
+  }
+  if (sensorId) next[sensorId] = { role: "after_coil", name: next[sensorId]?.name ?? "" };
+  return next;
+}
+
+/** Kort linje om hvilken føler der styrer nu. */
+export function airSourceLine(info: AirSourceInfo): string {
+  if (info.setting === "hac1") return "Pi'en styrer efter HAC1's føler";
+  if (info.active === "onewire") return "Pi'en styrer efter din egen føler";
+  return info.reason ?? "HAC1's føler bruges";
+}

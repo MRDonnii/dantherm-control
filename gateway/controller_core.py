@@ -37,6 +37,7 @@ from afterheat_pilot import (
 from afterheat_actuators import AlgorithmPilot
 from afterheat_valve import ACTUATORS as AFTERHEAT_ACTUATORS, SETTING_DEFAULTS as VALVE_SETTING_DEFAULTS
 from afterheat_valve import ValveSettings, ValveSupervisor, hac1_percent, shelly_percent
+from afterheat_air_source import AIR_SOURCE_DEFAULT, AIR_SOURCES
 from shelly_valve import HOST_ERROR as SHELLY_HOST_ERROR, MAC_ERROR as SHELLY_MAC_ERROR
 from shelly_valve import ValveLink, clean_host as clean_shelly_host, clean_mac as clean_shelly_mac
 from afterheat_control import ALGORITHM_DEFAULT as AFTERHEAT_ALGORITHM_DEFAULT, ALGORITHMS as AFTERHEAT_ALGORITHMS
@@ -473,6 +474,9 @@ class ControllerState:
         # ("shelly", afterheat_valve.py / shelly_valve.py). Off until chosen; the address is the
         # owner's, never a default. Bluetooth is a reserve channel when WiFi does not answer.
         **VALVE_SETTING_DEFAULTS,
+        # The air after the coil the Pi steers by (afterheat_air_source): HAC1's T2AH ("hac1") or
+        # the own 1-Wire sensor with the role "after_coil" ("onewire", T2AH stays the cross-check).
+        "afterheat_air_source": AIR_SOURCE_DEFAULT,
         # Fireplace mode held by a stove sensor or an external switch.
         "fireplace_auto_enabled": False,
         "fireplace_auto_source": "",
@@ -875,6 +879,8 @@ class ControllerState:
             self.data["afterheat_control_mode"] = "native"
         if self.data.get("afterheat_algorithm") not in AFTERHEAT_ALGORITHMS:
             self.data["afterheat_algorithm"] = AFTERHEAT_ALGORITHM_DEFAULT
+        if self.data.get("afterheat_air_source") not in AIR_SOURCES:
+            self.data["afterheat_air_source"] = AIR_SOURCE_DEFAULT
         self.data["balance_learned"] = self._clean_learned(self.data.get("balance_learned"))
         for key, low, high in self.ADVANCED_FLOATS:
             try:
@@ -1611,7 +1617,7 @@ class ControllerState:
         "afterheat_valve_min_percent", "afterheat_valve_max_percent", "afterheat_shelly_relay_min_w",
         "afterheat_shelly_ble", "afterheat_shelly_ble_mac",
         "afterheat_valve_pulse_enabled", "afterheat_valve_pulse_low_percent", "afterheat_valve_pulse_high_percent",
-        "afterheat_valve_pulse_period_s",
+        "afterheat_valve_pulse_period_s", "afterheat_air_source",
         "afterheat_room_integral_minutes", "afterheat_room_max_step", "afterheat_room_weighted",
         "afterheat_room_band_k", "afterheat_room_offset_k",
         "night_cool_enabled", "top_level_limit_enabled", "night_cool_start", "night_cool_end", "night_cool_forecast_c", "night_cool_today_c",
@@ -1674,6 +1680,7 @@ class ControllerState:
         "afterheat_valve_pulse_low_percent": "Shelly: lukket under varmestød (%)",
         "afterheat_valve_pulse_high_percent": "Shelly: åben under varmestød (%)",
         "afterheat_valve_pulse_period_s": "Shelly: varmestød hvert (sekunder)",
+        "afterheat_air_source": "Luft efter flade måles med",
     }
     # The valve settings: saving any of them also lifts a "Slået fra til næste gem" (afterheat_valve).
     VALVE_KEYS = frozenset(VALVE_SETTING_DEFAULTS)
@@ -1780,6 +1787,10 @@ class ControllerState:
             if patch["afterheat_control_mode"] not in AFTERHEAT_CONTROL_MODES:
                 raise ControllerError("afterheat_control_mode skal være native eller pi")
             self.data["afterheat_control_mode"] = patch["afterheat_control_mode"]
+        if "afterheat_air_source" in patch:
+            if patch["afterheat_air_source"] not in AIR_SOURCES:
+                raise ControllerError("Luft efter flade måles med: vælg HAC1 eller Egen føler (1-wire)")
+            self.data["afterheat_air_source"] = patch["afterheat_air_source"]
         if "afterheat_algorithm" in patch:
             if patch["afterheat_algorithm"] not in AFTERHEAT_ALGORITHMS:
                 raise ControllerError("afterheat_algorithm skal være en af " + ", ".join(AFTERHEAT_ALGORITHMS))
@@ -3413,6 +3424,7 @@ class ControllerEngine:
             t2ah=values.get("t2ah"), t2ah_age=age("t2ah_at"), t2ah_raw=values.get("t2ah_raw"),
             fan_supply=values.get("fan_supply"), water_flow=values.get("water_flow"),
             before_heater=values.get("before_heater"), frost_sensor=values.get("frost_sensor"),
+            air_high=values.get("air_high"), air_low=values.get("air_low"),
             outdoor=self.external.get("outdoor_temperature"), extract=self.external.get("extract_temp"),
             master=values.get("master") is True,
             cool_boost=bool(flags.get("cool_boost_active") or flags.get("night_cool_active")),

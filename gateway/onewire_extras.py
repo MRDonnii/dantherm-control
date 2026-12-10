@@ -3,7 +3,8 @@
 
 The separate 1-Wire service keeps owning the afterheat water flow and return
 sensors. Any further DS18B20 on the same bus is read here and given a role
-chosen in the WebUI: T2 in the supply duct before the afterheat coil, the loft
+chosen in the WebUI: T2 in the supply duct before the afterheat coil, the
+supply duct after the coil (1.14.0-beta.13, see afterheat_air_source), the loft
 space, or a free name. Nothing here talks to RS485.
 """
 from __future__ import annotations
@@ -22,10 +23,11 @@ ONEWIRE_SERVICE_URL = "http://127.0.0.1:4197/temperatures"
 READ_INTERVAL_SECONDS = 15.0
 # A reading older than this is treated as missing.
 FRESH_SECONDS = 90.0
-ROLES = ("none", "t2", "attic", "water_flow", "water_return", "other")
+ROLES = ("none", "t2", "after_coil", "attic", "water_flow", "water_return", "other")
 # Roles only one sensor can have at a time.
-UNIQUE_ROLES = ("t2", "water_flow", "water_return")
-ROLE_LABELS = {"t2": "T2 · før eftervarme", "attic": "Loftrum", "other": "Føler",
+UNIQUE_ROLES = ("t2", "after_coil", "water_flow", "water_return")
+ROLE_LABELS = {"t2": "T2 · før eftervarme", "after_coil": "Efter eftervarmeflade",
+               "attic": "Loftrum", "other": "Føler",
                "water_flow": "Eftervarme · frem", "water_return": "Eftervarme · retur"}
 # The afterheat water pair. The 1-Wire service reads them for Home Assistant and
 # follows the choice made here (see water_assignment); until one is made it
@@ -180,6 +182,22 @@ class OneWireExtras:
         """Flow/return chosen in the WebUI, for the 1-Wire service; None where not chosen."""
         chosen = {entry.get("role"): sensor_id for sensor_id, entry in (self._roles() or {}).items()}
         return {"flow_sensor": chosen.get("water_flow"), "return_sensor": chosen.get("water_return")}
+
+    def reading(self, role: str, now: float | None = None) -> tuple[float | None, float | None]:
+        """(temperature, age in seconds) of the sensor with this role, whatever its age.
+
+        (None, None) when no sensor has the role or it gave no reading; the caller
+        decides what is too old (the after-coil air: afterheat_air_source).
+        """
+        now = time.monotonic() if now is None else now
+        roles = self._roles() or {}
+        with self.lock:
+            readings = dict(self.readings)
+        for sensor_id, (value, read_at) in sorted(readings.items()):
+            role_here = (roles.get(sensor_id) or {}).get("role") or self.water_roles.get(sensor_id, "none")
+            if role_here == role:
+                return (None, None) if value is None else (float(value), max(0.0, now - read_at))
+        return None, None
 
     def by_role(self, role: str, now: float | None = None) -> float | None:
         for sensor in self.sensors(now):

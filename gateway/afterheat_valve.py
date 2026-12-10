@@ -139,6 +139,18 @@ ERROR_WORDS = {"overtemp": "for varm", "overpower": "for høj effekt", "overvolt
                "undervoltage": "for lav spænding", "overcurrent": "for høj strøm", "cal_abort": "kalibrering afbrudt"}
 
 
+def _air_high(y: float, other: object) -> float:
+    """The warmer of the steering air and the other fresh after-coil reading (the air ceiling)."""
+    value = num(other)
+    return max(y, value) if value is not None and math.isfinite(y) else y
+
+
+def _air_low(y: float, other: object) -> float:
+    """The colder of the steering air and the other fresh after-coil reading (frost checks)."""
+    value = num(other)
+    return min(y, value) if value is not None and math.isfinite(y) else y
+
+
 def _pct(value: float | None) -> str:
     return "–" if value is None else f"{danish(float(value), 1)} %"
 
@@ -372,7 +384,8 @@ class ValveLaw:
                trend: float | None = None, hac1_mean: float | None = None,
                step: float = OUTPUT_STEP, pulse: bool = False, pulse_low: float = PULSE_DEFAULTS["low"],
                pulse_high: float = PULSE_DEFAULTS["high"],
-               pulse_period_s: float = PULSE_DEFAULTS["period_s"]) -> dict[str, object]:
+               pulse_period_s: float = PULSE_DEFAULTS["period_s"], air_high: float | None = None,
+               air_low: float | None = None) -> dict[str, object]:
         """One look at the coil; ``output`` is the opening in force (%). The result holds the one to send.
 
         ``hac1_mean`` (the first update only): HAC1's mean opening while it drove the valve lately, a
@@ -380,13 +393,16 @@ class ValveLaw:
         ``step``: the Shelly's resolution, OUTPUT_STEP (0.1 %) or WHOLE_STEP (whole percent only).
         ``pulse``: pulses at the seat between ``pulse_low`` and ``pulse_high`` (whole %) every
         ``pulse_period_s`` (``_pulsed``); False is the law exactly as before.
+        ``air_high`` / ``air_low`` (1.14.0-beta.13): the warmer / colder of the fresh after-coil readings
+        (HAC1's T2AH and the own 1-Wire sensor). The air ceiling looks at the warmer, the frost raise at
+        the colder, whichever reading ``air`` is; None: ``air`` alone.
         """
         args = dict(now=now, air=air, output=output, target=target, fan=fan, water=water, air_in=air_in,
                     frost_lock=frost_lock, frost_floor=frost_floor, gain=gain, integral_minutes=integral_minutes,
                     warm_bias_k=warm_bias_k, soft_floor_k=soft_floor_k, hard_floor_k=hard_floor_k,
                     min_percent=min_percent, max_percent=max_percent, coil_warm=coil_warm,
                     frost_guard=frost_guard, no_raise=no_raise, model=model, trend=trend, hac1_mean=hac1_mean,
-                    step=step)
+                    step=step, air_high=air_high, air_low=air_low)
         if not pulse:
             if self.pulsing:
                 self._pulse_stop()
@@ -438,7 +454,8 @@ class ValveLaw:
         # Below `low` the valve is closed anyway: the floor keeps the PI out of that dead band. Not
         # under the summer lock or the air ceiling: those may close the valve further than `low`
         # (and must never open it, as a floor above the opening in force would).
-        if not args["no_raise"] and not (math.isfinite(y) and y >= AIR_STEER_DOWN_C):
+        y_hi = _air_high(y, args.get("air_high"))
+        if not args["no_raise"] and not (math.isfinite(y_hi) and y_hi >= AIR_STEER_DOWN_C):
             args["min_percent"] = max(min_percent, low_eff)
         # The PI sees its own state: the continuous opening and its own output, not the pulses.
         if self.started:
@@ -450,7 +467,7 @@ class ValveLaw:
         self.b_law = self.b
         override = result.get("override")
         zone = (self.started and self.u is not None and override in ("none", "low", "cold")
-                and not args["no_raise"] and y < AIR_STEER_DOWN_C
+                and not args["no_raise"] and y_hi < AIR_STEER_DOWN_C
                 and u_lo_raw <= low_eff + 1e-9 and high <= clamp(float(args["max_percent"]), 20.0, 100.0) + 1e-9
                 and self.u < high and (self.pulsing or self.u > low_eff + 1e-6))
         if not zone:
@@ -519,13 +536,15 @@ class ValveLaw:
              integral_minutes: float, warm_bias_k: float, soft_floor_k: float, hard_floor_k: float,
              min_percent: float, max_percent: float, coil_warm: bool, frost_guard: bool, no_raise: bool,
              model: CoilModel | None, trend: float | None, hac1_mean: float | None,
-             step: float) -> dict[str, object]:
+             step: float, air_high: float | None = None, air_low: float | None = None) -> dict[str, object]:
         """The PI law (unchanged by the pulses): see ``update``."""
         del trend  # same keywords as DirectValveController.update
         model = model if model is not None else self.model
         y = float(air)
         if not math.isfinite(y) or num(target) is None:
             raise ValueError("ingen gyldig lufttemperatur eller mål")
+        # The safety limits on the air: the warmer reading for the ceiling, the colder for frost.
+        y_hi, y_lo = _air_high(y, air_high), _air_low(y, air_low)
         u_in = num(output)
         if self.learn and u_in is not None:
             model.observe(now, y, u_in / 10.0, fan, water, air_in)
@@ -551,7 +570,8 @@ class ValveLaw:
 
         whole = float(step) >= WHOLE_STEP - 1e-9
         if not self.started:
-            return self._start(now, y, u_in, r, base, scale, kp, u_lo, u_hi, model, hac1_mean, no_raise, whole)
+            return self._start(now, y, u_in, r, base, scale, kp, u_lo, u_hi, model, hac1_mean, no_raise, whole,
+                               y_high=y_hi)
 
         u0 = u_in if u_in is not None else self.b
         u_prev = self.u if self.u is not None else u0
@@ -585,7 +605,7 @@ class ValveLaw:
             if wanted > capped + 1e-9:
                 override = "summer"
             u_hi = capped
-        if y >= AIR_STEER_DOWN_C:
+        if y_hi >= AIR_STEER_DOWN_C:
             u_hi = min(u_hi, max(u0, u_lo))
             override = "ceiling"
         # 9. Too cold now (or soon): never close.
@@ -599,7 +619,7 @@ class ValveLaw:
         high_u = max(u_prev, self._percent(model, lift_prev + step_k))
         move = SLEW_PERCENT_PER_MIN * dt / 60.0
         u_s = clamp(u_c, max(low_u, u_prev - move), min(high_u, u_prev + move))
-        if y >= AIR_MAX_C:
+        if y_hi >= AIR_MAX_C:
             u_s = min(u_s, u_prev - CEILING_STEP_PERCENT)
         u_star = clamp(u_s, u_lo, u_hi)
         if not math.isfinite(u_star) or not math.isfinite(v):
@@ -620,7 +640,8 @@ class ValveLaw:
         # already on its way through the dead time): open 2 % more this update, and the PI goes on
         # from the raised opening instead of steering it back down afterwards.
         frost_limit = math.ceil(float(frost_floor)) + FROST_RAISE_MARGIN_K
-        if cold_coil and y < frost_limit and predicted < frost_limit:
+        # On the colder reading (the other after-coil sensor), its offset carried into the prediction.
+        if cold_coil and y_lo < frost_limit and predicted + (y_lo - y) < frost_limit:
             b = round(min(high_b, max(b, b_prev + FROST_RAISE_PERCENT)), 1)
             override = "frost"
             self.integral = max(self.integral, scale * self._lift(model, b) - (r - base) - kp * e_w)
@@ -665,11 +686,11 @@ class ValveLaw:
 
     def _start(self, now: float, y: float, u_in: float | None, r: float, base: float, scale: float, kp: float,
                u_lo: float, u_hi: float, model: CoilModel, hac1_mean: float | None = None,
-               no_raise: bool = False, whole: bool = False) -> dict[str, object]:
+               no_raise: bool = False, whole: bool = False, y_high: float | None = None) -> dict[str, object]:
         """Bumpless: from the start opening, the predictor settled on it, the integral matching it."""
         low_b, high_b = _grid_limits(u_lo, u_hi, whole)
         u0, source = self._start_opening(model, u_in, r, base, scale, hac1_mean)
-        if u_in is not None and u0 is not None and (no_raise or y >= AIR_STEER_DOWN_C) and u_in < u0:
+        if u_in is not None and u0 is not None and (no_raise or _air_high(y, y_high) >= AIR_STEER_DOWN_C) and u_in < u0:
             u0, source = u_in, "hac1_level"  # the summer lock and the air ceiling: never more open than HAC1 had it
         u0 = _on_grid(clamp(u0 if u0 is not None else low_b, low_b, high_b), whole)
         self.z_f = self.z_d = scale * self._lift(model, u0)
@@ -925,8 +946,10 @@ class ValveSupervisor:
         # Rows 6 and 8 hold HAC1 for a while after their condition (refreshed while it lasts).
         if frost is not None and frost <= s.coil_c:
             self.frost_hold_until = clock + FROST_HOLD_S
-        if (inp.frost_lock and not coil_warm and raw is not None
-                and raw < float(inp.frost_floor) - COLD_AIR_BELOW_FLOOR_K):
+        # The colder of the after-coil readings (the own 1-Wire sensor may steer): frost is never hidden.
+        cold_air = _air_low(raw, num(inp.air_low)) if raw is not None else None
+        if (inp.frost_lock and not coil_warm and cold_air is not None
+                and cold_air < float(inp.frost_floor) - COLD_AIR_BELOW_FLOOR_K):
             self.cold_hold_until = clock + FROST_HOLD_S
         block = self._blocker(inp, s, frost, clock)
         if self.driving:
@@ -992,7 +1015,8 @@ class ValveSupervisor:
             min_percent=s.min_percent, max_percent=s.max_percent, coil_warm=coil_warm,
             frost_guard=frost is not None and frost <= s.coil_c + FROST_GUARD_K, no_raise=no_raise, model=model,
             hac1_mean=self.start_mean if starting else None, step=step, pulse=s.pulse, pulse_low=s.pulse_low,
-            pulse_high=s.pulse_high, pulse_period_s=s.pulse_period_s)
+            pulse_high=s.pulse_high, pulse_period_s=s.pulse_period_s,
+            air_high=num(inp.air_high), air_low=num(inp.air_low))
         output = num(result.get("output_percent"))
         if output is None or not OUTPUT_MIN_PERCENT <= output <= 100.0:
             raise ValueError(f"ugyldig åbning {result.get('output_percent')!r}")

@@ -21,6 +21,8 @@ from pathlib import Path
 from advanced_control import absolute_humidity, dry_air_stats, fan_curve, fit_fan_curve, side_constants, source_room, supply_after_core, supply_air_metrics
 from air_balance import HeatBalanceLearner, adopt, balance_from_temperatures, summarize, window_record
 from onewire_extras import OneWireExtras
+from afterheat_air_source import AirChoice, AirSourceSelector, suggest_after_coil
+from afterheat_pilot import STALE_S as PILOT_STALE_S
 import room_setup
 from afterheat_pilot import robust_temperature
 from history_analysis import LEVEL_SOURCES
@@ -180,6 +182,9 @@ class ControllerRuntime:
         self._frost_lock_logged: bool | None = None
         # Extra 1-Wire sensors (T2 before the coil, loft, ...), read in the background.
         self.onewire = OneWireExtras(lambda: self.config.data.get("onewire_roles") or {})
+        # Which after-coil air the Pi steers by: HAC1's T2AH or the own 1-Wire sensor (afterheat_air_source).
+        self.air_source = AirSourceSelector()
+        self.air_choice: AirChoice | None = None
         # Heat balance of the exchanger: learns the duct ratio for the air balance.
         learned = self.config.data.get("balance_learned") or {}
         self.balance_learner = HeatBalanceLearner(learned.get("idle_power_w"))
@@ -344,13 +349,25 @@ class ControllerRuntime:
             raw_values = [value for _at, value in samples]
         t2ah_age = sensor_sample_age(state, "heating_coil_after_temperature", now=mono)
         level = state.get("hac1_output_level")
+        t2ah = self._safe_number(state.get("heating_coil_after_temperature"), -30, 80)
+        t2ah_raw = robust_temperature(raw_values)
+        own, own_age = self.onewire.reading("after_coil", mono)
+        choice = self.air_source.select(mono, self.config.data.get("afterheat_air_source"), own, own_age,
+                                        t2ah, t2ah_age, hac1_limit=PILOT_STALE_S)
+        self.air_choice = choice
+        if choice.active == "onewire":
+            # The own sensor steers: its reading is the air (it needs no glitch window), T2AH the cross-check.
+            t2ah, t2ah_age, t2ah_raw = choice.value, choice.age, choice.value
         return {
             "level": level if isinstance(level, int) and not isinstance(level, bool) else None,
             "level_at": wall_time("hac1_output_level_monotonic"),
             "level_changed_at": wall_time("hac1_output_level_changed_monotonic"),
-            "t2ah": self._safe_number(state.get("heating_coil_after_temperature"), -30, 80),
+            "t2ah": t2ah,
             "t2ah_at": None if t2ah_age is None else wall - t2ah_age,
-            "t2ah_raw": robust_temperature(raw_values),
+            "t2ah_raw": t2ah_raw,
+            # The warmer / colder of both fresh after-coil readings, for the valve's safety limits.
+            "air_high": choice.high,
+            "air_low": choice.low,
             "fan_supply": self._safe_number(self._first(state, "fan_supply_percent", "supply_fan_percent"), 0, 100),
             "water_flow": self.onewire.by_role("water_flow"),
             "before_heater": self.onewire.by_role("t2"),
@@ -870,6 +887,24 @@ class ControllerRuntime:
         if self.hardware_writes_allowed():
             self.apply_once()
         return self.snapshot()
+
+    def _air_source_status(self, sensors: list, before: float | None, t2ah: object) -> dict[str, object]:
+        """The own after-coil sensor, which reading steers and why, and a suggested sensor (afterheat_air_source)."""
+        own, own_age = self.onewire.reading("after_coil")
+        choice = self.air_choice
+        setting = self.config.data.get("afterheat_air_source") or "hac1"
+        assigned = any(isinstance(s, dict) and s.get("role") == "after_coil" for s in sensors or [])
+        return {
+            "afterheat_after_onewire_temperature": own if own_age is not None and own_age <= 60.0 else None,
+            "afterheat_after_onewire_age_seconds": round(own_age, 1) if own_age is not None else None,
+            "afterheat_after_onewire_assigned": assigned,
+            "afterheat_air_source": setting,
+            "afterheat_air_source_active": choice.active if choice is not None else "hac1",
+            "afterheat_air_source_reason": choice.reason if choice is not None and setting == "onewire" else None,
+            "afterheat_air_source_fallbacks": self.air_source.fallbacks,
+            # Offered in the WebUI, never assigned by itself.
+            "onewire_after_coil_suggestion": None if assigned else suggest_after_coil(sensors, before, t2ah),
+        }
 
     def _fireplace_signal_active(self, now: float) -> bool:
         if self.fireplace_signal_until is None or now > self.fireplace_signal_until:
@@ -1869,6 +1904,7 @@ class ControllerRuntime:
             "actual_supply_before_heater_age_seconds": round(sample_age, 1) if sample_age is not None else None,
             "actual_supply_air_temperature": after_heater,
             "actual_supply_air_temperature_source": "hac1_t2ah" if after_heater is not None else None,
+            **self._air_source_status(onewire_sensors, before_heater, after_heater),
             "t2ah_spike_filter_enabled": self.gateway_state.get("t2ah_spike_filter_enabled") is True,
             "t2ah_rejected_samples": self.gateway_state.get("t2ah_rejected_samples", 0),
             "t2ah_last_raw_temperature": self.gateway_state.get("t2ah_last_raw_temperature"),

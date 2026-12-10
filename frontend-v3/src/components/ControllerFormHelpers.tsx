@@ -183,6 +183,7 @@ export function useControllerConfigForm({
   }, [csrf, invalidKeys.length, changedCount, patch, onUpdated]);
 
   return {
+    val,
     boolVal,
     numInputVal,
     numVal,

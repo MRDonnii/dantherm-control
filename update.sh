@@ -26,6 +26,7 @@ required_source=(
   gateway/balancing_store.py
   gateway/afterheat_valve.py
   gateway/shelly_valve.py
+  gateway/afterheat_air_source.py
   gateway/shelly_ble.py
   gateway/webui/index.html
   gateway/webui/controller.html

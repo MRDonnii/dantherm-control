@@ -32,13 +32,16 @@ HISTORY_FIELDS = ("humidity", "outdoor_temp", "supply_temp", "extract_temp", "ex
                   # Added 1.13.0-beta.16: the dry-air protection holding the level down (0/1) and its tier (0, 1, 2).
                   "dry_limit_active", "dry_tier",
                   # Added 1.14.0-beta.8: the valve's real opening (%), the Shelly's in 0.1 % while it drives.
-                  "afterheat_valve_percent")
+                  "afterheat_valve_percent",
+                  # Added 1.14.0-beta.13: the own 1-Wire sensor after the afterheat coil.
+                  "afterheat_after_onewire_temperature")
 # Values outside these limits are sensor glitches (T1 read 655 C for a day before the signed decode): they are
 # never stored, and rows stored before are read as missing and cleaned when the history is opened.
 AIR_RANGE, WATER_RANGE = (-50.0, 60.0), (-20.0, 110.0)
 HISTORY_RANGES = {**{field: AIR_RANGE for field in ("outdoor_temp", "supply_temp", "extract_temp", "exhaust_temp",
                                                       "heating_coil_after_temperature", "heating_coil_frost_temperature",
-                                                      "afterheat_before_temperature")},
+                                                      "afterheat_before_temperature",
+                                                      "afterheat_after_onewire_temperature")},
                   **{field: WATER_RANGE for field in ("flow_temperature", "return_temperature")}}
 HISTORY_SENSOR_MARKERS = {
     "humidity": "humidity_sample_fresh",

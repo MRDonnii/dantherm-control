@@ -60,6 +60,7 @@ interface OneWireSensor {
 
 const ONEWIRE_ROLE_LABELS: Record<string, string> = {
   t2: "T2 (før eftervarme)",
+  after_coil: "Efter eftervarmeflade",
   attic: "Loftrum",
   water_flow: "Fremløb (vand)",
   water_return: "Retur (vand)",
@@ -753,6 +754,7 @@ export function SystemView({
                   {onewireSensors.map(sensor => {
                     const roleText = sensor.role ? (ONEWIRE_ROLE_LABELS[sensor.role] ?? sensor.role) : "Føler";
                     const displayName = sensor.name?.trim() || roleText;
+                    const suggested = sensor.id === str(controller.onewire_after_coil_suggestion);
                     return (
                       <div
                         key={sensor.id}
@@ -777,6 +779,11 @@ export function SystemView({
                         <div style={{ fontSize: "0.69rem", color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>
                           {sensor.id}
                         </div>
+                        {suggested && (
+                          <div style={{ fontSize: "0.69rem", color: "var(--accent-amber)" }}>
+                            Ligner luften efter eftervarmefladen. Vælg den under Controller &amp; Hardware → Ventilstyring med Shelly.
+                          </div>
+                        )}
                       </div>
                     );
                   })}

@@ -50,7 +50,7 @@ API_ADMIN_ONLY_KEYS = frozenset({
     "afterheat_shelly_watchdog_s", "afterheat_shelly_renew_s", "afterheat_shelly_relay_min_w",
     "afterheat_valve_min_percent", "afterheat_valve_max_percent",
     "afterheat_valve_pulse_enabled", "afterheat_valve_pulse_low_percent", "afterheat_valve_pulse_high_percent",
-    "afterheat_valve_pulse_period_s",
+    "afterheat_valve_pulse_period_s", "afterheat_air_source",
 })
 
 # Sign-in from Kontrolrum is an extra. If the module cannot be loaded the WebUI
@@ -184,8 +184,12 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         try:
             onewire = getattr(self.controller_runtime, "onewire", None)
             merged["afterheat_before_temperature"] = onewire.by_role("t2") if onewire is not None else None
+            # The own sensor after the coil (1.14.0-beta.13), next to T2AH in the history.
+            merged["afterheat_after_onewire_temperature"] = (
+                onewire.by_role("after_coil") if onewire is not None else None)
         except Exception:  # noqa: BLE001 - an optional history value never breaks the snapshot
             merged["afterheat_before_temperature"] = None
+            merged["afterheat_after_onewire_temperature"] = None
         return merged
 
     def record_additional_history(self) -> None:
@@ -233,7 +237,10 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         "afterheat_valve_relay_ok", "afterheat_shelly_online", "afterheat_shelly_output",
         "afterheat_shelly_brightness", "afterheat_shelly_temperature", "afterheat_shelly_power_w",
         "afterheat_shelly_error", "afterheat_shelly_last_ok_seconds", "afterheat_shelly_channel",
-        "afterheat_shelly_ble_state", "afterheat_shelly_resolution", "actual_afterheat_valve_percent")
+        "afterheat_shelly_ble_state", "afterheat_shelly_resolution", "actual_afterheat_valve_percent",
+        # The own after-coil sensor and which reading steers (1.14.0-beta.13, afterheat_air_source).
+        "afterheat_air_source", "afterheat_air_source_active", "afterheat_air_source_reason",
+        "afterheat_after_onewire_temperature", "afterheat_after_onewire_age_seconds")
 
     def afterheat_algorithm(self, now: float | None = None) -> dict:
         """The afterheat algorithm view: the decision now, the results per algorithm, what is learned (read-only)."""

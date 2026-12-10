@@ -1,5 +1,18 @@
 import { Flame, Gauge, Snowflake, Wind } from "lucide-react";
-import { fmt, fmtValve, num, str, valveInfo, valveSubline, type Dict } from "../types";
+import {
+  afterCoilCandidates,
+  airSourceInfo,
+  airSourceLine,
+  fmt,
+  fmtTemp,
+  fmtValve,
+  num,
+  str,
+  valveInfo,
+  valveSubline,
+  withAfterCoilRole,
+  type Dict,
+} from "../types";
 import { ValveGauge } from "./ValveGauge";
 import {
   ControllerSaveBar,
@@ -55,6 +68,7 @@ export function ControllerHardwarePanel({
   onUpdated: (next?: Dict) => void;
 }) {
   const {
+    val,
     boolVal,
     numInputVal,
     numVal,
@@ -103,6 +117,21 @@ export function ControllerHardwarePanel({
   const confLabel = learnedConf === "ok" ? "Sikker" : learnedConf === "low" ? "Foreløbig" : "Ingen målinger endnu";
 
   const t2Suggested = num(controller.t2_offset_suggested_k);
+
+  // Luft efter fladen: HAC1's føler eller egen 1-wire-føler (1.14.0-beta.13).
+  const air = airSourceInfo(controller);
+  const airOwnChosen = strVal("afterheat_air_source", "hac1") === "onewire";
+  const draftRoles = val("onewire_roles");
+  const draftAfterId = (() => {
+    if (draftRoles && typeof draftRoles === "object") {
+      for (const [id, entry] of Object.entries(draftRoles as Record<string, unknown>)) {
+        if (entry && typeof entry === "object" && (entry as Dict).role === "after_coil") return id;
+      }
+    }
+    return air.assignedId ?? "";
+  })();
+  const afterCandidates = afterCoilCandidates(air);
+  const chooseAfterSensor = (id: string) => setField("onewire_roles", withAfterCoilRole(draftRoles, id));
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
@@ -349,6 +378,55 @@ export function ControllerHardwarePanel({
               value={strVal("afterheat_shelly_ble_mac", "")}
               onChange={e => setField("afterheat_shelly_ble_mac", e.target.value.trim().toUpperCase())}
             />
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 10, paddingTop: 4, borderTop: "1px solid var(--border-subtle)" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", paddingTop: 10 }}>
+              <span style={{ fontSize: "0.82rem", color: "var(--text-secondary)", fontWeight: 580 }}>Luft efter flade måles med:</span>
+              <div className="theme-seg" role="radiogroup" aria-label="Luft efter flade måles med" style={{ gridTemplateColumns: "repeat(2, 1fr)", minWidth: 260 }}>
+                <button type="button" role="radio" aria-checked={!airOwnChosen} className={!airOwnChosen ? "active" : ""} onClick={() => setField("afterheat_air_source", "hac1")}>
+                  HAC1
+                </button>
+                <button type="button" role="radio" aria-checked={airOwnChosen} className={airOwnChosen ? "active" : ""} onClick={() => setField("afterheat_air_source", "onewire")}>
+                  Egen føler (1-wire)
+                </button>
+              </div>
+            </div>
+            <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+              Egen føler sidder i kanalen 20–30 cm efter eftervarmefladen. HAC1's føler bruges stadig som kontrol: svarer din føler ikke, eller er de to mere end 3 grader fra hinanden i over 2 minutter, skifter Pi'en selv tilbage til HAC1's føler. Den højeste af de to målinger bruges altid til grænsen ved 29 °C.
+            </div>
+            <div className="field">
+              <label htmlFor="tech-after-coil-sensor">Egen føler efter fladen</label>
+              <select id="tech-after-coil-sensor" value={draftAfterId} onChange={e => chooseAfterSensor(e.target.value)}>
+                <option value="">Ingen valgt</option>
+                {afterCandidates.map(s => (
+                  <option key={s.id} value={s.id}>
+                    {s.id} · {fmtTemp(s.temperature)}{s.id === air.suggestionId ? " · forslag" : ""}
+                  </option>
+                ))}
+              </select>
+              <small>
+                {afterCandidates.length === 0
+                  ? "Ingen ledige 1-wire-følere fundet. Sæt føleren på bussen, så dukker den op her."
+                  : "Vælg føleren og gem. Den får rollen \"Efter eftervarmeflade\"."}
+              </small>
+            </div>
+            {air.suggestionId && draftAfterId === "" && (
+              <div className="chip" style={{ alignSelf: "flex-start", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                Ny føler {air.suggestionId} ligner luften efter fladen
+                <button type="button" className="btn-secondary" onClick={() => chooseAfterSensor(air.suggestionId ?? "")}>
+                  Brug den
+                </button>
+              </div>
+            )}
+            <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
+              <div className="kv-row"><span>Efter flade · HAC1</span><strong className="tabular">{fmtTemp(air.hac1)}</strong></div>
+              <div className="kv-row"><span>Efter flade · egen føler</span><strong className="tabular">{fmtTemp(air.own)}</strong></div>
+            </div>
+            <div className="kv-row">
+              <span>Bruges nu</span>
+              <strong style={{ maxWidth: "68%", textAlign: "right" }}>{airSourceLine(air)}</strong>
+            </div>
           </div>
 
           <div className="kv-list">

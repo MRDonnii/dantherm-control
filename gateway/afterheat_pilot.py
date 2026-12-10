@@ -546,6 +546,11 @@ class PilotInputs:
     # and the coil model learns from the Shelly's opening (%) instead of HAC1's level.
     valve_driving: bool = False
     valve_percent: float | None = None
+    # The warmer and the colder of the fresh after-coil readings (HAC1's T2AH and the own 1-Wire
+    # sensor, afterheat_air_source): the valve's air ceiling and its frost checks on the air use
+    # them, whichever reading steers. None: only the steering reading is known.
+    air_high: float | None = None
+    air_low: float | None = None
 
 
 class AfterheatPilot:
