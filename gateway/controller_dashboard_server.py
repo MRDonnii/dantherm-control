@@ -51,6 +51,8 @@ API_ADMIN_ONLY_KEYS = frozenset({
     "afterheat_valve_min_percent", "afterheat_valve_max_percent",
     "afterheat_valve_pulse_enabled", "afterheat_valve_pulse_low_percent", "afterheat_valve_pulse_high_percent",
     "afterheat_valve_pulse_period_s", "afterheat_air_source",
+    "afterheat_valve_motor_s_per_percent", "afterheat_valve_crack_percent", "afterheat_valve_crack_test",
+    "afterheat_model_relearn",
 })
 
 # Sign-in from Kontrolrum is an extra. If the module cannot be loaded the WebUI
@@ -241,6 +243,9 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         "afterheat_valve_pulse_active", "afterheat_valve_pulse_duty", "afterheat_valve_pulse_low_percent",
         "afterheat_valve_pulse_high_percent", "afterheat_valve_pulse_low_lowered",
         "afterheat_valve_equivalent_percent", "afterheat_valve_air_glitches",
+        # The motor and its speed measurement (1.14.0-beta.19).
+        "afterheat_valve_motor_position_percent", "afterheat_valve_pulse_on_s",
+        "afterheat_valve_pulse_crack_percent", "afterheat_valve_crack_test",
         "afterheat_valve_relay_ok", "afterheat_shelly_online", "afterheat_shelly_output",
         "afterheat_shelly_brightness", "afterheat_shelly_temperature", "afterheat_shelly_power_w",
         "afterheat_shelly_error", "afterheat_shelly_last_ok_seconds", "afterheat_shelly_channel",

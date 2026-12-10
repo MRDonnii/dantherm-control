@@ -1115,7 +1115,8 @@ class PulseTests(unittest.TestCase):
 
 
 class PulseSupervisorTests(unittest.TestCase):
-    CFG = {**CFG, "afterheat_valve_pulse_enabled": True}
+    # An instant valve (0 s/%): the pulses exactly as before the motor model (1.14.0-beta.19).
+    CFG = {**CFG, "afterheat_valve_pulse_enabled": True, "afterheat_valve_motor_s_per_percent": 0}
 
     def setUp(self):
         self.sup = ValveSupervisor()

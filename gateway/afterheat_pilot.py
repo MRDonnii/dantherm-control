@@ -551,6 +551,9 @@ class PilotInputs:
     # them, whichever reading steers. None: only the steering reading is known.
     air_high: float | None = None
     air_low: float | None = None
+    # Which reading steers right now: "onewire" (the own sensor, healthy) or "hac1" (1.14.0-beta.19,
+    # the valve's speed measurement needs the own sensor). None: not known.
+    air_source: str | None = None
 
 
 class AfterheatPilot:

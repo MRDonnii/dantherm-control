@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Flame, Gauge, RefreshCw, Sparkles } from "lucide-react";
-import { fetchJson } from "../api";
-import { fmt, fmtInt, fmtTemp, fmtValve, num, str, valveInfo, type Dict } from "../types";
+import { fetchJson, postJson } from "../api";
+import { fmt, fmtInt, fmtTemp, fmtValve, num, relearnInfo, str, valveInfo, type Dict } from "../types";
 import { ValveGauge } from "./ValveGauge";
 import { ValveDetails, ValveTakeoverNotice } from "./ValveStatus";
 
@@ -44,7 +44,15 @@ interface AfterheatModel {
   refit_attempts?: number | null;
   refit_last?: RefitInfo | null;
   algorithms?: Record<string, Dict> | null;
+  /** Sidste "Lær forfra" (sekunder siden 1970) og hvorfor: "owner" eller "basis changed" (1.14.0-beta.19). */
+  relearn_at?: number | null;
+  relearn_reason?: string | null;
 }
+
+const RELEARN_CONFIRM =
+  "Lær forfra?\n\nPi'en glemmer, hvad den har lært om eftervarmefladen, og begynder forfra med at lære. " +
+  "Brug det, når målingen af luften er ændret, fx en ny føler eller en ny korrektion af T2. " +
+  "De første par timer styrer den lidt mere forsigtigt. Styringen fortsætter hele tiden.";
 
 interface PilotLearned {
   step_k?: (number | null)[];
@@ -171,7 +179,17 @@ function fmtClock(ts: unknown): string {
   });
 }
 
-export function AfterheatControlPanel({ controller }: { controller: Dict }) {
+export function AfterheatControlPanel({
+  controller,
+  csrf,
+  onUpdated,
+}: {
+  controller: Dict;
+  csrf?: string | null;
+  onUpdated?: (next?: Dict) => void;
+}) {
+  const [relearnBusy, setRelearnBusy] = useState(false);
+  const [relearnError, setRelearnError] = useState("");
   const [report, setReport] = useState<AlgorithmReport | null>(null);
   const [algoLoading, setAlgoLoading] = useState(true);
   const [algoError, setAlgoError] = useState("");
@@ -195,6 +213,21 @@ export function AfterheatControlPanel({ controller }: { controller: Dict }) {
       setAlgoLoading(false);
     }
   }, []);
+
+  const relearn = async () => {
+    if (!window.confirm(RELEARN_CONFIRM)) return;
+    setRelearnBusy(true);
+    setRelearnError("");
+    try {
+      const res = await postJson<Dict>("/api/controller/config", { afterheat_model_relearn: true }, csrf);
+      onUpdated?.(res);
+      window.setTimeout(() => void loadAlgorithm(), 4000);
+    } catch (err) {
+      setRelearnError(err instanceof Error ? err.message : "Kunne ikke starte forfra");
+    } finally {
+      setRelearnBusy(false);
+    }
+  };
 
   const loadScale = useCallback(async (hours: ScaleHours) => {
     setScaleLoading(true);
@@ -238,6 +271,7 @@ export function AfterheatControlPanel({ controller }: { controller: Dict }) {
   const model = (now?.afterheat_model ?? (controller.afterheat_model as AfterheatModel | undefined)) ?? null;
   const pilot = (now?.afterheat_pilot_learned ?? (controller.afterheat_pilot_learned as PilotLearned | undefined)) ?? null;
   const modelBadge = MODEL_STATE_BADGE[str(model?.state)] ?? { label: str(model?.state, "Ukendt"), tone: "info" };
+  const relearnNow = relearnInfo(model as Dict | null);
 
   const perfBucket = report?.performance?.[perfRange];
   const perfRows = perfBucket?.algorithms ?? [];
@@ -446,9 +480,18 @@ export function AfterheatControlPanel({ controller }: { controller: Dict }) {
               border: "1px solid var(--border-subtle)",
             }}
           >
-            <div style={{ fontSize: "0.84rem", fontWeight: 640, marginBottom: 10 }}>
-              Fælles dynamisk model (afterheat_model)
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
+              <div style={{ fontSize: "0.84rem", fontWeight: 640 }}>Fælles dynamisk model (afterheat_model)</div>
+              <button type="button" className="btn-secondary" disabled={relearnBusy} onClick={() => void relearn()}>
+                Lær forfra
+              </button>
             </div>
+            {relearnNow.text && (
+              <div style={{ fontSize: "0.78rem", color: "var(--accent-amber)", marginBottom: 8 }}>{relearnNow.text}</div>
+            )}
+            {relearnError && (
+              <div style={{ fontSize: "0.78rem", color: "var(--danger, #c0392b)", marginBottom: 8 }}>{relearnError}</div>
+            )}
             {!model ? (
               <div style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
                 Modellen er ikke indlæst endnu.

@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { Flame, Gauge, Snowflake, Wind } from "lucide-react";
+import { postJson } from "../api";
 import {
   afterCoilCandidates,
   airSourceInfo,
@@ -7,6 +9,7 @@ import {
   fmtTemp,
   fmtValve,
   num,
+  crackTestInfo,
   str,
   valveInfo,
   valveSubline,
@@ -33,6 +36,8 @@ const HARDWARE_NUMERIC_KEYS = new Set<string>([
   "afterheat_valve_pulse_low_percent",
   "afterheat_valve_pulse_high_percent",
   "afterheat_valve_pulse_period_s",
+  "afterheat_valve_motor_s_per_percent",
+  "afterheat_valve_crack_percent",
   "afterheat_hard_floor_k",
   "frost_lock_outdoor_c",
   "frost_lock_coil_c",
@@ -95,6 +100,21 @@ export function ControllerHardwarePanel({
   const shellyOn = strVal("afterheat_actuator", "hac1") === "shelly";
   const valve = valveInfo(controller, { afterheat_valve_pulse_period_s: numVal("afterheat_valve_pulse_period_s", 120) });
   const valveDrives = valve.controller !== "hac1";
+  const crack = crackTestInfo(controller);
+  const [crackBusy, setCrackBusy] = useState(false);
+  const [crackError, setCrackError] = useState("");
+  const sendCrackTest = async (action: "start" | "stop") => {
+    setCrackBusy(true);
+    setCrackError("");
+    try {
+      const res = await postJson<Dict>("/api/controller/config", { afterheat_valve_crack_test: action }, csrf);
+      onUpdated(res);
+    } catch (err) {
+      setCrackError(err instanceof Error ? err.message : "Kunne ikke sende besked til ventilen");
+    } finally {
+      setCrackBusy(false);
+    }
+  };
   const shellyChannel = str(controller.afterheat_shelly_channel);
   const handbackAt = num(controller.afterheat_valve_handback_at);
   const handbackWhat = str(controller.afterheat_valve_handback_reason);
@@ -354,11 +374,57 @@ export function ControllerHardwarePanel({
               </div>
               <div className="field">
                 <label htmlFor="tech-pulse-period">Varmestød hvert (sek.)</label>
-                <input id="tech-pulse-period" type="number" min={60} max={300} step={1} value={numInputVal("afterheat_valve_pulse_period_s", 120)} onChange={e => setNumberField("afterheat_valve_pulse_period_s", e.target.value)} />
-                <small>60 til 300 sekunder.</small>
+                <input id="tech-pulse-period" type="number" min={20} max={300} step={1} value={numInputVal("afterheat_valve_pulse_period_s", 120)} onChange={e => setNumberField("afterheat_valve_pulse_period_s", e.target.value)} />
+                <small>20 til 300 sekunder. Kort tid giver mange små stød i stedet for få store.</small>
+              </div>
+              <div className="field">
+                <label htmlFor="tech-motor-speed">Ventilens motor (sek. pr. %)</label>
+                <input id="tech-motor-speed" type="number" min={0} max={10} step={0.1} value={numInputVal("afterheat_valve_motor_s_per_percent", 0.3)} onChange={e => setNumberField("afterheat_valve_motor_s_per_percent", e.target.value)} />
+                <small>Ventilmotoren bruger ca. 30 sek. fra lukket til helt åben, altså ca. 0,3 sek. pr. %. Stødene gøres så lange, at de giver den varme, der skal til. 0 = ventilen flytter sig med det samme.</small>
+              </div>
+              <div className="field">
+                <label htmlFor="tech-crack">Vandet begynder at løbe ved (%)</label>
+                <input id="tech-crack" type="number" min={0} max={40} step={0.5} value={numInputVal("afterheat_valve_crack_percent", 0)} onChange={e => setNumberField("afterheat_valve_crack_percent", e.target.value)} />
+                <small>0 = automatisk (1 % over lukket). Ellers mellem lukket og åben under varmestød.</small>
               </div>
             </div>
           )}
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={crackBusy || (!crack.running && !(shellyOn && valve.controller === "shelly"))}
+                onClick={() => sendCrackTest(crack.running ? "stop" : "start")}
+              >
+                {crack.running ? "Stop målingen" : "Find ventilens åbningspunkt"}
+              </button>
+              {crack.canApply && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => {
+                    setField("afterheat_valve_pulse_enabled", true);
+                    setNumberField("afterheat_valve_pulse_low_percent", String(crack.pulseLow));
+                    setNumberField("afterheat_valve_pulse_high_percent", String(crack.pulseHigh));
+                    setNumberField("afterheat_valve_crack_percent", String(crack.crackPercent));
+                  }}
+                >
+                  Brug forslaget
+                </button>
+              )}
+            </div>
+            <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+              Ventilen åbner lidt ad gangen (1 % mere hvert minut eller to), mens luften efter fladen måles med egen føler. Så ses det, hvor vandet begynder at løbe, og hvor meget varmere luften bliver for hver % over det. Virker kun, når Shellyen styrer ventilen, og det ikke fryser. Intet ændres af sig selv: du vælger selv at bruge forslaget og gemme.
+            </div>
+            {crack.text && (
+              <div style={{ fontSize: "0.78rem", color: "var(--text-primary)" }}>
+                {crack.text}
+              </div>
+            )}
+            {crackError && <div style={{ fontSize: "0.78rem", color: "var(--danger, #c0392b)" }}>{crackError}</div>}
+          </div>
 
           <label className="switch-row">
             <div>

@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -27,8 +28,9 @@ from afterheat_control import (ALGORITHM_CODES, ALGORITHM_DEFAULT, ALGORITHM_LAB
                                OVERRIDE_NONE, SOFT_FLOOR_DEFAULT_K, SOFT_FLOOR_RANGE_K, WARM_BIAS_K,
                                WARM_BIAS_RANGE_K, CoilModel, ControlView, Decision, OutputSpec, SafetyFacts,
                                SafetyLayer, SafetyResult, clamp, danish, num)
+from afterheat_air_source import AIR_SOURCE_DEFAULT, AIR_SOURCES
 from afterheat_pilot import (HAC1_DOWN_BAND_K, LEVEL_MAX, SETPOINT_MAX, SETPOINT_MIN,
-                             STEP_COST_FORBIDDEN, TICK_PERIOD_S, AfterheatPilot, PilotInputs)
+                             STEP_COST_FORBIDDEN, TICK_PERIOD_S, AfterheatPilot, LevelHeat, PilotInputs)
 
 LOG = logging.getLogger("afterheat-control")
 
@@ -45,6 +47,36 @@ HOLD_SPREAD_SHARE = 0.15
 # HAC1's tick is known to a few seconds while the levels change often (TickClock).
 HOLD_PHASE_S = 4.0
 UNASKED_MIN_COST = 0.5
+# Learn again from scratch (1.14.0-beta.19): the owner's "Lær forfra", or a new measurement basis (the
+# T2 correction, the air sensor after the coil, the actuator). Everything learned from the measured air
+# goes: the shared coil model, every algorithm's learned state (simple_mpc gain/tau, pid tune, heat_power
+# trim: all fitted on the air), the standard pilot's heat per level, fall overruns and hold biases, and
+# the Shelly law's lowered `low`. Kept: the energy telemetry and HAC1's clock phase (an actuator fact,
+# timed from HAC1's level changes, not from any temperature).
+RELEARN_OWNER = "owner"
+RELEARN_BASIS = "basis changed"
+RELEARN_REASONS = (RELEARN_OWNER, RELEARN_BASIS)
+
+
+def measurement_basis(data: dict) -> dict[str, object]:
+    """What the coil model's numbers rest on, from the settings: the T2 correction (0.1 K), the chosen
+    air source after the coil, which own sensor that is (a short hash, never the 1-Wire id itself; only
+    with the own sensor chosen) and the actuator. The runtime's fallback to HAC1's sensor while the own
+    one is stale is not part of it: that is temporary and must not wipe what was learned."""
+    offset = num(data.get("t2_offset_k"))
+    source = data.get("afterheat_air_source")
+    source = source if source in AIR_SOURCES else AIR_SOURCE_DEFAULT
+    sensor = None
+    if source == "onewire":
+        roles = data.get("onewire_roles")
+        for sensor_id, entry in (roles.items() if isinstance(roles, dict) else ()):
+            if isinstance(entry, dict) and entry.get("role") == "after_coil":
+                sensor = hashlib.sha256(str(sensor_id).encode("utf-8")).hexdigest()[:12]
+                break
+    return {"t2_offset_k": round(offset if offset is not None else 0.0, 1) + 0.0, "air_source": source,
+            "after_coil": sensor, "actuator": str(data.get("afterheat_actuator") or "hac1")}
+
+
 # The model's air at the tick is checked against the air read just after it, per phase
 # (rising, near a peak or trough, falling): the mean miss is learned and taken off (the model's
 # lag and dead time are fitted on minutes, the peaks after a pulse were ~0.35 K lower).
@@ -74,6 +106,10 @@ class AlgorithmControl:
         self.faults = 0
         self.paused_until: float | None = None
         self.saved_at: float | None = None
+        # The measurement basis the model was learned on (measurement_basis), and the last re-learn.
+        self.basis: dict[str, object] | None = None
+        self.relearn_at: float | None = None
+        self.relearn_reason: str | None = None
         # The owner's tolerance (settings afterheat_soft/hard_floor_k, afterheat_warm_bias_k).
         self.tolerance = {"soft_floor_k": SOFT_FLOOR_DEFAULT_K, "hard_floor_k": HARD_FLOOR_DEFAULT_K,
                           "warm_bias_k": WARM_BIAS_K}
@@ -168,12 +204,38 @@ class AlgorithmControl:
             note(self.result.output, view.now)
         return self.decision, self.result
 
+    # ------------------------------------------------------------- re-learn
+    def relearn(self, now: float, reason: str) -> None:
+        """Forget everything learned from the measured air (see RELEARN_*) and save at once."""
+        LOG.warning("Afterheat model: learning again from the start (%s)", reason)
+        self.model = CoilModel()
+        self.saved = {}
+        self.algorithms = {}
+        self.restart()  # the algorithm in use starts afresh (bumpless) from the output in force
+        self.relearn_at = float(now)
+        self.relearn_reason = reason if reason in RELEARN_REASONS else RELEARN_OWNER
+        self.save(now, force=True)
+
+    def check_basis(self, basis: dict[str, object], now: float) -> bool:
+        """True when the stored basis differs from ``basis`` (the caller re-learns). A store from before
+        1.14.0-beta.19 has none: the current basis is adopted as it is, nothing is reset."""
+        if basis == self.basis:
+            return False
+        changed = self.basis is not None
+        if changed:
+            LOG.warning("Afterheat model: measurement basis changed %s -> %s", self.basis, basis)
+        self.basis = dict(basis)
+        if not changed:
+            self.save(now, force=True)
+        return changed
+
     # ------------------------------------------------------------ persistence
     def to_dict(self) -> dict[str, object]:
         algorithms = dict(self.saved)
         algorithms.update({name: algorithm.to_dict() for name, algorithm in self.algorithms.items()})
         return {"version": STORE_VERSION, "model": self.model.to_dict(), "algorithms": algorithms,
-                "energy": self.telemetry.energy_dict()}
+                "energy": self.telemetry.energy_dict(), "basis": self.basis,
+                "relearn": {"at": self.relearn_at, "reason": self.relearn_reason}}
 
     def load(self) -> None:
         if self.store_path is None:
@@ -195,6 +257,12 @@ class AlgorithmControl:
         algorithms = data.get("algorithms")
         self.saved = {k: v for k, v in algorithms.items() if isinstance(k, str)} if isinstance(algorithms, dict) else {}
         self.algorithms = {}
+        basis = data.get("basis")
+        self.basis = dict(basis) if isinstance(basis, dict) else None
+        relearn = data.get("relearn") if isinstance(data.get("relearn"), dict) else {}
+        self.relearn_at = num(relearn.get("at"))
+        reason = relearn.get("reason")
+        self.relearn_reason = reason if reason in RELEARN_REASONS and self.relearn_at is not None else None
 
     def save(self, now: float, force: bool = False) -> None:
         if self.store_path is None:
@@ -238,6 +306,8 @@ class AlgorithmControl:
             "refit_last": model.reid_last,
             "safety_overrides_hour": len(self.safety.overrides),
             "algorithms": {name: algorithm.to_dict() for name, algorithm in self.algorithms.items()},
+            # The last "Lær forfra" (wall time) and why: "owner" or "basis changed" (1.14.0-beta.19).
+            "relearn_at": self.relearn_at, "relearn_reason": self.relearn_reason,
         }
 
 
@@ -275,6 +345,21 @@ class AlgorithmPilot(AfterheatPilot):
             self.mpc_watch.reset()
         self.control.save(inp.now)
         return result
+
+    def relearn(self, now: float, reason: str) -> None:
+        """Learn again from scratch (RELEARN_*): the shared model and the algorithms (AlgorithmControl.relearn)
+        and the standard pilot's own heat per level, fall overruns, lowest air per level and hold biases.
+        HAC1's clock phase stays: it is timed from HAC1's level changes, not from the air."""
+        self.control.relearn(now, reason)
+        self.heat = LevelHeat()
+        self.fall_overrun = {}
+        self.fall_watch = None
+        self.level_seen = {}
+        self.hold_bias = {"rise": 0.0, "flat": 0.0, "fall": 0.0}
+        self.hold_checks.clear()
+        self.prediction = {}
+        if self.active:
+            self._deactivate()  # the next update starts the pilot bumplessly on the new numbers
 
     def _check_holds(self, now: float) -> None:
         """Learn how far the model's air at the tick missed (see HOLD_BIAS_WEIGHT)."""
@@ -543,4 +628,5 @@ class DirectValveController:
                            frost_no_lower=model.steady(lower, scale, base) < floor + 0.5)
 
 
-__all__ = ["AlgorithmControl", "AlgorithmPilot", "DirectValveController"]
+__all__ = ["RELEARN_BASIS", "RELEARN_OWNER", "RELEARN_REASONS", "AlgorithmControl", "AlgorithmPilot",
+           "DirectValveController", "measurement_basis"]

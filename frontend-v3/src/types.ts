@@ -159,6 +159,12 @@ export function extractRooms(controller: Dict): RoomStatusRow[] {
 /** Hvem der styrer eftervarmeventilen lige nu. */
 export type ValveController = "shelly" | "starting" | "hac1";
 
+/** Stødets længde: Pi'ens egen (efter motoren), ellers andelen af perioden. */
+export function pulseOnSeconds(p: ValvePulse): number | null {
+  if (p.onS !== null) return p.onS;
+  return p.duty !== null ? (p.duty / 100) * p.periodS : null;
+}
+
 /** Korte varmestød: ventilen skifter mellem low og high; duty = andel af tiden på high (%). */
 export interface ValvePulse {
   low: number;
@@ -166,6 +172,8 @@ export interface ValvePulse {
   duty: number | null;
   periodMin: number;
   periodS: number;
+  /** Stødets længde i sekunder, som Pi'en har regnet den ud efter ventilens motor (1.14.0-beta.19). */
+  onS: number | null;
 }
 
 /** HAC1 har overtaget ventilen, selv om en Shelly er sat op (efter en fejl, en spærre eller en pause). */
@@ -248,7 +256,14 @@ export function valveInfo(controller: Dict, settings?: Dict | null): ValveInfo {
   const pulsing = ctl === "shelly" && controller.afterheat_valve_pulse_active === true && eq !== null;
   const pulse: ValvePulse | null =
     pulsing && low !== null && high !== null
-      ? { low, high, duty, periodMin: Math.max(1, Math.round(periodS / 60)), periodS }
+      ? {
+          low,
+          high,
+          duty,
+          periodMin: Math.max(1, Math.round(periodS / 60)),
+          periodS,
+          onS: num(controller.afterheat_valve_pulse_on_s),
+        }
       : null;
   const effective = ctl === "starting" ? null : pulsing ? eq : pct;
   const reasonRaw = str(controller.afterheat_valve_reason).trim();
@@ -326,7 +341,7 @@ export function valveDetailRows(v: ValveInfo, controller: Dict): ValveDetailRow[
       const p = v.pulse;
       rows.push({ label: "Virker som", value: fmtValve(v.effective) });
       rows.push({ label: "Varmestød", value: `skifter ${Math.round(p.low)}–${Math.round(p.high)} %` });
-      const onS = p.duty !== null ? (p.duty / 100) * p.periodS : null;
+      const onS = pulseOnSeconds(p);
       rows.push({
         label: "Stødets længde",
         value: `${onS !== null ? `${fmtSeconds(onS)} ` : ""}hver ${fmtSeconds(p.periodS)}`,
@@ -361,7 +376,8 @@ export function valveOverviewLine(v: ValveInfo, controller: Dict): string | null
   if (v.pulse) {
     const p = v.pulse;
     parts.push(`Varmestød ${Math.round(p.low)}–${Math.round(p.high)} %`);
-    if (p.duty !== null) parts.push(`${fmtSeconds((p.duty / 100) * p.periodS)} hver ${fmtSeconds(p.periodS)}`);
+    const onS = pulseOnSeconds(p);
+    if (onS !== null) parts.push(`${fmtSeconds(onS)} hver ${fmtSeconds(p.periodS)}`);
   } else if (v.reason) {
     parts.push(v.reason);
   }
@@ -381,7 +397,8 @@ export function valveDockNote(v: ValveInfo, controller: Dict): string | null {
   const parts: string[] = [];
   if (v.pulse) {
     const p = v.pulse;
-    if (p.duty !== null) parts.push(`Stød på ${fmtSeconds((p.duty / 100) * p.periodS)} hver ${fmtSeconds(p.periodS)}`);
+    const onS = pulseOnSeconds(p);
+    if (onS !== null) parts.push(`Stød på ${fmtSeconds(onS)} hver ${fmtSeconds(p.periodS)}`);
   } else if (v.reason) {
     parts.push(v.reason);
   }
@@ -517,4 +534,53 @@ export function airSourceLine(info: AirSourceInfo): string {
   if (info.setting === "hac1") return "Pi'en styrer efter HAC1's føler";
   if (info.active === "onewire") return "Pi'en styrer efter din egen føler";
   return info.reason ?? "HAC1's føler bruges";
+}
+
+/** Målingen af ventilens åbningspunkt, som gatewayen melder den (afterheat_valve_crack_test, 1.14.0-beta.19). */
+export function crackTestInfo(controller: Dict): {
+  status: string;
+  running: boolean;
+  text: string | null;
+  crackPercent: number | null;
+  gainKPerPercent: number | null;
+  pulseLow: number | null;
+  pulseHigh: number | null;
+  /** Forslaget kan bruges ("Brug forslaget"): målingen er færdig og gav åbnepunkt og et par til varmestødene. */
+  canApply: boolean;
+} {
+  const raw = (controller.afterheat_valve_crack_test ?? {}) as Dict;
+  const status = str(raw.status) || "idle";
+  const reason = str(raw.reason);
+  const step = str(raw.step);
+  const suggestion = (raw.suggestion ?? null) as Dict | null;
+  let text: string | null = null;
+  if (status === "running") text = `Måler nu${step ? `: ${step}` : ""}. Det tager op til en halv time.`;
+  else if (status === "aborted") text = `Målingen blev stoppet: ${reason || "ukendt årsag"}.`;
+  else if (status === "refused") text = `Målingen kunne ikke starte: ${reason || "ukendt årsag"}.`;
+  else if (status === "done") text = suggestion ? str(suggestion.text) || "Målingen er færdig." : "Målingen er færdig.";
+  const crackPercent = suggestion ? num(suggestion.crack_percent) : null;
+  const pulseLow = suggestion ? num(suggestion.pulse_low_percent) : null;
+  const pulseHigh = suggestion ? num(suggestion.pulse_high_percent) : null;
+  return {
+    status,
+    running: status === "running",
+    text,
+    crackPercent,
+    gainKPerPercent: suggestion ? num(suggestion.gain_k_per_percent) : null,
+    pulseLow,
+    pulseHigh,
+    canApply: status === "done" && crackPercent !== null && pulseLow !== null && pulseHigh !== null,
+  };
+}
+
+/** "Lær forfra" for eftervarmens model: hvornår, og om den stadig lærer (afterheat_model, 1.14.0-beta.19). */
+export function relearnInfo(model: Dict | null | undefined): { learning: boolean; since: number | null; text: string | null } {
+  const m = (model ?? {}) as Dict;
+  const since = num(m.relearn_at);
+  const learning = str(m.state) === "learning";
+  if (!learning || since === null) return { learning, since, text: null };
+  const at = new Date(since * 1000);
+  const clock = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+  const why = str(m.relearn_reason) === "basis changed" ? " (målingen af luften er ændret)" : "";
+  return { learning, since, text: `Lærer forfra siden ${clock}${why}` };
 }

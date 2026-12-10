@@ -34,8 +34,9 @@ from afterheat_pilot import (
     AfterheatPilot,
     PilotInputs,
 )
-from afterheat_actuators import AlgorithmPilot
+from afterheat_actuators import RELEARN_BASIS, RELEARN_OWNER, AlgorithmPilot, measurement_basis
 from afterheat_valve import ACTUATORS as AFTERHEAT_ACTUATORS, SETTING_DEFAULTS as VALVE_SETTING_DEFAULTS
+from afterheat_valve import CRACK_TEST_ACTIONS as VALVE_CRACK_TEST_ACTIONS, CRACK_TEST_KEY as VALVE_CRACK_TEST_KEY
 from afterheat_valve import ValveSettings, ValveSupervisor, hac1_percent, shelly_percent
 from afterheat_air_source import AIR_SOURCE_DEFAULT, AIR_SOURCES
 from shelly_valve import HOST_ERROR as SHELLY_HOST_ERROR, MAC_ERROR as SHELLY_MAC_ERROR
@@ -609,6 +610,10 @@ class ControllerState:
         self.balance_error: str | None = None
         # Counts the saves that touched a valve setting (lifts the valve's latch, see afterheat_valve).
         self.valve_saves = 0
+        # The owner's "start" / "stop" of the valve's opening-point measurement, taken by the engine (never saved).
+        self.valve_crack_test_request: str | None = None
+        # The owner's "Lær forfra" of the afterheat coil model, taken by the engine (never saved).
+        self.afterheat_relearn_request = False
         # Base level set by the engine's winter dry-air mode (never saved).
         self.winter_base: int | None = None
         self.data = dict(self.DEFAULTS)
@@ -962,6 +967,15 @@ class ControllerState:
             d["afterheat_valve_pulse_enabled"] = False
             d["afterheat_valve_pulse_low_percent"] = self.DEFAULTS["afterheat_valve_pulse_low_percent"]
             d["afterheat_valve_pulse_high_percent"] = self.DEFAULTS["afterheat_valve_pulse_high_percent"]
+        if not self._crack_ok(d):
+            d["afterheat_valve_crack_percent"] = self.DEFAULTS["afterheat_valve_crack_percent"]
+
+    @staticmethod
+    def _crack_ok(d: dict) -> bool:
+        """The opening point: 0 (automatic: closed + 1) or from the closed level up to under the open one."""
+        crack = float(d["afterheat_valve_crack_percent"])
+        return crack == 0 or (int(d["afterheat_valve_pulse_low_percent"]) <= crack
+                              < int(d["afterheat_valve_pulse_high_percent"]))
 
     ADVANCED_FLOATS = (
         ("house_area_m2", 20.0, 1000.0), ("ceiling_height_m", 1.8, 6.0),
@@ -994,6 +1008,7 @@ class ControllerState:
         ("afterheat_warm_bias_k", *AFTERHEAT_WARM_BIAS_RANGE_K),
         ("afterheat_valve_min_percent", 1.0, 30.0), ("afterheat_valve_max_percent", 20.0, 100.0),
         ("afterheat_shelly_relay_min_w", 0.0, 20.0),
+        ("afterheat_valve_motor_s_per_percent", 0.0, 10.0), ("afterheat_valve_crack_percent", 0.0, 40.0),
     )
     ADVANCED_INTS = (
         ("house_bathrooms", 0, 10), ("house_utility_rooms", 0, 10),
@@ -1010,7 +1025,7 @@ class ControllerState:
         ("night_cool_level", 1, None),
         ("afterheat_shelly_watchdog_s", 30, 300), ("afterheat_shelly_renew_s", 5, 60),
         ("afterheat_valve_pulse_low_percent", 1, 30), ("afterheat_valve_pulse_high_percent", 2, 40),
-        ("afterheat_valve_pulse_period_s", 60, 300),
+        ("afterheat_valve_pulse_period_s", 20, 300),
     )
 
     @staticmethod
@@ -1285,9 +1300,37 @@ class ControllerState:
         "presence_on_minutes", "presence_off_minutes",
     })
 
+    AFTERHEAT_RELEARN_KEY = "afterheat_model_relearn"
+
+    def take_afterheat_relearn(self) -> bool:
+        """The owner's last "Lær forfra" of the afterheat model, once."""
+        with self.lock:
+            request, self.afterheat_relearn_request = self.afterheat_relearn_request, False
+            return request
+
+    def take_valve_crack_test(self) -> str | None:
+        """The owner's last "start" / "stop" of the valve's opening-point measurement, once."""
+        with self.lock:
+            request, self.valve_crack_test_request = self.valve_crack_test_request, None
+            return request
+
     def configure(self, patch: dict[str, object]) -> dict[str, object]:
         with self.lock:
             backup = copy.deepcopy(self.data)
+            crack_test = None
+            if isinstance(patch, dict) and VALVE_CRACK_TEST_KEY in patch:
+                # An action, not a setting: checked here and handed to the engine after a good save.
+                crack_test = patch[VALVE_CRACK_TEST_KEY]
+                if crack_test not in VALVE_CRACK_TEST_ACTIONS:
+                    raise ControllerError("Find ventilens åbningspunkt: skal være start eller stop")
+                patch = {key: value for key, value in patch.items() if key != VALVE_CRACK_TEST_KEY}
+            relearn = False
+            if isinstance(patch, dict) and self.AFTERHEAT_RELEARN_KEY in patch:
+                # An action, not a setting: "Lær forfra" for the afterheat model, handed to the engine once.
+                if patch[self.AFTERHEAT_RELEARN_KEY] is not True:
+                    raise ControllerError("Lær forfra: skal være true")
+                relearn = True
+                patch = {key: value for key, value in patch.items() if key != self.AFTERHEAT_RELEARN_KEY}
             try:
                 result = self._configure(patch)
             except ControllerError:
@@ -1304,6 +1347,10 @@ class ControllerState:
                 raise
             if self.VALVE_KEYS & set(patch):
                 self.valve_saves += 1
+            if crack_test is not None:
+                self.valve_crack_test_request = str(crack_test)
+            if relearn:
+                self.afterheat_relearn_request = True
             return result
 
     def _configure(self, patch: dict[str, object]) -> dict[str, object]:
@@ -1621,6 +1668,8 @@ class ControllerState:
         "afterheat_shelly_ble", "afterheat_shelly_ble_mac",
         "afterheat_valve_pulse_enabled", "afterheat_valve_pulse_low_percent", "afterheat_valve_pulse_high_percent",
         "afterheat_valve_pulse_period_s", "afterheat_air_source",
+        "afterheat_valve_motor_s_per_percent", "afterheat_valve_crack_percent", "afterheat_valve_crack_test",
+        "afterheat_model_relearn",
         "afterheat_room_integral_minutes", "afterheat_room_max_step", "afterheat_room_weighted",
         "afterheat_room_band_k", "afterheat_room_offset_k",
         "night_cool_enabled", "top_level_limit_enabled", "night_cool_start", "night_cool_end", "night_cool_forecast_c", "night_cool_today_c",
@@ -1683,6 +1732,10 @@ class ControllerState:
         "afterheat_valve_pulse_low_percent": "Shelly: lukket under varmestød (%)",
         "afterheat_valve_pulse_high_percent": "Shelly: åben under varmestød (%)",
         "afterheat_valve_pulse_period_s": "Shelly: varmestød hvert (sekunder)",
+        "afterheat_valve_motor_s_per_percent": "Shelly: ventilens motor (sekunder pr. %)",
+        "afterheat_valve_crack_percent": "Shelly: vandet begynder at løbe ved (%)",
+        "afterheat_valve_crack_test": "Shelly: find ventilens åbningspunkt",
+        "afterheat_model_relearn": "Eftervarme: lær forfra",
         "afterheat_air_source": "Luft efter flade måles med",
     }
     # The valve settings: saving any of them also lifts a "Slået fra til næste gem" (afterheat_valve).
@@ -1773,6 +1826,12 @@ class ControllerState:
             raise ControllerError("Shelly: største åbning skal være mindst 5 % over mindste åbning")
         if int(d["afterheat_valve_pulse_high_percent"]) < int(d["afterheat_valve_pulse_low_percent"]) + 2:
             raise ControllerError("Shelly: varmestødets åbning skal være mindst 2 % over den lukkede")
+        if not self._crack_ok(d) and "afterheat_valve_crack_percent" not in patch:
+            # New closed/open levels left the saved opening point outside them: back to automatic.
+            d["afterheat_valve_crack_percent"] = self.DEFAULTS["afterheat_valve_crack_percent"]
+        if not self._crack_ok(d):
+            raise ControllerError("Shelly: punktet hvor vandet begynder at løbe skal være 0 (automatisk) "
+                                  "eller mellem lukket og åben under varmestød")
         if d["afterheat_shelly_ble"] is True and not d["afterheat_shelly_ble_mac"]:
             raise ControllerError("Bluetooth-reserven kræver Shellyens Bluetooth-adresse")
 
@@ -3400,6 +3459,15 @@ class ControllerEngine:
         except (TypeError, ValueError):
             return 0.0
 
+    def _afterheat_relearn(self, now: float, d: dict) -> None:
+        """The owner's "Lær forfra", or a new measurement basis (T2 correction, air sensor after the coil,
+        actuator; afterheat_actuators.measurement_basis): the model and all learned from the air start over."""
+        owner = self.config.take_afterheat_relearn()
+        changed = self.afterheat_pilot.control.check_basis(measurement_basis(d), now)
+        if owner or changed:
+            self.afterheat_pilot.relearn(now, RELEARN_OWNER if owner else RELEARN_BASIS)
+            self.afterheat_valve.relearn()
+
     def _afterheat_pilot(self, now: float, d: dict, target: float, afterheat_on: bool, frost_lock: bool,
                          frost_floor: float, flags: dict, fans_stopped: bool, override: bool) -> dict[str, object]:
         """Run the Pi afterheat control on the latest HAC1 values (see afterheat_pilot)."""
@@ -3428,6 +3496,7 @@ class ControllerEngine:
             fan_supply=values.get("fan_supply"), water_flow=values.get("water_flow"),
             before_heater=values.get("before_heater"), frost_sensor=values.get("frost_sensor"),
             air_high=values.get("air_high"), air_low=values.get("air_low"),
+            air_source=values.get("air_source") if isinstance(values.get("air_source"), str) else None,
             outdoor=self.external.get("outdoor_temperature"), extract=self.external.get("extract_temp"),
             master=values.get("master") is True,
             cool_boost=bool(flags.get("cool_boost_active") or flags.get("night_cool_active")),
@@ -3577,12 +3646,14 @@ class ControllerEngine:
                 afterheat_setpoint = math.floor(float(afterheat_setpoint) + 0.5)
             inputs = self._pilot_inputs(now, d, afterheat_target, afterheat_on, frost_lock, frost_floor,
                                         flags, fans_stopped, override is not None)
+            self._afterheat_relearn(now, d)
             # The Shelly valve first: while it drives, the pilot leaves HAC1's setpoint to it and the
             # coil model learns from the Shelly's opening (afterheat_valve).
             valve_view = self.valve_link.status()
             valve = self.afterheat_valve.update(
                 inputs, d, valve_view, self.afterheat_pilot.control.model,
-                tolerance=self.afterheat_pilot.control.tolerance, clock=interval_now, saves=self.config.valve_saves)
+                tolerance=self.afterheat_pilot.control.tolerance, clock=interval_now, saves=self.config.valve_saves,
+                crack_test=self.config.take_valve_crack_test())
             valve_driving = self.afterheat_valve.driving
             pilot = self.afterheat_pilot.update(replace(
                 inputs, valve_driving=valve_driving, valve_percent=self.afterheat_valve.model_percent(valve_view)))

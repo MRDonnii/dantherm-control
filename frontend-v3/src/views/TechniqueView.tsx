@@ -66,7 +66,7 @@ export function TechniqueView({
         })}
       </nav>
 
-      {activeTab === "afterheat" && <AfterheatControlPanel controller={controller} />}
+      {activeTab === "afterheat" && <AfterheatControlPanel controller={controller} csrf={csrf} onUpdated={onUpdated} />}
       {activeTab === "hardware" && (
         <ControllerHardwarePanel controller={controller} csrf={csrf} onUpdated={onUpdated} />
       )}

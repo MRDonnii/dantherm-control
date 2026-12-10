@@ -135,7 +135,8 @@ class PulseSettingsTests(unittest.TestCase):
             ({"afterheat_valve_pulse_low_percent": 0}, "Shelly: lukket under varmestød (%) skal være 1..30"),
             ({"afterheat_valve_pulse_low_percent": 11.5}, "Shelly: lukket under varmestød (%) skal være et heltal"),
             ({"afterheat_valve_pulse_high_percent": 41}, "Shelly: åben under varmestød (%) skal være 2..40"),
-            ({"afterheat_valve_pulse_period_s": 30}, "Shelly: varmestød hvert (sekunder) skal være 60..300"),
+            ({"afterheat_valve_pulse_period_s": 19}, "Shelly: varmestød hvert (sekunder) skal være 20..300"),
+            ({"afterheat_valve_pulse_period_s": 301}, "Shelly: varmestød hvert (sekunder) skal være 20..300"),
             ({"afterheat_valve_pulse_low_percent": 15}, PULSE_GAP_ERROR),
             ({"afterheat_valve_pulse_low_percent": 12, "afterheat_valve_pulse_high_percent": 13}, PULSE_GAP_ERROR),
         ]
@@ -157,7 +158,7 @@ class PulseSettingsTests(unittest.TestCase):
         path.write_text(json.dumps({"afterheat_valve_pulse_enabled": True, "afterheat_valve_pulse_low_percent": 20,
                                     "afterheat_valve_pulse_high_percent": 21, "afterheat_valve_pulse_period_s": 9}))
         data = ControllerState(path).data
-        self.assertEqual([data[key] for key in PULSE_KEYS], [False, 11, 16, 60])
+        self.assertEqual([data[key] for key in PULSE_KEYS], [False, 11, 16, 20])
 
 
 class EngineTests(unittest.TestCase):

@@ -368,6 +368,8 @@ class ControllerRuntime:
             # The warmer / colder of both fresh after-coil readings, for the valve's safety limits.
             "air_high": choice.high,
             "air_low": choice.low,
+            # Which reading steers now ("onewire" only while the own sensor is healthy).
+            "air_source": choice.active,
             "fan_supply": self._safe_number(self._first(state, "fan_supply_percent", "supply_fan_percent"), 0, 100),
             "water_flow": self.onewire.by_role("water_flow"),
             "before_heater": self.onewire.by_role("t2"),
