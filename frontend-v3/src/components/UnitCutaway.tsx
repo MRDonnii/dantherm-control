@@ -120,6 +120,39 @@ function ScrollFan({
   );
 }
 
+/** Large, easy-to-read key value tile shown under the desktop diagram. */
+function FooterTile({
+  label,
+  value,
+  sub,
+  accent,
+  onClick,
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  accent: string;
+  onClick?: () => void;
+}) {
+  const style = { "--tile-accent": accent } as CSSProperties;
+  const body = (
+    <>
+      <span className="cutaway-tile-label">{label}</span>
+      <span className="cutaway-tile-value">{value}</span>
+      {sub && <span className="cutaway-tile-sub">{sub}</span>}
+    </>
+  );
+  return onClick ? (
+    <button type="button" className="cutaway-tile" style={style} onClick={onClick} aria-label={`Åbn 24-timers graf for ${label}`}>
+      {body}
+    </button>
+  ) : (
+    <div className="cutaway-tile" style={style}>
+      {body}
+    </div>
+  );
+}
+
 /** Clickable temperature/sensor pill that opens the 24h chart pop-up. */
 function ClickableTempPill({
   x,
@@ -179,7 +212,7 @@ function ClickableTempPill({
         x={rx + (width - 8) / 2}
         y={y + 14.5}
         textAnchor="middle"
-        fontSize="9"
+        fontSize="10"
         fontWeight="620"
         fill="var(--text-secondary)"
       >
@@ -187,9 +220,9 @@ function ClickableTempPill({
       </text>
       <text
         x={rx + width / 2}
-        y={y + 32}
+        y={y + 34}
         textAnchor="middle"
-        fontSize="12.5"
+        fontSize="15.5"
         fontWeight="720"
         fill="var(--text-primary)"
         style={{ fontVariantNumeric: "tabular-nums" }}
@@ -281,7 +314,7 @@ function PleatedFilter({
         x={x + width / 2}
         y={y + height - 16}
         textAnchor="middle"
-        fontSize="10"
+        fontSize="11.5"
         fontWeight="720"
         fill="var(--text-primary)"
         style={{ fontVariantNumeric: "tabular-nums" }}
@@ -452,7 +485,7 @@ export function UnitCutaway({
     <div className="cutaway-wrap">
       <div className="cutaway-desktop">
         <svg
-          viewBox="0 0 920 475"
+          viewBox="0 0 920 416"
           className="cutaway-svg"
           role="img"
           aria-label="Interaktiv teknisk principskitse af Dantherm HCH 5 MK1, HAC 1 eftervarmeflade og 1-Wire vandkreds"
@@ -492,7 +525,7 @@ export function UnitCutaway({
         </defs>
 
         {/* Technical grid backdrop */}
-        <rect x="0" y="0" width="920" height="475" rx="16" fill="url(#dtGrid)" />
+        <rect x="0" y="0" width="920" height="416" rx="16" fill="url(#dtGrid)" />
 
         {/* Section Header Titles */}
         <text
@@ -943,7 +976,7 @@ export function UnitCutaway({
               x="328"
               y="216"
               textAnchor="middle"
-              fontSize="9"
+              fontSize="10"
               fontWeight="650"
               fill="var(--text-secondary)"
             >
@@ -953,7 +986,7 @@ export function UnitCutaway({
               x="332"
               y="236"
               textAnchor="middle"
-              fontSize="14.5"
+              fontSize="17"
               fontWeight="750"
               fill="var(--accent-teal)"
               style={{ fontVariantNumeric: "tabular-nums" }}
@@ -1074,7 +1107,7 @@ export function UnitCutaway({
               x="540"
               y="126"
               textAnchor="middle"
-              fontSize="12"
+              fontSize="13.5"
               fontWeight="730"
               fill="var(--text-primary)"
               style={{ fontVariantNumeric: "tabular-nums" }}
@@ -1151,7 +1184,7 @@ export function UnitCutaway({
               x="180"
               y="125"
               textAnchor="middle"
-              fontSize="11"
+              fontSize="13"
               fontWeight="730"
               fill="var(--text-primary)"
               style={{ fontVariantNumeric: "tabular-nums" }}
@@ -1470,14 +1503,14 @@ export function UnitCutaway({
               strokeOpacity="0.45"
               strokeWidth="1"
             />
-            <text x="687" y="233" fontSize="9.2" fontWeight="650" fill="var(--accent-orange)">
+            <text x="687" y="233" fontSize="9.8" fontWeight="650" fill="var(--accent-orange)">
               Fremløb
             </text>
             <text
               x="772"
               y="233"
               textAnchor="end"
-              fontSize="10"
+              fontSize="11.5"
               fontWeight="720"
               fill="var(--text-primary)"
               style={{ fontVariantNumeric: "tabular-nums" }}
@@ -1516,14 +1549,14 @@ export function UnitCutaway({
               strokeOpacity="0.45"
               strokeWidth="1"
             />
-            <text x="687" y="260" fontSize="9.2" fontWeight="650" fill="var(--accent-blue)">
+            <text x="687" y="260" fontSize="9.8" fontWeight="650" fill="var(--accent-blue)">
               Retur
             </text>
             <text
               x="772"
               y="260"
               textAnchor="end"
-              fontSize="10"
+              fontSize="11.5"
               fontWeight="720"
               fill="var(--text-primary)"
               style={{ fontVariantNumeric: "tabular-nums" }}
@@ -1562,14 +1595,14 @@ export function UnitCutaway({
               strokeOpacity="0.45"
               strokeWidth="1"
             />
-            <text x="687" y="287" fontSize="9.2" fontWeight="650" fill="var(--accent-teal)">
+            <text x="687" y="287" fontSize="9.8" fontWeight="650" fill="var(--accent-teal)">
               ΔT Afkøl.
             </text>
             <text
               x="772"
               y="287"
               textAnchor="end"
-              fontSize="10"
+              fontSize="11.5"
               fontWeight="720"
               fill="var(--text-primary)"
               style={{ fontVariantNumeric: "tabular-nums" }}
@@ -1644,7 +1677,7 @@ export function UnitCutaway({
               x="854"
               y="241"
               textAnchor="middle"
-              fontSize="11.5"
+              fontSize="13"
               fontWeight="730"
               fill="var(--accent-teal)"
               style={{ fontVariantNumeric: "tabular-nums" }}
@@ -1741,119 +1774,50 @@ export function UnitCutaway({
           </g>
         )}
 
-        {/* Bottom Telemetry Strip (Attic 1-Wire, RS485 Live Bus, Power & SFP) */}
-        <rect
-          x="14"
-          y="420"
-          width="894"
-          height="42"
-          rx="12"
-          fill="var(--bg-surface-solid)"
-          stroke="var(--border-subtle)"
-          strokeWidth="1.2"
-        />
-
-        {/* Segment 1: Loftrum (1-Wire) */}
-        <circle cx="32" cy="441" r="4" fill="var(--accent-cyan)" opacity="0.85" />
-        <text x="44" y="437" fontSize="9" fontWeight="620" fill="var(--text-muted)">
-          LOFTRUM (1-WIRE)
-        </text>
-        <text
-          x="44"
-          y="452"
-          fontSize="11.5"
-          fontWeight="720"
-          fill="var(--text-primary)"
-          style={{ fontVariantNumeric: "tabular-nums" }}
-        >
-          {fmtTemp(atticTemp)}
-        </text>
-
-        <line x1="210" y1="428" x2="210" y2="454" stroke="var(--border-subtle)" strokeWidth="1" />
-
-        {/* Segment 2: RS485 Modbus live bus cable */}
-        <line
-          x1="252"
-          y1="448"
-          x2="604"
-          y2="448"
-          stroke={rs485Healthy ? "var(--accent-teal)" : "var(--accent-amber)"}
-          strokeOpacity="0.28"
-          strokeWidth="3"
-          strokeLinecap="round"
-        />
-        <line
-          x1="252"
-          y1="448"
-          x2="604"
-          y2="448"
-          stroke={rs485Healthy ? "var(--accent-teal)" : "var(--accent-amber)"}
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          className="bus-stream"
-        />
-        {[
-          { x: 252, name: "HCH 5" },
-          { x: 428, name: "HAC 1" },
-          { x: 604, name: "Pi" },
-        ].map(node => (
-          <g key={node.name}>
-            <circle
-              cx={node.x}
-              cy="448"
-              r="4.2"
-              fill={rs485Healthy ? "var(--accent-teal)" : "var(--accent-amber)"}
-            />
-            <text
-              x={node.x}
-              y="437"
-              textAnchor="middle"
-              fontSize="9"
-              fontWeight="680"
-              fill="var(--text-primary)"
-            >
-              {node.name}
-            </text>
-          </g>
-        ))}
-        <text
-          x="340"
-          y="436"
-          textAnchor="middle"
-          fontSize="8.5"
-          fontWeight="650"
-          fill={rs485Healthy ? "var(--accent-teal)" : "var(--accent-amber)"}
-        >
-          {rs485Healthy ? "RS485 Modbus · Aktiv" : "RS485 · Tjek bus"}
-        </text>
-        <text
-          x="516"
-          y="436"
-          textAnchor="middle"
-          fontSize="8.5"
-          fontWeight="600"
-          fill="var(--text-muted)"
-        >
-          Live telemetri
-        </text>
-
-        <line x1="646" y1="428" x2="646" y2="454" stroke="var(--border-subtle)" strokeWidth="1" />
-
-        {/* Segment 3: Elforbrug & SFP */}
-        <text x="664" y="437" fontSize="9" fontWeight="620" fill="var(--text-muted)">
-          ELFORBRUG &amp; SFP
-        </text>
-        <text
-          x="664"
-          y="452"
-          fontSize="11.5"
-          fontWeight="720"
-          fill="var(--text-primary)"
-          style={{ fontVariantNumeric: "tabular-nums" }}
-        >
-          {fmtInt(unitPowerW, "W")} · SFP {sfpVal !== null ? fmtInt(sfpVal, "J/m³") : "—"}
-        </text>
       </svg>
+      <div className="cutaway-footer" aria-label="Nøgletal i stor skrift">
+        <div className="cutaway-footer-grid">
+          <FooterTile
+            label="Genvinding"
+            value={fmtInt(recoveryPct, "%")}
+            sub={bypassStatusText}
+            accent="var(--accent-teal)"
+            onClick={() => onOpenChart("recovery")}
+          />
+          <FooterTile
+            label="Blæsere ind / ud"
+            value={`${fmtInt(supplyPct)} / ${fmtInt(extractPct, "%")}`}
+            sub={supplyRpm !== null || extractRpm !== null ? `${fmtInt(supplyRpm)} / ${fmtInt(extractRpm, "rpm")}` : undefined}
+            accent="var(--accent-purple)"
+            onClick={() => onOpenChart("fans")}
+          />
+          <FooterTile
+            label="Vand afkøling"
+            value={waterDelta !== null ? `${fmt(waterDelta, 1)} K` : "—"}
+            sub={`Frem ${fmtTemp(flowTemp)} · Retur ${fmtTemp(returnTemp)}`}
+            accent="var(--accent-amber)"
+            onClick={() => onOpenChart("waterDelta")}
+          />
+          <FooterTile
+            label="Loftrum"
+            value={fmtTemp(atticTemp)}
+            sub="1-Wire føler"
+            accent="var(--accent-cyan)"
+          />
+          <FooterTile
+            label="Elforbrug"
+            value={fmtInt(unitPowerW, "W")}
+            sub={`SFP ${sfpVal !== null ? fmtInt(sfpVal, "J/m³") : "—"}`}
+            accent="var(--accent-blue)"
+          />
+          <div className={`cutaway-tile cutaway-bus${rs485Healthy ? "" : " warn"}`}>
+            <span className="cutaway-tile-label">{rs485Healthy ? "RS485 · Aktiv" : "RS485 · Tjek bus"}</span>
+            <span className="cutaway-bus-line" aria-hidden="true">
+              <b>HCH 5</b><i /><b>HAC 1</b><i /><b>Pi</b>
+            </span>
+          </div>
+        </div>
+      </div>
       </div>
 
       {/* MOBILE TWO-CARD VIEW (<= 720px) */}

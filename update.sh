@@ -40,6 +40,11 @@ for rel in "${required_source[@]}"; do
 done
 [[ -x ${venv}/bin/python ]] || { echo "Existing HCH5 Control virtualenv is missing; use the installer/recovery path." >&2; exit 2; }
 [[ -f ${config} && -f ${env_file} ]] || { echo "Persistent HCH5 Control configuration is missing; refusing in-place update." >&2; exit 2; }
+# Bluetooth reserve for the Shelly valve: keep bleak in the venv when the reserve is switched on.
+# Best effort only - an update never fails because pip cannot reach the internet.
+if grep -qE '"afterheat_shelly_ble": *true' "${state_dir}/controller.json" 2>/dev/null && ! "${venv}/bin/python" -c 'import bleak' 2>/dev/null; then
+  "${venv}/bin/pip" install -q 'bleak>=0.22,<2' || echo "Warning: could not install bleak; the Shelly Bluetooth reserve stays off until it is installed." >&2
+fi
 
 read_env() {
   local key=$1

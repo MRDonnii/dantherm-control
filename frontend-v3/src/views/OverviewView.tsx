@@ -348,7 +348,7 @@ export function OverviewView({
 
       {/* Main Cutaway + ControlDock grid */}
       <div className="overview-grid">
-        <section className="s-card">
+        <section className="s-card overview-unit-card">
           <div className="s-card-head">
             <div>
               <h2>Anlæg &amp; Luftstrømme</h2>

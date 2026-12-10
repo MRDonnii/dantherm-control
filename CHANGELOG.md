@@ -3,6 +3,10 @@
 ## Unreleased
 - **Registerliste:** Ny side [docs/REGISTERS.md](docs/REGISTERS.md) samler alle Modbus-registre for HCH5 MK1, HAC1 og HCH5 MKII, hvad de betyder, og om de er bekræftet live, kun sniffet, kun står i koden eller stadig er usikre.
 
+## 1.14.0-beta.15
+- Bluetooth-reserven til Shelly-ventilen: opdateringen holder nu Bluetooth-pakken installeret på Pi'en, når reserven er slået til. Styringen bruger Wi-Fi og skifter selv til Bluetooth, hvis Wi-Fi svigter.
+- **Anlæg & Luftstrømme fylder nu hele højden:** Panelet er lige så højt som *Styring & Hurtig-tilstande*. Den smalle linje i bunden af tegningen er skiftet ud med store felter for genvinding, blæsere, vandets afkøling, loftrum, elforbrug og bussen, og temperaturerne i tegningen er skrevet større.
+
 ## 1.14.0-beta.14
 - Eftervarme kan nu stilles i trin på 0,5 °C i web-siden (Shelly styrer efter halve grader; HAC1 bruger stadig hele grader som reserve).
 - **Ventilbjælken under termostaten på oversigten:** I *Styring & Hurtig-tilstande* står "Forudseende (MPC)" nu lige under temperaturen mellem − og +, og under termostaten vises ventilen som en bjælke (fx "Ventilen virker som 12,1 % åben" med varmestødet 11-16 % og prikken for lige nu), grøn når Shelly'en styrer, gul når HAC1 har overtaget og blå når HAC1 styrer uden Shelly. Overskriften viser kun, hvem der styrer, og hvor mange watt.
