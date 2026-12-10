@@ -1892,6 +1892,19 @@ button:disabled {
   .valve-gauge--compact:not(.valve-gauge--starting) .valve-gauge__sub { display: none; }
 }
 
+/* Indlejret under eftervarme-termostaten i Styring-panelet (1.14.0-beta.14) */
+.valve-gauge--dock { padding: 9px 12px 8px; gap: 5px; border-radius: 12px; }
+.valve-gauge--dock .valve-gauge__headline { font-size: 15px; font-weight: 650; }
+.valve-gauge--dock .valve-gauge__bar { height: 10px; border-radius: 5px; }
+.valve-gauge--dock .valve-gauge__scale { margin-top: 2px; }
+.valve-gauge--dock .valve-gauge__legend { font-size: 11.5px; gap: 3px 12px; }
+.valve-gauge--dock .valve-gauge__sub { font-size: 12px; }
+.valve-gauge__note { font-size: 11.5px; line-height: 1.35; color: var(--text-muted); }
+.thermo-caption {
+  margin-top: 1px; font-size: 0.68rem; font-weight: 600; letter-spacing: 0.02em; white-space: nowrap;
+  color: var(--text-muted);
+}
+
 /* HAC1 har overtaget, selv om Shelly'en er sat op */
 .valve-takeover {
   display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 12px;

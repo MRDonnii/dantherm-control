@@ -373,6 +373,33 @@ export function valveOverviewLine(v: ValveInfo, controller: Dict): string | null
 }
 
 /**
+ * Den korte note under ventilbjælken i Styring-panelet (1.14.0-beta.14). Varmestødets område står allerede
+ * i bjælkens forklaring, så her står kun stødets længde (eller hvorfor) og om Shelly'en svarer.
+ */
+export function valveDockNote(v: ValveInfo, controller: Dict): string | null {
+  if (v.controller !== "shelly") return null;
+  const parts: string[] = [];
+  if (v.pulse) {
+    const p = v.pulse;
+    if (p.duty !== null) parts.push(`Stød på ${fmtSeconds((p.duty / 100) * p.periodS)} hver ${fmtSeconds(p.periodS)}`);
+  } else if (v.reason) {
+    parts.push(v.reason);
+  }
+  const online = controller.afterheat_shelly_online;
+  if (online === false) parts.push("Shelly'en svarer ikke");
+  else if (online === true) parts.push("Shelly'en svarer");
+  if (controller.afterheat_valve_relay_ok === false) parts.push("relæet trækker ikke");
+  return parts.length ? parts.join(" · ") : null;
+}
+
+/** Hvem der styrer ventilen, kort til overskriften i Styring-panelet. */
+export function valveDriverShort(v: ValveInfo): string {
+  if (v.controller === "shelly") return "Shelly styrer";
+  if (v.controller === "starting") return "Shelly tager over";
+  return v.takeover ? "HAC1 har overtaget" : "HAC1 styrer";
+}
+
+/**
  * Skal detaljerne være åbne? De åbner af sig selv, når Shelly'en begynder at styre
  * (medmindre brugeren selv har lukket dem i denne session); ellers bevares brugerens valg.
  */

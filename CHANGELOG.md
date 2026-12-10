@@ -3,6 +3,10 @@
 ## Unreleased
 - **Registerliste:** Ny side [docs/REGISTERS.md](docs/REGISTERS.md) samler alle Modbus-registre for HCH5 MK1, HAC1 og HCH5 MKII, hvad de betyder, og om de er bekræftet live, kun sniffet, kun står i koden eller stadig er usikre.
 
+## 1.14.0-beta.14
+- Eftervarme kan nu stilles i trin på 0,5 °C i web-siden (Shelly styrer efter halve grader; HAC1 bruger stadig hele grader som reserve).
+- **Ventilbjælken under termostaten på oversigten:** I *Styring & Hurtig-tilstande* står "Forudseende (MPC)" nu lige under temperaturen mellem − og +, og under termostaten vises ventilen som en bjælke (fx "Ventilen virker som 12,1 % åben" med varmestødet 11-16 % og prikken for lige nu), grøn når Shelly'en styrer, gul når HAC1 har overtaget og blå når HAC1 styrer uden Shelly. Overskriften viser kun, hvem der styrer, og hvor mange watt.
+
 ## 1.14.0-beta.13
 - **Egen føler efter eftervarmefladen (beta, slået fra):** HAC1's føler efter fladen hakker (korte dyk og spidser på op til 2 grader). Nu kan en ekstra 1-wire-føler (DS18B20) sidde i kanalen 20-30 cm efter fladen. Under *Controller & Hardware → Ventilstyring med Shelly* vælger man føleren (den får rollen "Efter eftervarmeflade") og "Luft efter flade måles med: HAC1 / Egen føler (1-wire)". En ny føler, der ligner luften efter fladen, bliver foreslået, men aldrig valgt af sig selv. Begge målinger vises side om side.
 - **HAC1's føler er stadig med som kontrol:** Svarer den egne føler ikke, er dens måling over et minut gammel, viser den noget umuligt, eller er de to følere mere end 3 grader fra hinanden i over 2 minutter, skifter Pi'en selv tilbage til HAC1's føler og skriver hvorfor. Den egne føler bruges igen, når den har været i orden i 5 minutter. Grænsen ved 29-30 °C bruger altid den varmeste af de to målinger, og frostsikringen på luften den koldeste, så en føler aldrig kan skjule for varm eller for kold luft.

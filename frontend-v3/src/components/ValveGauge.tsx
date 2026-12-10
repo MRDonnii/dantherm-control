@@ -4,7 +4,19 @@ import { fmtValve, valveHeadline, valveSubline, type ValveInfo } from "../types"
  * Eftervarmeventilen som én rolig måler: hvem der styrer, ét stort tal og én zoomet bjælke (0–30 % osv.),
  * så 11–16 % kan læses. Under korte varmestød vises båndet low–high og "lige nu"-prikken.
  */
-export function ValveGauge({ info, compact = false }: { info: ValveInfo; compact?: boolean }) {
+export function ValveGauge({
+  info,
+  compact = false,
+  dock = false,
+  note = null,
+}: {
+  info: ValveInfo;
+  compact?: boolean;
+  /** Indlejret i Styring-panelet: ingen ramme og ingen "hvem styrer"-chip (står i overskriften), ingen advarsel (vises over). */
+  dock?: boolean;
+  /** Kort note under bjælken (kun dock). */
+  note?: string | null;
+}) {
   const { controller, effective, pulse, zTop } = info;
   const starting = controller === "starting";
   const hac1 = controller === "hac1";
@@ -16,25 +28,27 @@ export function ValveGauge({ info, compact = false }: { info: ValveInfo; compact
   const ticks: number[] = [];
   for (let t = 0; t <= zTop + 0.001; t += step) ticks.push(t);
   const labelStep = zTop <= 60 ? 10 : 20;
-  const subline = valveSubline(info);
+  const subline = dock ? (starting ? valveSubline(info) : null) : valveSubline(info);
   const showNow = pulse !== null && info.actual !== null;
 
   return (
     <div
-      className={`valve-gauge valve-gauge--${controller}${takeover ? " valve-gauge--takeover" : ""}${compact ? " valve-gauge--compact" : ""}`}
+      className={`valve-gauge valve-gauge--${controller}${takeover ? " valve-gauge--takeover" : ""}${compact ? " valve-gauge--compact" : ""}${dock ? " valve-gauge--dock" : ""}`}
       role="group"
       aria-label={`Ventilåbning. ${chip}. ${valveHeadline(info)}`}
     >
-      <div className="valve-gauge__head">
-        <span className="valve-gauge__label">Ventilåbning</span>
-        <span className="valve-gauge__chip">
-          <span className="valve-gauge__dot" aria-hidden="true" />
-          {chip}
-        </span>
-      </div>
+      {!dock && (
+        <div className="valve-gauge__head">
+          <span className="valve-gauge__label">Ventilåbning</span>
+          <span className="valve-gauge__chip">
+            <span className="valve-gauge__dot" aria-hidden="true" />
+            {chip}
+          </span>
+        </div>
+      )}
       <div className="valve-gauge__headline tabular">{valveHeadline(info)}</div>
       {subline && <div className="valve-gauge__sub">{subline}</div>}
-      {takeover && (
+      {takeover && !dock && (
         <div className="valve-gauge__sub valve-gauge__warn">
           {takeover.headline}
           {takeover.hint ? `. ${takeover.hint}.` : ""}
@@ -75,6 +89,7 @@ export function ValveGauge({ info, compact = false }: { info: ValveInfo; compact
           {showNow && <span><i className="lg-now" />lige nu {fmtValve(info.actual, true)}</span>}
         </div>
       )}
+      {dock && note && <div className="valve-gauge__note tabular">{note}</div>}
     </div>
   );
 }

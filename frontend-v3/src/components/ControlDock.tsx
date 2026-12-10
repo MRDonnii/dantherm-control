@@ -19,10 +19,11 @@ import {
   str,
   type Dict,
   valveInfo,
-  valveOverviewLine,
-  valveShortText,
+  valveDockNote,
+  valveDriverShort,
 } from "../types";
 import { ValveTakeoverNotice } from "./ValveStatus";
+import { ValveGauge } from "./ValveGauge";
 
 interface ControlDockProps {
   unit: Dict;
@@ -78,6 +79,8 @@ export function ControlDock({ unit, controller, csrf, onUpdated }: ControlDockPr
 
   const afterheatLevel = num(controller.afterheat_level);
   const valve = valveInfo(controller);
+  // Ventilbjælken under termostaten: når Shelly'en styrer/tager over, eller når HAC1's åbning kendes.
+  const showValveBar = valve.controller !== "hac1" || valve.pct !== null;
   const afterheatPowerW = num(controller.afterheat_power_w);
   const afterheatAlgoLabel = str(controller.afterheat_algorithm_label);
   const afterheatActive =
@@ -248,19 +251,12 @@ export function ControlDock({ unit, controller, csrf, onUpdated }: ControlDockPr
                   : "var(--accent-amber)",
             }}
           >
-            {valve.controller !== "hac1"
-              ? valveShortText(valve)
-              : valve.pct !== null
-                ? `Ventil ${valve.text} · HAC1`
-                : afterheatLevel !== null ? `HAC 1 trin ${fmtInt(afterheatLevel)}/10` : "HAC 1"}
+            {showValveBar
+              ? valveDriverShort(valve)
+              : afterheatLevel !== null ? `HAC 1 trin ${fmtInt(afterheatLevel)}/10` : "HAC 1"}
             {afterheatPowerW !== null ? ` · ${fmtInt(afterheatPowerW, "W")}` : ""}
           </span>
         </div>
-        {valveOverviewLine(valve, controller) && (
-          <div className="valve-overview-line tabular">
-            <strong>Shelly styrer</strong> · {valveOverviewLine(valve, controller)}
-          </div>
-        )}
         {valve.takeover && <ValveTakeoverNotice info={valve} compact />}
 
         <div className="thermo-row">
@@ -269,8 +265,8 @@ export function ControlDock({ unit, controller, csrf, onUpdated }: ControlDockPr
               type="button"
               className="round-step"
               aria-label="Sænk eftervarmemål"
-              disabled={busy || !afterheatEnabled || shownSetpoint - 1 < minSetpoint}
-              onClick={() => stepTemp(-1)}
+              disabled={busy || !afterheatEnabled || shownSetpoint - 0.5 < minSetpoint}
+              onClick={() => stepTemp(-0.5)}
             >
               <Minus size={16} />
             </button>
@@ -283,13 +279,16 @@ export function ControlDock({ unit, controller, csrf, onUpdated }: ControlDockPr
               >
                 {afterheatEnabled ? fmtTemp(shownSetpoint, shownSetpoint % 1 === 0 ? 0 : 1) : "Fra"}
               </div>
+              <div className="thermo-caption" title="Hvordan eftervarmen styres">
+                {afterheatAlgoLabel || "Mål for indblæsning"}
+              </div>
             </div>
             <button
               type="button"
               className="round-step"
               aria-label="Hæv eftervarmemål"
-              disabled={busy || (afterheatEnabled && shownSetpoint + 1 > maxSetpoint)}
-              onClick={() => stepTemp(1)}
+              disabled={busy || (afterheatEnabled && shownSetpoint + 0.5 > maxSetpoint)}
+              onClick={() => stepTemp(0.5)}
             >
               <Plus size={16} />
             </button>
@@ -311,26 +310,13 @@ export function ControlDock({ unit, controller, csrf, onUpdated }: ControlDockPr
           </button>
         </div>
 
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "8px",
-            flexWrap: "wrap",
-            fontSize: "0.75rem",
-            color: frostLockActive ? "var(--accent-blue)" : "var(--text-muted)",
-          }}
-        >
-          <span>
-            {frostLockActive
-              ? `Frostlås aktiv (min. ${fmtTemp(minSetpoint, 0)})`
-              : afterheatAlgoLabel || "Indblæsningstemperatur mål"}
-          </span>
-          {frostLockActive && afterheatAlgoLabel && (
-            <span style={{ color: "var(--text-muted)" }}>{afterheatAlgoLabel}</span>
-          )}
-        </div>
+        {frostLockActive && (
+          <div style={{ fontSize: "0.75rem", color: "var(--accent-blue)" }}>
+            Frostlås aktiv (min. {fmtTemp(minSetpoint, 0)})
+          </div>
+        )}
+
+        {showValveBar && <ValveGauge info={valve} dock note={valveDockNote(valve, controller)} />}
       </div>
 
       {/* Hurtig-tilstande */}

@@ -124,3 +124,19 @@ test("Forklaringen siger 'hvert 2. minut' (perioden), ikke '2 min ad gangen'", a
   assert.match(line, /åbner kort til 16 % hvert 2\. minut, ca\. 23 % af tiden\./);
   assert.doesNotMatch(line, /ad gangen/);
 });
+
+test("Styring-panelet: kort note under ventilbjælken og hvem der styrer", async () => {
+  const { valveDockNote, valveDriverShort } = await import("../src/types.ts");
+  const v = valveInfo(pulse);
+  assert.equal(valveDriverShort(v), "Shelly styrer");
+  assert.equal(valveDockNote(v, pulse), "Stød på 27 sek. hver 2 min · Shelly'en svarer");
+  const steady = { ...pulse, afterheat_valve_pulse_active: false, afterheat_valve_reason: "Holder målet", afterheat_shelly_online: false };
+  assert.equal(valveDockNote(valveInfo(steady), steady), "Holder målet · Shelly'en svarer ikke");
+  const fault = { ...pulse, afterheat_valve_state: "cooldown", afterheat_valve_active: false, afterheat_valve_pulse_active: null };
+  const vf = valveInfo(fault);
+  assert.equal(valveDriverShort(vf), "HAC1 har overtaget");
+  assert.equal(valveDockNote(vf, fault), null);
+  const noShelly = { afterheat_actuator: "hac1", afterheat_valve_state: "hac1", afterheat_valve_percent: 20 };
+  assert.equal(valveDriverShort(valveInfo(noShelly)), "HAC1 styrer");
+  assert.equal(valveDockNote(valveInfo(noShelly), noShelly), null);
+});
