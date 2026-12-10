@@ -66,6 +66,7 @@ interface AlgorithmNow extends Dict {
   afterheat_model?: AfterheatModel | null;
   afterheat_pilot_learned?: PilotLearned | null;
   heating_coil_after_temperature?: number | null;
+  actual_supply_air_temperature?: number | null;
 }
 
 interface AlgorithmReport {
@@ -224,7 +225,9 @@ export function AfterheatControlPanel({ controller }: { controller: Dict }) {
   const valveSrc = { ...(now ?? {}), ...controller } as Dict;
   const valveNow = valveInfo(valveSrc);
   const targetTemp = num(controller.afterheat_target ?? now?.afterheat_target);
-  const coilTemp = num(controller.heating_coil_after_temperature ?? now?.heating_coil_after_temperature);
+  // The air the control steers by (own 1-Wire sensor when chosen, else HAC1's T2AH).
+  const coilTemp = num(controller.actual_supply_air_temperature ?? now?.actual_supply_air_temperature ??
+    controller.heating_coil_after_temperature ?? now?.heating_coil_after_temperature);
   const reason = str(controller.afterheat_control_reason ?? now?.afterheat_control_reason, "—");
   const safetyCode = num(controller.afterheat_safety_override ?? now?.afterheat_safety_override) ?? 0;
   const safetyOverrideText =

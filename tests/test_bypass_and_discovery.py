@@ -489,3 +489,16 @@ class UnitSupplyFeedTests(unittest.TestCase):
                               "heating_coil_after_temperature_sample_monotonic": time.monotonic() - 3600})
         self.assertFalse(gateway.feed_unit_supply_temperature_if_due(None, now=100.0))
         self.assertEqual(writes, [])
+
+    def test_feeds_the_chosen_after_coil_air_not_t2ah(self):
+        # 1.14.0-beta.18: the own 1-Wire sensor when the controller shows it, else T2AH.
+        gateway, writes = self.gateway()
+        gateway.state.update({"heating_coil_after_temperature": 21.0,
+                              "heating_coil_after_temperature_sample_monotonic": time.monotonic()})
+        shown = [(22.6, "onewire_after_coil")]
+        gateway.controller.supply_air_display = lambda: shown[0]
+        self.assertTrue(gateway.feed_unit_supply_temperature_if_due(None, now=100.0))
+        self.assertEqual(writes[-1], (147, 2260))
+        shown[0] = (None, None)
+        self.assertTrue(gateway.feed_unit_supply_temperature_if_due(None, now=104.0))
+        self.assertEqual(writes[-1], (147, 2100))

@@ -480,7 +480,9 @@ export function airSourceInfo(c: Dict): AirSourceInfo {
     setting: c.afterheat_air_source === "onewire" ? "onewire" : "hac1",
     active: c.afterheat_air_source_active === "onewire" ? "onewire" : "hac1",
     reason: str(c.afterheat_air_source_reason) || null,
-    hac1: num(c.actual_supply_air_temperature ?? c.heating_coil_after_temperature),
+    // HAC1's own T2AH (since 1.14.0-beta.18 actual_supply_air_temperature is the own sensor when it steers).
+    hac1: num(c.hac1_t2ah_temperature ?? c.heating_coil_after_temperature ??
+      (String(c.actual_supply_air_temperature_source ?? "").startsWith("hac1") ? c.actual_supply_air_temperature : null)),
     own: num(c.afterheat_after_onewire_temperature),
     ownAge: num(c.afterheat_after_onewire_age_seconds),
     assignedId: assigned ? assigned.id : null,

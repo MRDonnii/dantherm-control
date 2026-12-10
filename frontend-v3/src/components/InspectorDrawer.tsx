@@ -493,7 +493,7 @@ export function InspectorDrawer({
             {zone === "afterheat" && (
               <>
                 <ZoneRow
-                  label="Mål / Indblæsning (T2AH)"
+                  label="Mål / Indblæsning"
                   value={`${controller.afterheat_enabled === false && controller.frost_lock_active !== true ? "Fra" : fmtTemp(controller.afterheat_setpoint, 1)} / ${fmtTemp(supplyTemp)}`}
                 />
                 <ZoneRow

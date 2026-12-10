@@ -21,7 +21,7 @@ from pathlib import Path
 from advanced_control import absolute_humidity, dry_air_stats, fan_curve, fit_fan_curve, side_constants, source_room, supply_after_core, supply_air_metrics
 from air_balance import HeatBalanceLearner, adopt, balance_from_temperatures, summarize, window_record
 from onewire_extras import OneWireExtras
-from afterheat_air_source import AirChoice, AirSourceSelector, suggest_after_coil
+from afterheat_air_source import AIR_RANGE_C, ONEWIRE_STALE_S, AirChoice, AirSourceSelector, suggest_after_coil
 from afterheat_pilot import STALE_S as PILOT_STALE_S
 import room_setup
 from afterheat_pilot import robust_temperature
@@ -905,6 +905,27 @@ class ControllerRuntime:
             "onewire_after_coil_suggestion": None if assigned else suggest_after_coil(sensors, before, t2ah),
         }
 
+    def supply_air_display(self, now: float | None = None) -> tuple[float | None, str | None]:
+        """The air after the afterheat coil as shown everywhere and fed to the unit as T2 (1.14.0-beta.18).
+
+        With ``afterheat_air_source`` = "onewire" it is the own 1-Wire sensor (role
+        "after_coil") as long as it measured within ONEWIRE_STALE_S, reads a possible
+        value and the selector has not fallen back; the same choice the control makes,
+        but without the short bridge to T2AH on a late 1-Wire round, so the shown value
+        does not flicker. Otherwise HAC1's (spike-filtered) T2AH. Returns (value, source):
+        "onewire_after_coil", "hac1_t2ah" or "hac1_t2ah_fallback" (onewire chosen, T2AH used).
+        """
+        mono = time.monotonic() if now is None else now
+        t2ah = self._safe_number(fresh_sensor_value(self.gateway_state, "heating_coil_after_temperature"), -35, 100)
+        if self.config.data.get("afterheat_air_source") != "onewire":
+            return (t2ah, "hac1_t2ah") if t2ah is not None else (None, None)
+        if not self.air_source.fallen_back:
+            own, age = self.onewire.reading("after_coil", mono)
+            if (own is not None and age is not None and age <= ONEWIRE_STALE_S
+                    and AIR_RANGE_C[0] <= own <= AIR_RANGE_C[1]):
+                return float(own), "onewire_after_coil"
+        return (t2ah, "hac1_t2ah_fallback") if t2ah is not None else (None, None)
+
     def _fireplace_signal_active(self, now: float) -> bool:
         if self.fireplace_signal_until is None or now > self.fireplace_signal_until:
             self.fireplace_signal = None
@@ -914,7 +935,7 @@ class ControllerRuntime:
 
     def _fireplace_supply_temperature(self) -> float | None:
         """The air going into the rooms: after the afterheat coil, else before it (1-Wire T2), else T1."""
-        for value in (fresh_sensor_value(self.gateway_state, "heating_coil_after_temperature"),
+        for value in (self.supply_air_display()[0],
                       self.onewire.by_role("t2"),
                       self._first(self._local_state(), "outdoor_temp", "outdoor_temperature")):
             number = self._safe_number(value, -40, 60)
@@ -1853,7 +1874,9 @@ class ControllerRuntime:
         before_heater = self.onewire.by_role("t2")
         before_source = "onewire_t2" if before_heater is not None else None
         sample_age = None
-        after_heater = fresh_sensor_value(self.gateway_state, "heating_coil_after_temperature")
+        after_heater = fresh_sensor_value(self.gateway_state, "heating_coil_after_temperature")  # HAC1's T2AH
+        # The air after the coil shown everywhere: the own 1-Wire sensor when chosen and healthy, else T2AH.
+        supply_air, supply_air_source = self.supply_air_display()
         frost_temperature = fresh_sensor_value(self.gateway_state, "heating_coil_frost_temperature")
         outdoor = self._safe_number(
             self._first(self._local_state(), "outdoor_temp", "outdoor_temperature"), -50, 60
@@ -1903,8 +1926,10 @@ class ControllerRuntime:
             **self._extract_duct_loss(),
             "actual_supply_before_heater_temperature_source": before_source,
             "actual_supply_before_heater_age_seconds": round(sample_age, 1) if sample_age is not None else None,
-            "actual_supply_air_temperature": after_heater,
-            "actual_supply_air_temperature_source": "hac1_t2ah" if after_heater is not None else None,
+            "actual_supply_air_temperature": supply_air,
+            "actual_supply_air_temperature_source": supply_air_source,
+            # HAC1's own after-coil sensor, kept for diagnostics (only a fallback when the 1-Wire sensor steers).
+            "hac1_t2ah_temperature": after_heater,
             **self._air_source_status(onewire_sensors, before_heater, after_heater),
             "t2ah_spike_filter_enabled": self.gateway_state.get("t2ah_spike_filter_enabled") is True,
             "t2ah_rejected_samples": self.gateway_state.get("t2ah_rejected_samples", 0),
@@ -1955,7 +1980,7 @@ class ControllerRuntime:
         for field in ("unit_energy_measured_today_kwh", "electricity_price_dkk_kwh", "heat_price_dkk_kwh"):
             result[field] = self.energy_signals.get(field) if fresh_energy else None
         result.update(supply_air_metrics(
-            outdoor, extract, before_heater, after_heater, supply_m3h,
+            outdoor, extract, before_heater, supply_air, supply_m3h,
             self._first(self.gateway_state, "bypass_active") is True,
             float(self.config.data.get("t2_offset_k") or 0.0),
         ))

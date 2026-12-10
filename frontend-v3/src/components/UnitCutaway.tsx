@@ -1728,7 +1728,7 @@ export function UnitCutaway({
           y={36}
           width={116}
           height={44}
-          label="T2AH Indblæs"
+          label="Indblæsning"
           value={fmtTemp(supplyTemp)}
           accent={afterheatActive ? "var(--accent-amber)" : "var(--accent-teal)"}
           align="end"
@@ -2008,7 +2008,7 @@ export function UnitCutaway({
               <span className="mobile-pill-value">{fmtTemp(t2Temp)}</span>
             </button>
             <button type="button" className="mobile-pill" style={{ borderColor: afterheatActive ? "var(--accent-amber)" : "var(--accent-teal)" }} onClick={() => onOpenChart("afterHeater")}>
-              <span className="mobile-pill-label">T2AH Indblæs</span>
+              <span className="mobile-pill-label">Indblæsning</span>
               <span className="mobile-pill-value">{fmtTemp(supplyTemp)}</span>
             </button>
             <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-amber)" }} onClick={() => onOpenChart("flowWater")}>

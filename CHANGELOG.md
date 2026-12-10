@@ -3,6 +3,13 @@
 ## Unreleased
 - **Registerliste:** Ny side [docs/REGISTERS.md](docs/REGISTERS.md) samler alle Modbus-registre for HCH5 MK1, HAC1 og HCH5 MKII, hvad de betyder, og om de er bekræftet live, kun sniffet, kun står i koden eller stadig er usikre.
 
+## 1.14.0-beta.18
+- **Den egne føler efter eftervarmefladen bliver den, der vises overalt:** Når "Luft efter flade måles med" står på *Egen føler (1-wire)*, viser oversigten, tegningen af anlægget, termostaten, *Eftervarmens styring*, inspektøren og graferne nu den egne føler som indblæsningstemperatur. Før viste de altid HAC1's føler, også når styringen brugte den egne. HAC1's føler laver korte forkerte dyk (fx 22,5 → 20,5 °C i én måling), så kurverne blev urolige uden grund.
+- **Anlægget og Home Assistant får samme tal:** Pi'en giver nu anlægget (HCH5) den egne følers værdi som indblæsningstemperatur (T2) i stedet for HAC1's. Derfor viser anlæggets T2, MQTT, historikken og Home Assistant det samme.
+- **HAC1's føler er kun reserve:** Svarer den egne føler ikke, er den over et minut gammel, eller viser den noget umuligt, bruges HAC1's føler automatisk, både til styring og visning, som hidtil. HAC1's måling gemmes stadig og kan ses som "HAC1 (reserve)" i grafen for indblæsningen.
+- Den egne føler måler ca. 1,5 grad mere end HAC1's. Når der skiftes mellem dem, laver kurverne derfor et lille hop.
+- Ny kolonne i historikken: `supply_air_temperature` (den viste luft efter fladen). Nye felter i `/api/controller/state`: `actual_supply_air_temperature_source` kan nu være `onewire_after_coil`, `hac1_t2ah` eller `hac1_t2ah_fallback`, og `hac1_t2ah_temperature` er HAC1's egen måling.
+
 ## 1.14.0-beta.17
 - **Eftervarmen lukker nu hurtigt, når luften bliver alt for varm:** Efter en kold start (fx når anlægget har været slukket, og fladen er kølet af) åbner ventilen hurtigt for at få varmen op. Før lukkede den bagefter kun langsomt igen, så luften efter fladen kunne løbe op til 29 °C, før grænsen stoppede den (set 10/12: 6,5 grader over målet). Nu gælder: Er luften mere end 1 grad over det, styringen sigter efter, lukker ventilen lige så hurtigt, som den åbner, når det er for koldt. Luften skal have været for varm i et halvt minut, så én forkert høj måling ikke lukker ventilen. Derefter stopper de korte varmestød med det samme, og det ekstra, styringen havde lagt til under den kolde start, aftager i løbet af et par minutter. Det fjernes ikke på én gang, for så falder luften for langt under målet bagefter. Tæt på målet, ved frostsikring og ved grænsen på 29-30 °C virker alt som før.
 

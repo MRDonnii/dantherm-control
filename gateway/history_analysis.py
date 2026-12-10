@@ -73,7 +73,7 @@ DATA_BASIS_TEXT = {
 }
 # Sensors with a freshness marker in the history and their Danish names.
 STALE_SENSORS = {
-    "supply_temp": "Indblæsning (T2AH)",
+    "supply_temp": "Indblæsning",
     "heating_coil_frost_temperature": "Frostføler",
     "outdoor_temp": "Ude (T1)",
     "extract_temp": "Udsugning (T3)",

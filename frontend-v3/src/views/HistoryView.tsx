@@ -62,6 +62,7 @@ const PLAUSIBLE_BOUNDS: Record<string, [number, number]> = {
   outdoor_temp: [-40, 45],
   supply_temp: [-10, 60],
   heating_coil_after_temperature: [-10, 60],
+  supply_air_temperature: [-10, 60],
   extract_temp: [-10, 50],
   exhaust_temp: [-40, 45],
   flow_temperature: [-10, 95],
@@ -985,8 +986,8 @@ export function HistoryView({ controller }: { controller: Dict }) {
           onHover={handleHover}
           series={[
             {
-              key: "heating_coil_after_temperature",
-              fallbackKey: "supply_temp",
+              key: "supply_air_temperature",
+              fallbackKey: "heating_coil_after_temperature",
               label: "Indblæsning",
               unit: "°C",
               color: "var(--accent-blue)",

@@ -2011,13 +2011,26 @@ class Gateway:
         reports as T2 (FC04 register 1). Captures 2026-09-23 07:41-08:15:
         402 of 415 writes were read back as the next T2. Without this the
         unit's T2 stays frozen at the last HCP4 value once Pi is master.
+
+        Since 1.14.0-beta.18 the value is the chosen air after the coil
+        (``controller.supply_air_display``): the own 1-Wire sensor when
+        ``afterheat_air_source`` is "onewire" and it is healthy, else T2AH,
+        so the unit's T2, MQTT, the history and HA show the same air.
         """
         now = time.monotonic() if now is None else now
         if now - self.last_unit_supply_feed < 3.0:
             return False
         if not self.controller.hardware_writes_allowed():
             return False
-        value = fresh_sensor_value(self.state, "heating_coil_after_temperature")
+        value = None
+        display = getattr(self.controller, "supply_air_display", None)
+        if display is not None:
+            try:
+                value = display()[0]
+            except Exception as error:  # noqa: BLE001 - the feed falls back to T2AH
+                LOG.debug("Supply air choice unavailable: %s", error)
+        if value is None:
+            value = fresh_sensor_value(self.state, "heating_coil_after_temperature")
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not -35 <= float(value) <= 100:
             return False
         self.last_unit_supply_feed = now

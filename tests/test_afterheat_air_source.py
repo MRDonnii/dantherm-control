@@ -289,5 +289,59 @@ class RuntimeTests(unittest.TestCase):
         self.assertIsNone(status["afterheat_air_source_reason"])
 
 
+class SupplyAirDisplayTests(unittest.TestCase):
+    """1.14.0-beta.18: the chosen after-coil air is what is shown everywhere and fed to the unit."""
+
+    make_runtime = RuntimeTests.make_runtime
+
+    def test_own_sensor_is_shown_when_chosen_and_healthy(self):
+        runtime = self.make_runtime("onewire")
+        runtime._afterheat_inputs()
+        self.assertEqual(runtime.supply_air_display(), (23.1, "onewire_after_coil"))
+        snap = runtime.snapshot()
+        self.assertEqual(snap["actual_supply_air_temperature"], 23.1)
+        self.assertEqual(snap["actual_supply_air_temperature_source"], "onewire_after_coil")
+        self.assertEqual(snap["hac1_t2ah_temperature"], 22.0)
+
+    def test_a_late_round_still_shows_the_own_sensor(self):
+        # 30 s old: the control bridges to T2AH for one look, the shown value does not flicker.
+        runtime = self.make_runtime("onewire")
+        runtime.onewire.readings = {AFTER: (23.1, time.monotonic() - 30.0)}
+        runtime._afterheat_inputs()
+        self.assertEqual(runtime.air_choice.active, "hac1")
+        self.assertEqual(runtime.supply_air_display(), (23.1, "onewire_after_coil"))
+
+    def test_falls_back_to_t2ah_when_stale_and_stays_while_returning(self):
+        runtime = self.make_runtime("onewire")
+        runtime.onewire.readings = {AFTER: (23.1, time.monotonic() - ONEWIRE_STALE_S - 5)}
+        runtime._afterheat_inputs()
+        self.assertEqual(runtime.supply_air_display(), (22.0, "hac1_t2ah_fallback"))
+        # Fresh again, but the selector waits RETURN_S before the own sensor steers: the display follows it.
+        runtime.onewire.readings = {AFTER: (23.1, time.monotonic() - 2.0)}
+        runtime._afterheat_inputs()
+        self.assertEqual(runtime.supply_air_display(), (22.0, "hac1_t2ah_fallback"))
+
+    def test_impossible_own_reading_is_never_shown(self):
+        runtime = self.make_runtime("onewire")
+        runtime.onewire.readings = {AFTER: (85.0, time.monotonic() - 2.0)}
+        self.assertEqual(runtime.supply_air_display(), (22.0, "hac1_t2ah_fallback"))
+
+    def test_hac1_setting_shows_t2ah(self):
+        runtime = self.make_runtime("hac1")
+        runtime._afterheat_inputs()
+        self.assertEqual(runtime.supply_air_display(), (22.0, "hac1_t2ah"))
+        self.assertEqual(runtime.snapshot()["actual_supply_air_temperature_source"], "hac1_t2ah")
+
+    def test_nothing_fresh_shows_nothing(self):
+        runtime = self.make_runtime("onewire")
+        runtime.onewire.readings = {}
+        runtime.gateway_state["heating_coil_after_temperature_sample_monotonic"] = time.monotonic() - 3600
+        runtime._afterheat_inputs()
+        self.assertEqual(runtime.supply_air_display(), (None, None))
+
+    def test_history_has_the_shown_column(self):
+        self.assertIn("supply_air_temperature", HISTORY_FIELDS)
+
+
 if __name__ == "__main__":
     unittest.main()

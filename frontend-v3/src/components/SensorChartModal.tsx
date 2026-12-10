@@ -65,6 +65,7 @@ const PLAUSIBLE_BOUNDS: Record<string, [number, number]> = {
   outdoor_temp: [-40, 45],
   supply_temp: [-10, 65],
   heating_coil_after_temperature: [-10, 65],
+  supply_air_temperature: [-10, 65],
   afterheat_before_temperature: [-20, 60],
   heating_coil_frost_temperature: [-20, 95],
   extract_temp: [-10, 50],
@@ -230,10 +231,10 @@ function getSensorConfig(
         },
         comparisons: [
           {
-            id: "heating_coil_after_temperature",
-            key: "heating_coil_after_temperature",
-            fallbackKey: "supply_temp",
-            label: "Efter flade T2AH",
+            id: "supply_air_temperature",
+            key: "supply_air_temperature",
+            fallbackKey: "heating_coil_after_temperature",
+            label: "Efter flade",
             unit: "°C",
             decimals: 1,
             color: "var(--accent-amber)",
@@ -244,17 +245,17 @@ function getSensorConfig(
 
     case "afterHeater":
       return {
-        title: "Indblæsning · T2AH efter eftervarme",
+        title: "Indblæsning · luft efter eftervarme",
         note: "Endelig indblæsningstemperatur til boligen sammenholdt med mål og HAC 1 ventiltrin (0–10).",
         icon: <Flame size={18} style={{ color: "var(--accent-amber)" }} />,
         liveValue:
           num(controller.actual_supply_air_temperature) ??
           num(unit.heating_coil_after_temperature),
         primary: {
-          id: "heating_coil_after_temperature",
-          key: "heating_coil_after_temperature",
-          fallbackKey: "supply_temp",
-          label: "Indblæsning T2AH",
+          id: "supply_air_temperature",
+          key: "supply_air_temperature",
+          fallbackKey: "heating_coil_after_temperature",
+          label: "Indblæsning",
           unit: "°C",
           decimals: 1,
           color: "var(--accent-amber)",
@@ -276,6 +277,15 @@ function getSensorConfig(
             unit: "°C",
             decimals: 1,
             color: "var(--accent-teal)",
+          },
+          {
+            id: "heating_coil_after_temperature",
+            key: "heating_coil_after_temperature",
+            label: "HAC1 (reserve)",
+            unit: "°C",
+            decimals: 1,
+            color: "var(--text-muted)",
+            dashed: true,
           },
         ],
         showAfterheatLevel: true,

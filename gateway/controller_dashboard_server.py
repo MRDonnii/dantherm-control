@@ -190,6 +190,12 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         except Exception:  # noqa: BLE001 - an optional history value never breaks the snapshot
             merged["afterheat_before_temperature"] = None
             merged["afterheat_after_onewire_temperature"] = None
+        # The air after the coil as shown everywhere (1.14.0-beta.18): own 1-Wire when chosen, else T2AH.
+        try:
+            display = getattr(self.controller_runtime, "supply_air_display", None)
+            merged["supply_air_temperature"] = display()[0] if display is not None else None
+        except Exception:  # noqa: BLE001
+            merged["supply_air_temperature"] = None
         return merged
 
     def record_additional_history(self) -> None:
@@ -223,7 +229,8 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         "afterheat_next_action", "afterheat_algorithm", "afterheat_algorithm_label", "afterheat_algorithm_active",
         "afterheat_algorithm_wanted", "afterheat_algorithm_why", "afterheat_algorithm_state",
         "afterheat_safety_override", "afterheat_algorithm_forecast", "afterheat_model", "afterheat_ha", "afterheat_pilot_learned",
-        "actual_supply_air_temperature", "heating_coil_after_temperature", "afterheat_frost_lock",
+        "actual_supply_air_temperature", "actual_supply_air_temperature_source", "hac1_t2ah_temperature",
+        "heating_coil_after_temperature", "afterheat_frost_lock",
         # The Shelly valve (1.14.0-beta.8, afterheat_valve).
         "afterheat_actuator", "afterheat_valve_state", "afterheat_valve_active", "afterheat_valve_percent",
         "afterheat_valve_wanted", "afterheat_valve_command", "afterheat_valve_low_percent",
