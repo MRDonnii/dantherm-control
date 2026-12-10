@@ -42,7 +42,11 @@ LOG = logging.getLogger("shelly-valve")
 RPC_TIMEOUT_S = 2.5          # one WiFi call
 BLE_CALL_BUDGET_S = 4.0      # what a Bluetooth transport may take per call (a whole pass stays <= ~7 s)
 LOOP_S = 1.0
-READBACK_AFTER_S = 4.0       # read back this long after a set (the Shelly's 3 s transition is over)
+READBACK_AFTER_S = 4.0       # read back this long after a set (any transition is long over)
+# Light.Set fades by default (the dimmer's own transition, 3 s in its config): every opening is sent
+# with this explicit short transition (1.14.0-beta.20) so short pulses are sharp edges. A firmware that
+# refuses the argument (-103 naming it) gets the opening again at once without it (``no_transition``).
+SET_TRANSITION_S = 0.5
 OFF_POLL_S = 30.0            # while off: look every 30 s (so the WebUI can show the connection)
 RETRY_S = 5.0                # after a failed pass
 WISH_STALE_S = 15.0          # a wish not renewed this long turns the Shelly off
@@ -107,6 +111,11 @@ def wants_whole_percent(error: BaseException) -> bool:
     if named:
         return "brightness" in named
     return "brightness" in text or ("integer" in text and "toggle_after" not in text)
+
+
+def wants_no_transition(error: BaseException) -> bool:
+    """The Shelly refused the explicit transition (-103 naming 'transition_duration')."""
+    return is_answer(error) and "transition" in error.detail.lower()
 
 
 def clean_host(value: object) -> str:
@@ -176,22 +185,30 @@ def check_watchdog(toggle_after: object) -> int:
 
 
 def light_set_on(transport: object, send, brightness: float, toggle_after: int) -> dict:
-    """Light.Set on through ``send(brightness, seconds)`` (the transport's own call), shared by WiFi
-    and Bluetooth: 0.1 % (a float), or whole percent (an int) once the transport is ``whole_percent``.
-    A decimal refused as not whole marks the transport and is sent again at once in whole percent."""
+    """Light.Set on through ``send(brightness, seconds, transition)`` (the transport's own call), shared
+    by WiFi and Bluetooth: 0.1 % (a float), or whole percent (an int) once the transport is
+    ``whole_percent``; ``transition`` SET_TRANSITION_S, or None once the transport is ``no_transition``.
+    A decimal refused as not whole marks the transport and is sent again at once in whole percent; a
+    refused transition likewise marks it and is sent again at once without one."""
     value = check_brightness(brightness)
     seconds = check_watchdog(toggle_after)
-    if getattr(transport, "whole_percent", False) is True:
-        return send(round_whole(value), seconds)
-    try:
-        return send(value, seconds)
-    except ShellyRefused as error:
-        if not wants_whole_percent(error):
-            raise
-        transport.whole_percent = True
-        LOG.warning("Shelly %s: the firmware takes whole percent only (%s); %.1f %% is sent as %d %%",
-                    getattr(transport, "channel", "?"), error.detail, value, round_whole(value))
-        return send(round_whole(value), seconds)
+    for _attempt in range(3):
+        whole = getattr(transport, "whole_percent", False) is True
+        transition = None if getattr(transport, "no_transition", False) is True else SET_TRANSITION_S
+        try:
+            return send(round_whole(value) if whole else value, seconds, transition)
+        except ShellyRefused as error:
+            if transition is not None and wants_no_transition(error):
+                transport.no_transition = True
+                LOG.warning("Shelly %s: the firmware takes no transition (%s); openings are sent without one",
+                            getattr(transport, "channel", "?"), error.detail)
+                continue
+            if whole or not wants_whole_percent(error):
+                raise
+            transport.whole_percent = True
+            LOG.warning("Shelly %s: the firmware takes whole percent only (%s); %.1f %% is sent as %d %%",
+                        getattr(transport, "channel", "?"), error.detail, value, round_whole(value))
+    raise ShellyError("Shellyen afviste åbningen")
 
 
 def parse_status(data: object) -> dict[str, object]:
@@ -221,6 +238,7 @@ class ShellyRpc:
         self.timeout = timeout
         self.opener = opener if opener is not None else build_opener(ProxyHandler({}))
         self.whole_percent = False  # the firmware takes whole percent only (learnt from a -103)
+        self.no_transition = False  # the firmware refused the explicit short transition (light_set_on)
 
     def _get(self, method: str, query: str, need_dict: bool = True) -> dict:
         """One RPC. ``need_dict`` False (Light.Set): the Shelly answers ``null`` on success, so any
@@ -263,9 +281,11 @@ class ShellyRpc:
     def set_on(self, brightness: float, toggle_after: int) -> dict:
         return light_set_on(self, self._send_on, brightness, toggle_after)
 
-    def _send_on(self, value: float | int, seconds: int) -> dict:
+    def _send_on(self, value: float | int, seconds: int, transition: float | None = None) -> dict:
         number = str(value) if isinstance(value, int) else f"{value:.1f}"
-        return self._get("Light.Set", f"id=0&on=true&brightness={number}&toggle_after={seconds}", need_dict=False)
+        fade = "" if transition is None else f"&transition_duration={transition:g}"
+        return self._get("Light.Set", f"id=0&on=true&brightness={number}&toggle_after={seconds}{fade}",
+                         need_dict=False)
 
     def set_off(self) -> dict:
         return self._get("Light.Set", "id=0&on=false", need_dict=False)

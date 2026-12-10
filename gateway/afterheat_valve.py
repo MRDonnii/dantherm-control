@@ -38,8 +38,8 @@ import math
 from collections import deque
 from dataclasses import dataclass
 
-from afterheat_control import (HARD_FLOOR_DEFAULT_K, SOFT_FLOOR_DEFAULT_K, WARM_BIAS_K, CoilModel, clamp, danish,
-                               interp, inverse, num)
+from afterheat_control import (HARD_FLOOR_DEFAULT_K, SOFT_FLOOR_DEFAULT_K, WARM_BIAS_K, CoilModel,
+                               clamp, danish, interp, inverse, num)
 from afterheat_pilot import (FROST_TARGET_MARGIN_K, LEVEL_MAX, PI_GAIN_DEFAULT, PI_INTEGRAL_MINUTES_DEFAULT,
                              SETPOINT_MAX, SETPOINT_MIN, STALE_S, SUMMER_EXTRACT_C, SUMMER_OUTDOOR_C, AfterheatPilot,
                              PilotInputs, hac1_action, hac1_setpoint)
@@ -97,6 +97,13 @@ PULSE_MIN_OFF_S = 10.0        # a shorter pause becomes continuous `high`
 # below one look of the controller loop (PULSE_LOOK_S, its default tick): a shorter pulse cannot be timed.
 PULSE_MIN_REF_S = 120.0
 PULSE_LOOK_S = 2.0
+# The supply in the feed-forward (1.14.0-beta.20, review): the coil's own supply sensor reads the water
+# that flows; while the valve stands closed (also the closed part of each pulse) the pipe stands still and
+# cools, so its reading is taken only while the motor is above the opening point, else the last value from
+# flowing water is held. It follows those readings smoothed over WATER_FF_TAU_S of flowing time and at most
+# WATER_FF_K_PER_MIN (one odd look moves it at most 0.8 K; a real 8 K step is mostly through in a minute).
+WATER_FF_TAU_S = 20.0
+WATER_FF_K_PER_MIN = 12.0
 GLITCH_DROP_K = 0.3           # a fall larger than this in one look ...
 GLITCH_HOLD_S = 15.0          # ... is held at the last good air this long (rises pass at once)
 PULSE_LOW_CHECK_S = 600.0     # at `low` this long with the air clearly warm: the valve did not close
@@ -137,6 +144,13 @@ START_WORDS = {"model": "beregnet", "hac1_avg": "HAC1's gennemsnit", "hac1_level
 # ------------------------------------------------------------ the supervisor
 START_TIMEOUT_S = 15.0        # a good readback within this long after starting, or hand back
 FAULT_COOLDOWN_S = 600.0      # after a Shelly fault HAC1 drives this long
+# The seat-leak note (1.14.0-beta.20): the valve has stood closed (at `low`, no pulse) this long while
+# the coil's return water stays this much above the air before the coil (the supply clearly warm enough
+# to tell): water still passes the seat. Only a note; `_check_low` stays what acts on the air.
+SEAT_LEAK_AFTER_S = 900.0
+SEAT_LEAK_K = 6.0             # return over the air before the coil: a leak ...
+SEAT_LEAK_CLEAR_K = 4.0       # ... gone again under this
+SEAT_LEAK_SUPPLY_K = 15.0     # the supply must be this far above the air before the coil
 FROST_HOLD_S = 1800.0         # after a cold frost sensor or too cold air, HAC1 drives at least this long
 COLD_AIR_BELOW_FLOOR_K = 0.5
 LATCH_FAULTS = 3              # this many faults ...
@@ -461,6 +475,14 @@ class ValveLaw:
         self.r: float | None = None          # ... and what the law aims at (goal + warm bias)
         self.hot = False                     # the air is clearly too warm (HOT_K above r) ...
         self.hot_since: float | None = None  # ... since when (it must hold HOT_HOLD_S first)
+        # The supply the law uses (see WATER_FF_TAU_S): its value, source, whether it came from flowing
+        # water, when; and (supply, air in) at the last update for the disturbance feed-forward (10a).
+        self.w_ff: float | None = None
+        self.w_ff_src: str | None = None
+        self.w_ff_flowing = False
+        self.w_ff_at: float | None = None
+        self.ff_prev: tuple[float, float | None] | None = None
+        self.flowing = False                 # the motor is above the opening point now
         # Pulses at the seat (``pulse=True``).
         self.pulsing = False
         self.p_start: float | None = None    # start of the current period
@@ -543,7 +565,8 @@ class ValveLaw:
                pulse_high: float = PULSE_DEFAULTS["high"],
                pulse_period_s: float = PULSE_DEFAULTS["period_s"], air_high: float | None = None,
                air_low: float | None = None, motor_s_per_percent: float = 0.0,
-               crack_percent: float = CRACK_AUTO, resume: float | None = None) -> dict[str, object]:
+               crack_percent: float = CRACK_AUTO, resume: float | None = None,
+               air_source: str | None = None, water_source: str | None = None) -> dict[str, object]:
         """One look at the coil; ``output`` is the opening in force (%). The result holds the one to send.
 
         ``hac1_mean`` (the first update only): HAC1's mean opening while it drove the valve lately, a
@@ -558,6 +581,12 @@ class ValveLaw:
         opening point (CRACK_AUTO: `low` + 1); the pulses are sized to what the motor does. 0 s/%: an
         instant valve, the pulses exactly as before.
         ``resume`` (the first update only): the opening before the opening-point measurement; the law starts there.
+        ``air_source`` (1.14.0-beta.20): which reading ``air`` is, "onewire" (the own sensor) or "hac1"; the
+        glitch filter (``_dip_filter``) is for HAC1's T2AH only.
+        ``water`` is the supply the coil gets (afterheat_water): the model's scale, and so the feed-forward,
+        follows it (a lower supply opens the valve before the air falls). ``water_source``
+        (afterheat_water.WaterSide): "coil", "held", "district" or None; a change of source is no disturbance.
+        A coil reading is taken only while water flows (see WATER_FF_TAU_S).
         """
         spp = clamp(float(motor_s_per_percent), *MOTOR_S_PER_PERCENT_RANGE)
         self._motor_now(float(now), spp, num(output))
@@ -568,7 +597,8 @@ class ValveLaw:
                               coil_warm=coil_warm, frost_guard=frost_guard, no_raise=no_raise, model=model,
                               trend=trend, hac1_mean=hac1_mean, step=step, pulse=pulse, pulse_low=pulse_low,
                               pulse_high=pulse_high, pulse_period_s=pulse_period_s, air_high=air_high,
-                              air_low=air_low, spp=spp, crack_percent=crack_percent, resume=resume)
+                              air_low=air_low, spp=spp, crack_percent=crack_percent, resume=resume,
+                              air_source=air_source, water_source=water_source)
         sent = num(result.get("output_percent"))
         if sent is not None:
             self.motor_cmd = float(sent)
@@ -582,20 +612,53 @@ class ValveLaw:
     def _update(self, *, now, air, output, target, fan, water, air_in, frost_lock, frost_floor, gain,
                 integral_minutes, warm_bias_k, soft_floor_k, hard_floor_k, min_percent, max_percent, coil_warm,
                 frost_guard, no_raise, model, trend, hac1_mean, step, pulse, pulse_low, pulse_high, pulse_period_s,
-                air_high, air_low, spp, crack_percent, resume) -> dict[str, object]:
+                air_high, air_low, spp, crack_percent, resume, air_source=None,
+                water_source=None) -> dict[str, object]:
+        self._note_flow(float(now), output, float(crack_percent), float(pulse_low))
         args = dict(now=now, air=air, output=output, target=target, fan=fan, water=water, air_in=air_in,
                     frost_lock=frost_lock, frost_floor=frost_floor, gain=gain, integral_minutes=integral_minutes,
                     warm_bias_k=warm_bias_k, soft_floor_k=soft_floor_k, hard_floor_k=hard_floor_k,
                     min_percent=min_percent, max_percent=max_percent, coil_warm=coil_warm,
                     frost_guard=frost_guard, no_raise=no_raise, model=model, trend=trend, hac1_mean=hac1_mean,
-                    step=step, air_high=air_high, air_low=air_low, resume=resume)
+                    step=step, air_high=air_high, air_low=air_low, resume=resume, water_source=water_source)
         if not pulse:
             if self.pulsing:
                 self._pulse_stop()
             self.pulse_low_eff = self.pulse_high = None
             return self._law(**args)
         return self._pulsed(args, float(pulse_low), float(pulse_high), float(pulse_period_s), spp,
-                            float(crack_percent))
+                            float(crack_percent), air_source)
+
+    def _note_flow(self, now: float, output: object, crack: float, pulse_low: float) -> None:
+        """Whether water flows through the coil now: the motor (else the opening in force) above the opening point."""
+        pos = self.motor_pos if self.motor_pos is not None else num(output)
+        if crack <= CRACK_AUTO:
+            crack = max(OUTPUT_MIN_PERCENT, pulse_low - self.pulse_low_drop) + CRACK_ABOVE_LOW
+        self.flowing = pos is not None and pos > crack + 1e-9
+
+    def _water(self, now: float, water: object, source: str | None) -> tuple[float | None, bool]:
+        """The supply the law uses now, and whether the feed-forward (10a) may act on its change (see
+        WATER_FF_TAU_S). A coil reading counts only while water flows; the district-heating unit's
+        value (less the pipe's loss) does not depend on the valve. A new source starts afresh (no 10a)."""
+        w = num(water)
+        if w is None:
+            self.w_ff, self.w_ff_src, self.w_ff_flowing, self.w_ff_at = None, None, False, None
+            return None, False
+        flowing = source == "district" or self.flowing
+        fresh_start = self.w_ff is None or source != self.w_ff_src or (flowing and not self.w_ff_flowing)
+        if fresh_start:
+            self.w_ff, self.w_ff_flowing = w, flowing
+            act = False
+        elif flowing:
+            dt = 0.0 if self.w_ff_at is None else clamp(now - self.w_ff_at, 0.0, DT_MAX_S)
+            limit = WATER_FF_K_PER_MIN * dt / 60.0
+            self.w_ff += clamp((w - self.w_ff) * (1.0 - math.exp(-dt / WATER_FF_TAU_S)), -limit, limit)
+            act = True
+        else:
+            act = False  # still water: the last value from flowing water stands
+        self.w_ff_src = source
+        self.w_ff_at = now
+        return self.w_ff, act
 
     # ------------------------------------------------------ pulses at the seat
     def forget_pulse_low(self) -> None:
@@ -626,10 +689,13 @@ class ValveLaw:
                  - pulse_delivered(planned, start, low, high, crack, spp))
         self.p_acc = clamp(self.p_acc - extra, -float(now - old_start), float(now - old_start))
 
-    def _dip_filter(self, now: float, y: float, frost_lock: bool) -> float:
+    def _dip_filter(self, now: float, y: float, frost_lock: bool, air_source: str | None = None) -> float:
         """A fall of more than GLITCH_DROP_K in one look is held at the last good air for up to
-        GLITCH_HOLD_S (the T2AH's short downward glitches); rises pass at once. Off under the frost lock."""
-        if (not frost_lock and self.y_good is not None and y < self.y_good - GLITCH_DROP_K):
+        GLITCH_HOLD_S (the T2AH's short downward glitches); rises pass at once. Off under the frost lock,
+        and off while the own 1-Wire sensor steers (1.14.0-beta.20: it has no such glitches, and with
+        20 s pulses a real fall of 0.3 K per look is the air answering the valve)."""
+        if (not frost_lock and air_source != "onewire" and self.y_good is not None
+                and y < self.y_good - GLITCH_DROP_K):
             if self.dip_since is None:
                 self.dip_since = now
                 self.glitches += 1
@@ -640,7 +706,7 @@ class ValveLaw:
         return y
 
     def _pulsed(self, args: dict, low: float, high: float, period: float, spp: float = 0.0,
-                crack: float = CRACK_AUTO) -> dict[str, object]:
+                crack: float = CRACK_AUTO, air_source: str | None = None) -> dict[str, object]:
         """The law with pulses at the seat (1.14.0-beta.11): the PI runs as always on the continuous
         opening u; while u is between `low` and `high` and nothing else rules (frost, the ceiling, the
         summer lock, a minimum above `low`) the valve gets `high` for the duty (u - low) / (high - low)
@@ -653,7 +719,7 @@ class ValveLaw:
         now = float(args["now"])
         y = float(args["air"])
         if math.isfinite(y):
-            y = args["air"] = self._dip_filter(now, y, bool(args["frost_lock"]))
+            y = args["air"] = self._dip_filter(now, y, bool(args["frost_lock"]), air_source)
         low_eff = max(OUTPUT_MIN_PERCENT, low - self.pulse_low_drop)
         self.pulse_low_eff, self.pulse_high = low_eff, high
         min_percent = float(args["min_percent"])
@@ -766,7 +832,7 @@ class ValveLaw:
              min_percent: float, max_percent: float, coil_warm: bool, frost_guard: bool, no_raise: bool,
              model: CoilModel | None, trend: float | None, hac1_mean: float | None,
              step: float, air_high: float | None = None, air_low: float | None = None,
-             resume: float | None = None) -> dict[str, object]:
+             resume: float | None = None, water_source: str | None = None) -> dict[str, object]:
         """The PI law (unchanged by the pulses): see ``update``."""
         del trend  # same keywords as DirectValveController.update
         model = model if model is not None else self.model
@@ -783,8 +849,12 @@ class ValveLaw:
         dt = 0.0 if self.last_update is None else clamp(now - self.last_update, 0.0, DT_MAX_S)
         self.last_update = now
 
+        # The supply as the law takes it (from flowing water, rate-limited; see _water).
+        water, ff_ok = self._water(now, water, water_source)
         scale = model.scale(fan, water, air_in)
         base = model.base(air_in)
+        ff_prev = self.ff_prev
+        self.ff_prev = (water, num(air_in)) if water is not None else None
         cold_coil = frost_lock and not coil_warm
         goal = float(target)
         if cold_coil:
@@ -859,8 +929,20 @@ class ValveLaw:
             rate *= SLEW_LEARNING_SHARE
         step_k = rate * dt / 60.0 / scale
         lift_prev = self._lift(model, u_prev)
-        low_u = min(u_prev, self._percent(model, lift_prev - step_k))
-        high_u = max(u_prev, self._percent(model, lift_prev + step_k))
+        # 10a. Disturbance feed-forward (1.14.0-beta.20): the supply moved, so the opening in force no longer
+        # gives the same air. The air slew is counted from the opening that gives the air it gave before
+        # (the same lift in kelvin at the new supply): a lower supply opens at once, before the air falls,
+        # not at the slew's pace. Only between two real supply readings from flowing water of the same
+        # source (never when one goes missing or the source changes), and as the model's own scale sees it
+        # (the same fan; a scale at its clamp gives no change).
+        u_ff = u_prev
+        if ff_ok and ff_prev is not None and self.ff_prev is not None:
+            ratio = model.scale(fan, *ff_prev) / scale
+            if abs(ratio - 1.0) > 1e-6:
+                lift_prev = clamp(lift_prev * ratio, 0.0, max(model.lift))
+                u_ff = clamp(self._percent(model, lift_prev), 0.0, 100.0)
+        low_u = min(u_prev, u_ff, self._percent(model, lift_prev - step_k))
+        high_u = max(u_prev, u_ff, self._percent(model, lift_prev + step_k))
         move = SLEW_PERCENT_PER_MIN * dt / 60.0
         u_s = clamp(u_c, max(low_u, u_prev - move), min(high_u, u_prev + move))
         if y_hi >= AIR_MAX_C:
@@ -1034,6 +1116,9 @@ class ValveSupervisor:
         # The owner's measurement of where the valve starts to pass water (valve_crack_test, 1.14.0-beta.19).
         self.crack_test = CrackTest()
         self.resume_percent: float | None = None  # the law's opening before the measurement
+        self.closed_since: float | None = None  # the valve at `low` without a pulse since (clock)
+        self.seat_leak = False
+        self.seat_leak_text: str | None = None
         self.status: dict[str, object] = self._status({}, None, None)
 
     @property
@@ -1263,8 +1348,48 @@ class ValveSupervisor:
             self.command, self.shadow = None, None
             self.reason = self._idle_reason(block, waiting, clock)
         self.last_result = result or {}
+        frost_floor_up = ((inp.frost_lock and not coil_warm)
+                          or (frost is not None and frost <= s.coil_c + FROST_GUARD_K))
+        self._check_seat(inp, s, clock, result, frost_floor_up)
         self.status = self._status(link, inp, clock)
         return self.status
+
+    def _check_seat(self, inp: PilotInputs, s: ValveSettings, clock: float, result: dict | None,
+                    frost_floor_up: bool = False) -> None:
+        """The seat-leak note: see SEAT_LEAK_AFTER_S. Judged only while the law drives (not the measurement),
+        and only at the real closed position: the pulses' `low`, else at least 1 % under the opening point.
+        Not while frost holds the valve open on purpose (the frost raise, a cold coil, the frost guard)."""
+        closed = None
+        if (self.driving and result is not None and not frost_floor_up
+                and result.get("override") not in ("crack_test", "frost")):
+            low = num(result.get("pulse_low_percent"))
+            if low is None:
+                crack = s.crack_percent if s.crack_percent > CRACK_AUTO else s.pulse_low + CRACK_ABOVE_LOW
+                low = max(OUTPUT_MIN_PERCENT, crack - CRACK_ABOVE_LOW)
+            command = num(result.get("output_percent"))
+            closed = low is not None and command is not None and command <= low + 0.05
+        if not closed:
+            self.closed_since = None
+            self.seat_leak, self.seat_leak_text = False, None
+            return
+        if self.closed_since is None:
+            self.closed_since = clock
+        ret, before, supply = num(inp.water_return), num(inp.before_heater), num(inp.water_flow)
+        if ret is None or before is None or supply is None or supply - before < SEAT_LEAK_SUPPLY_K:
+            return  # cannot tell now: the note stays as it is
+        over = ret - before
+        if not self.seat_leak and clock - self.closed_since >= SEAT_LEAK_AFTER_S and over >= SEAT_LEAK_K:
+            self.seat_leak = True
+            LOG.warning("Afterheat valve: the return water is %.1f K over the air before the coil after %.0f min "
+                        "closed; the valve seems not to close fully", over, (clock - self.closed_since) / 60)
+        elif self.seat_leak and over < SEAT_LEAK_CLEAR_K:
+            self.seat_leak = False
+        if self.seat_leak:
+            minutes = max(1, int((clock - self.closed_since) // 60))
+            self.seat_leak_text = (f"Ventilen lukker ikke helt: returvandet er {danish(ret)} °C, "
+                                   f"{danish(over)} grader over luften før fladen, efter {minutes} min lukket")
+        else:
+            self.seat_leak_text = None
 
     def _drive(self, inp: PilotInputs, s: ValveSettings, raw: float | None, coil_warm: bool, frost: float | None,
                model: CoilModel, tolerance: dict, step: float = OUTPUT_STEP) -> dict[str, object]:
@@ -1299,7 +1424,8 @@ class ValveSupervisor:
             hac1_mean=self.start_mean if starting else None, step=step, pulse=s.pulse, pulse_low=s.pulse_low,
             pulse_high=s.pulse_high, pulse_period_s=s.pulse_period_s,
             air_high=num(inp.air_high), air_low=num(inp.air_low),
-            motor_s_per_percent=s.motor_s_per_percent, crack_percent=s.crack_percent, resume=resume)
+            motor_s_per_percent=s.motor_s_per_percent, crack_percent=s.crack_percent, resume=resume,
+            air_source=inp.air_source, water_source=inp.water_source)
         output = num(result.get("output_percent"))
         if output is None or not OUTPUT_MIN_PERCENT <= output <= 100.0:
             raise ValueError(f"ugyldig åbning {result.get('output_percent')!r}")
@@ -1417,7 +1543,8 @@ class ValveSupervisor:
     def _drive_crack_test(self, inp: PilotInputs, s: ValveSettings, raw: float | None, clock: float,
                           wall: float) -> dict[str, object]:
         air = raw if inp.air_source == "onewire" else None
-        out = float(self.crack_test.step(clock, wall, air, num(inp.target), air_in=num(inp.before_heater)))
+        out = float(self.crack_test.step(clock, wall, air, num(inp.target), air_in=num(inp.before_heater),
+                                         water_return=num(inp.water_return)))
         position = self.law.track_motor(inp.now, out, s.motor_s_per_percent, position=self.command)
         if not self.crack_test.running:
             LOG.warning("Afterheat valve: opening-point measurement %s", self.crack_test.status)
@@ -1504,6 +1631,9 @@ class ValveSupervisor:
             "afterheat_valve_pulse_crack_percent": (num(result.get("pulse_crack_percent"))
                                                     if pulse and result.get("pulse_active") is True else None),
             "afterheat_valve_crack_test": self.crack_test.view(),
+            # Water passing the closed seat (1.14.0-beta.20): a note only (None while the Pi does not drive).
+            "afterheat_valve_seat_leak": self.seat_leak if self.driving else None,
+            "afterheat_valve_seat_leak_text": self.seat_leak_text if self.driving else None,
             "afterheat_valve_relay_ok": link.get("relay_ok") if has_host else None,
             "afterheat_shelly_online": link.get("online") if has_host else None,
             "afterheat_shelly_output": link.get("output") if has_host else None,

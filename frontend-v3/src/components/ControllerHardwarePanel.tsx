@@ -10,6 +10,7 @@ import {
   fmtValve,
   num,
   crackTestInfo,
+  waterUsedText,
   str,
   valveInfo,
   valveSubline,
@@ -502,6 +503,15 @@ export function ControllerHardwarePanel({
               <div className="kv-row"><span>Virker som</span><strong className="tabular">{fmtValve(controller.afterheat_valve_equivalent_percent)}</strong></div>
             )}
             <div className="kv-row"><span>Hvad sker der</span><strong style={{ maxWidth: "68%", textAlign: "right" }}>{str(controller.afterheat_valve_reason, "—")}</strong></div>
+            {controller.afterheat_valve_seat_leak === true && (
+              <div className="kv-row"><span>Ventilen</span><strong style={{ maxWidth: "68%", textAlign: "right", color: "var(--warning, #b7791f)" }}>{str(controller.afterheat_valve_seat_leak_text, "Lukker ikke helt")}</strong></div>
+            )}
+            <div className="kv-row"><span>Vand frem / retur ved fladen</span><strong className="tabular">{fmt(controller.afterheat_water_flow_c, 1, "°C")} / {fmt(controller.afterheat_water_return_c, 1, "°C")}</strong></div>
+            <div className="kv-row"><span>Vandet afkøles i fladen</span><strong className="tabular">{fmt(controller.afterheat_water_delta_k, 1, "grader")}</strong></div>
+            <div className="kv-row"><span>Fremløb styringen regner med</span><strong className="tabular">{waterUsedText(controller)}</strong></div>
+            {(controller.afterheat_heating_supply_c != null || controller.afterheat_heating_supply_wanted_c != null) && (
+              <div className="kv-row"><span>Fjernvarmeunit frem (ønsket)</span><strong className="tabular">{fmt(controller.afterheat_heating_supply_c, 1, "°C")} ({fmt(controller.afterheat_heating_supply_wanted_c, 1, "°C")})</strong></div>
+            )}
             <div className="kv-row"><span>Shellyen svarer</span><strong>{controller.afterheat_shelly_online === true ? "Ja" : controller.afterheat_shelly_online === false ? "Nej" : "—"}</strong></div>
             <div className="kv-row"><span>Forbindelse</span><strong>{shellyChannel === "wifi" ? "WiFi" : shellyChannel === "bluetooth" ? "Bluetooth" : "—"}</strong></div>
             {str(controller.afterheat_shelly_ble_state) && (

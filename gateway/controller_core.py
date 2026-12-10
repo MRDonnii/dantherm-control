@@ -38,6 +38,7 @@ from afterheat_actuators import RELEARN_BASIS, RELEARN_OWNER, AlgorithmPilot, me
 from afterheat_valve import ACTUATORS as AFTERHEAT_ACTUATORS, SETTING_DEFAULTS as VALVE_SETTING_DEFAULTS
 from afterheat_valve import CRACK_TEST_ACTIONS as VALVE_CRACK_TEST_ACTIONS, CRACK_TEST_KEY as VALVE_CRACK_TEST_KEY
 from afterheat_valve import ValveSettings, ValveSupervisor, hac1_percent, shelly_percent
+from afterheat_water import WaterSide
 from afterheat_air_source import AIR_SOURCE_DEFAULT, AIR_SOURCES
 from shelly_valve import HOST_ERROR as SHELLY_HOST_ERROR, MAC_ERROR as SHELLY_MAC_ERROR
 from shelly_valve import ValveLink, clean_host as clean_shelly_host, clean_mac as clean_shelly_mac
@@ -2203,6 +2204,7 @@ class ControllerEngine:
         # the wish to the driver thread (shelly_valve.py), which the runtime starts and stops.
         self.valve_link = ValveLink()
         self.afterheat_valve = ValveSupervisor()
+        self.water_side = WaterSide()  # the coil's water side (1.14.0-beta.20)
         self.last_valve: dict[str, object] = {}
         self.current_auto_level: int | None = None
         self.last_level_change = 0.0
@@ -3486,6 +3488,9 @@ class ControllerEngine:
         # The owner's tolerance for the selectable algorithms (the standard pilot keeps its own).
         self.afterheat_pilot.control.set_tolerance(d.get("afterheat_soft_floor_k"), d.get("afterheat_hard_floor_k"),
                                                    d.get("afterheat_warm_bias_k"))
+        # The supply the coil gets, for the law's feed-forward (1.14.0-beta.20, afterheat_water).
+        water, water_source = self.water_side.update(now, values.get("water_flow"), values.get("water_return"),
+                                                     values.get("district_supply"), values.get("district_wanted"))
         return PilotInputs(
             now=now, mode=str(d.get("afterheat_control_mode") or "native"),
             afterheat_on=afterheat_on, target=target,
@@ -3493,7 +3498,8 @@ class ControllerEngine:
             level=values.get("level"), level_age=age("level_at"),
             level_changed_at=values.get("level_changed_at"),
             t2ah=values.get("t2ah"), t2ah_age=age("t2ah_at"), t2ah_raw=values.get("t2ah_raw"),
-            fan_supply=values.get("fan_supply"), water_flow=values.get("water_flow"),
+            fan_supply=values.get("fan_supply"), water_flow=water, water_source=water_source,
+            water_return=values.get("water_return") if _is_number(values.get("water_return")) else None,
             before_heater=values.get("before_heater"), frost_sensor=values.get("frost_sensor"),
             air_high=values.get("air_high"), air_low=values.get("air_low"),
             air_source=values.get("air_source") if isinstance(values.get("air_source"), str) else None,
@@ -3715,6 +3721,7 @@ class ControllerEngine:
                 "afterheat_command": afterheat_command,
                 **pilot,
                 **valve,
+                **self.water_side.status,
                 "afterheat_override_setpoint": override,
                 "afterheat_frost_lock": frost_lock,
                 "afterheat_frost_lock_reason": self.frost_lock_reason,

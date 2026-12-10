@@ -180,7 +180,8 @@ class FramingTests(BleTestCase):
         self.assertEqual(ble.set_on(14.64, 90), {"was_on": False})
         request = self.shelly.requests[-1]
         self.assertEqual((request["method"], request["params"]),
-                         ("Light.Set", {"id": 0, "on": True, "brightness": 14.6, "toggle_after": 90}))
+                         ("Light.Set", {"id": 0, "on": True, "brightness": 14.6, "toggle_after": 90,
+                                       "transition_duration": 0.5}))
         frame = json.dumps(request, separators=(",", ":")).encode()
         self.assertEqual(self.shelly.tx_lengths[-1], len(frame))
         self.assertEqual(ble.state_text, STATE_CONNECTED)
@@ -478,7 +479,7 @@ class DriverWithBluetoothTests(BleTestCase):
         self.tick()  # transports made
         status = self.tick()
         self.assertEqual(self.shelly.requests[-1]["params"], {"id": 0, "on": True, "brightness": 15.0,
-                                                              "toggle_after": 90})
+                                                              "toggle_after": 90, "transition_duration": 0.5})
         self.assertEqual((status["online"], status["failures"], status["channel"], status["is_on"]),
                          (True, 0, "bluetooth", True))
         self.assertEqual(status["ble_state"], "Bluetooth bruges, fordi WiFi ikke svarer")

@@ -525,7 +525,12 @@ class PilotInputs:
     t2ah_age: float | None = None
     t2ah_raw: float | None = None
     fan_supply: float | None = None
+    # The supply the coil gets (afterheat_water.WaterSide: the own coil sensor, else the district-heating
+    # unit's supply less the pipe's loss, else the last coil reading for a while) and its source.
     water_flow: float | None = None
+    water_source: str | None = None
+    # The coil's own fresh return reading (1-Wire role water_return), None when missing.
+    water_return: float | None = None
     # The air before the coil (1-Wire T2) and the water-side frost sensor, when known.
     before_heater: float | None = None
     frost_sensor: float | None = None

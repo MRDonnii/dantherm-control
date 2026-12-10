@@ -25,6 +25,13 @@ leaves its seat), and how much warmer the air gets per % above it. The measureme
    and a pulse pair (`low` one below the opening point, `high` the first opening that gives about
    PULSE_RISE_K). Nothing is applied by itself.
 
+The coil's return water (1-Wire role water_return, 1.14.0-beta.20) is a second, faster sign of flow: it
+warms within seconds of water passing the seat, long before the air after the coil has answered. Each
+step notes the return's rise over its own baseline (``return_k``, the mean over the step's last
+STEP_MEAN_S); ``fit_crack`` keeps the opening point between the last step without and the first step
+with a clear return rise (RETURN_FLOW_K) when the air agrees within a step, and then trusts the
+result one level more. The return alone (the air did not rise) gives the opening point, but no pulse pair.
+
 The supervisor (afterheat_valve.ValveSupervisor) decides when the measurement may start and when it
 must stop (frost, too warm air, a stale sensor, a handback ...); this module runs the sequence.
 """
@@ -56,6 +63,7 @@ TOTAL_MAX_S = 1800.0            # the whole measurement at most this long
 START_OVER_TARGET_K = 1.0       # starts only with the air at most this far above the target
 ABORT_OVER_TARGET_K = 2.5       # stops at once (no result) when the air gets this far above the target
 SOURCE_GAP_S = 20.0             # the own sensor may be missing (a late 1-Wire round) this long
+RETURN_FLOW_K = 1.0            # the return water this much over its baseline: water passes the seat
 PULSE_LOW_RANGE = (1, 30)       # the settings' limits for the suggested pair
 PULSE_HIGH_RANGE = (2, 40)
 
@@ -111,6 +119,16 @@ def fit_crack(results: list[dict], low: float, high: float, settled: bool = True
     if not steps:
         return _none("Ingen af trinnene blev målt færdig. Prøv igen.")
     rising = [(x, y) for x, y in steps if y > CRACK_RISE_K]
+    returns = [(float(r["percent"]), r.get("return_k")) for r in rows]
+    by_return = [x for x, k in returns if isinstance(k, (int, float)) and k >= RETURN_FLOW_K]
+    return_known = any(isinstance(k, (int, float)) for _x, k in returns)
+    if not rising and by_return:
+        x_r = by_return[0]
+        before = [x for x, _k in returns if x < x_r]
+        crack_r = round(max(x_r - 0.5, before[-1] if before else float(low)), 1)
+        return _none(f"Returvandet blev varmere fra {_d(x_r, 0)} % (vandet begynder at løbe ved ca. "
+                     f"{_d(crack_r)} %), men luften blev ikke varmere nok til et forslag til varmestød. "
+                     f"Sæt \"Åben under varmestød\" højere og prøv igen.", crack_percent=crack_r)
     if not rising:
         top = max(x for x, _ in steps)
         return _none(f"Vandet begyndte ikke at løbe op til {_d(top, 0)} %: luften blev ikke varmere. "
@@ -137,6 +155,17 @@ def fit_crack(results: list[dict], low: float, high: float, settled: bool = True
     if crack is None:
         crack = lo_bound if silent is not None else x1 - 0.5
     crack = min(max(crack, lo_bound), x1)
+    # The return water: water passes from its first clear rise, and not at the step before it. It is the
+    # faster sign, so it narrows the point only when it rose at the air's first rise or one step before
+    # (a return rising after the air contradicts nothing the air showed, and confirms nothing either).
+    agree = False
+    if by_return:
+        x_r = by_return[0]
+        index_r = next(i for i, (x, _y) in enumerate(steps) if x == x_r)
+        if first - 1 <= index_r <= first:
+            agree = True
+            lo_r = steps[index_r - 1][0] if index_r > 0 else float(low)
+            crack = min(max(crack, lo_r), x_r)
     if gain is None or gain <= 0:
         gain = y1 / max(0.5, x1 - crack)
     # The suggested pair: `low` one under the opening point, `high` the first opening giving ~PULSE_RISE_K.
@@ -158,6 +187,12 @@ def fit_crack(results: list[dict], low: float, high: float, settled: bool = True
         confidence, why = "medium", ""
     else:
         confidence, why = "low", ""
+    if agree and silent is not None and confidence != "high":
+        confidence = "medium" if confidence == "low" else "high"
+    if return_known:
+        why = (f"{why} Returvandet bekræfter punktet." if agree else
+               f"{why} Returvandet viste ikke det samme punkt." if by_return else
+               f"{why} Returvandet blev ikke varmere.").strip()
     text = (f"Vandet begynder at løbe ved ca. {_d(crack_out)} %. Over det bliver luften ca. {_d(gain)} grader "
             f"varmere pr. %. Forslag til varmestød: lukket {pulse_low} %, åben {pulse_high} %. "
             f"Sikkerhed: {CONFIDENCE_WORDS[confidence]}.")
@@ -190,6 +225,8 @@ class CrackTest:
         # (clock, value, air): value = the air after the coil less the smoothed air before it (or the air
         # itself when the inlet is unknown at the start), during the current phase
         self.samples: deque[tuple[float, float, float]] = deque()
+        self.returns: deque[tuple[float, float]] = deque()  # (clock, return water) during the current phase
+        self.return_base: float | None = None
         self.base: float | None = None
         self.base_air: float | None = None        # the baseline as air (°C), for the view
         self.inlet: float | None = None           # the smoothed air before the coil
@@ -277,19 +314,24 @@ class CrackTest:
         self.samples.append((clock, value, float(air)))
 
     def step(self, clock: float, wall: float, air: float | None, target: float | None = None,
-             air_in: float | None = None) -> float:
+             air_in: float | None = None, water_return: float | None = None) -> float:
         """One look: the opening to send now. ``air``: the own sensor's fresh reading, else None;
         ``target``: the air target (the steps end with a result FINISH_OVER_TARGET_K above it);
-        ``air_in``: the air before the coil (None: unknown; the rise is then the air's own)."""
+        ``air_in``: the air before the coil (None: unknown; the rise is then the air's own);
+        ``water_return``: the coil's return water (None: unknown)."""
         if self.status != RUNNING:
             return self.low
         self._sample(clock, air, air_in)
+        if water_return is not None and math.isfinite(water_return):
+            self.returns.append((clock, float(water_return)))
         waited = clock - self.phase_since
         if self.phase == "settle":
             window = [s for s in self.samples if s[0] >= clock - SETTLE_WINDOW_S]
             slope = _slope_per_min(window)
             while self.samples and self.samples[0][0] < clock - SETTLE_MAX_S:
                 self.samples.popleft()
+            while self.returns and self.returns[0][0] < clock - SETTLE_MAX_S:
+                self.returns.popleft()
             steady = (waited >= SETTLE_WINDOW_S and slope is not None and abs(slope) < SETTLE_SLOPE_K_PER_MIN
                       and bool(window) and window[-1][0] - window[0][0] >= 0.75 * SETTLE_WINDOW_S)
             if not (steady or waited >= SETTLE_MAX_S):
@@ -299,6 +341,8 @@ class CrackTest:
                 return self.low  # no air yet: keep waiting (check() stops a silent sensor)
             self.base, self.settled = base, bool(steady)
             self.base_air = self._mean(clock, BASELINE_S, column=2)
+            recent = [v for t, v in self.returns if t >= clock - BASELINE_S]
+            self.return_base = sum(recent) / len(recent) if recent else None
             return self._next(clock, wall)
         # a step
         hot = (target is not None and self.samples and self.samples[-1][2] > float(target) + FINISH_OVER_TARGET_K)
@@ -332,6 +376,7 @@ class CrackTest:
             return self._done(wall)
         self.phase, self.phase_since, self.opening = "step", clock, nxt[0]
         self.samples = deque(s for s in self.samples if s[0] >= clock)
+        self.returns = deque(r for r in self.returns if r[0] >= clock)
         return self.opening
 
     def _mean(self, clock: float, span: float, column: int = 1) -> float | None:
@@ -346,7 +391,10 @@ class CrackTest:
             return None
         rise = value - self.base
         held = clock - self.phase_since
-        self.results.append({"percent": round(self.opening, 1), "rise_k": round(rise, 2),
+        recent = [v for t, v in self.returns if t >= clock - STEP_MEAN_S]
+        return_k = (round(sum(recent) / len(recent) - self.return_base, 2)
+                    if recent and self.return_base is not None else None)
+        self.results.append({"percent": round(self.opening, 1), "rise_k": round(rise, 2), "return_k": return_k,
                              "air_c": None if air is None else round(air, 2), "held_s": round(held),
                              "settled": bool(settled), "full": held >= self.step_min_s - 1e-9})
         return rise

@@ -584,3 +584,17 @@ export function relearnInfo(model: Dict | null | undefined): { learning: boolean
   const why = str(m.relearn_reason) === "basis changed" ? " (målingen af luften er ændret)" : "";
   return { learning, since, text: `Lærer forfra siden ${clock}${why}` };
 }
+
+/** Fremløbet, som eftervarmens styring regner med, og hvor det kommer fra (afterheat_water, 1.14.0-beta.20). */
+export function waterUsedText(controller: Dict): string {
+  const value = num(controller.afterheat_water_used_c);
+  if (value === null) return "Ukendt (regner med luften alene)";
+  const where: Record<string, string> = {
+    coil: "egen føler",
+    district: "fjernvarmeunitten",
+    held: "egen følers seneste måling",
+  };
+  const source = where[str(controller.afterheat_water_source)] ?? "";
+  const text = `${value.toFixed(1).replace(".", ",")} °C`;
+  return source ? `${text} (${source})` : text;
+}

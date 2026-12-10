@@ -23,6 +23,7 @@ from air_balance import HeatBalanceLearner, adopt, balance_from_temperatures, su
 from onewire_extras import OneWireExtras
 from afterheat_air_source import AIR_RANGE_C, ONEWIRE_STALE_S, AirChoice, AirSourceSelector, suggest_after_coil
 from afterheat_pilot import STALE_S as PILOT_STALE_S
+from afterheat_water import DISTRICT_FRESH_S, WATER_SIGNAL_FIELDS
 import room_setup
 from afterheat_pilot import robust_temperature
 from history_analysis import LEVEL_SOURCES
@@ -165,6 +166,7 @@ class ControllerRuntime:
         # Forecast highs (DMI) from Home Assistant, leased like the weather.
         self.climate_signals: dict[str, object] = {}
         self.climate_signals_until: dict[str, float] = {}
+        self.water_signals: dict[str, tuple[float, float]] = {}  # field -> (value, wall time it came)
         self.fireplace_auto_active = False
         self.fireplace_auto_by_temperature = False
         self.fireplace_auto_started_at: float | None = None
@@ -372,6 +374,9 @@ class ControllerRuntime:
             "air_source": choice.active,
             "fan_supply": self._safe_number(self._first(state, "fan_supply_percent", "supply_fan_percent"), 0, 100),
             "water_flow": self.onewire.by_role("water_flow"),
+            "water_return": self.onewire.by_role("water_return"),
+            "district_supply": self._water_signal("heating_supply_c"),
+            "district_wanted": self._water_signal("heating_supply_wanted_c"),
             "before_heater": self.onewire.by_role("t2"),
             "frost_sensor": self._safe_number(fresh_sensor_value(state, "heating_coil_frost_temperature"), -50, 100),
             # The air before the coil (a 1-Wire T2; the unit's own T2 register repeats T2AH).
@@ -747,6 +752,14 @@ class ControllerRuntime:
                 return float(temperature)
         return None
 
+    def _water_signal(self, key: str) -> float | None:
+        """The district-heating unit's value from Home Assistant, None when older than DISTRICT_FRESH_S."""
+        entry = self.water_signals.get(key)
+        if entry is None:
+            return None
+        value, at = entry
+        return value if 0.0 <= time.time() - at <= DISTRICT_FRESH_S else None
+
     def _climate_signal(self, key: str):
         until = self.climate_signals_until.get(key)
         return self.climate_signals.get(key) if until is not None and time.time() <= until else None
@@ -840,6 +853,15 @@ class ControllerRuntime:
             raise ControllerError("valid_for_s skal være et heltal") from error
         if not 30 <= valid_for <= 900:
             raise ControllerError("valid_for_s skal være 30..900 sekunder")
+        # The heating supply is checked before anything is applied: a bad value refuses the whole
+        # payload instead of leaving the fields before it changed and those after it not.
+        water_update: dict[str, float | None] = {}
+        for field in WATER_SIGNAL_FIELDS:
+            if field in payload:
+                value = None if payload[field] is None else self._safe_number(payload[field], 5, 95)
+                if payload[field] is not None and value is None:
+                    raise ControllerError(f"{field} skal være et tal mellem 5 og 95")
+                water_update[field] = value
         if "weather" in payload:
             try:
                 self.weather = validate_weather(payload["weather"]) if payload["weather"] is not None else None
@@ -867,6 +889,13 @@ class ControllerRuntime:
         if energy_update:
             self.energy_signals.update(energy_update)
             self.energy_signals_until = time.time() + valid_for
+        # The district-heating unit's heating supply (measured and wanted) for the afterheat's water side
+        # (1.14.0-beta.20, afterheat_water): fresh only DISTRICT_FRESH_S after it came, whatever valid_for_s says.
+        for field, value in water_update.items():
+            if value is None:
+                self.water_signals.pop(field, None)
+            else:
+                self.water_signals[field] = (round(value, 2), time.time())
         climate_fields = {"forecast_high_c": (-40, 60), "today_high_c": (-40, 60)}
         for field, (minimum, maximum) in climate_fields.items():
             if field in payload:

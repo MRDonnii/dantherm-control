@@ -169,10 +169,11 @@ function zoneMeta(
       title: "Eftervarmeflade (HAC 1)",
       subtitle: "Vandbåren varmeflade efter veksleren",
       explanation:
-        "HAC 1 hæver indblæsningstemperaturen fra T2 (før flade) til T2AH (efter flade), så luften føles behagelig i rummene om vinteren. " +
         (valveInfo(controller).controller !== "hac1"
-          ? "Shelly'en styrer ventilen trinløst med 0–10 V. HAC1's trin bruges ikke."
-          : "Ventilen åbner i 10 trin efter det valgte reguleringsprincip."),
+          ? "Varmefladen hæver indblæsningsluften fra T2 (før fladen) til målet, så luften føles behagelig i rummene om vinteren. " +
+            "Pi'en styrer ventilen gennem Shelly'en med 0–10 V og korte varmestød. HAC1's trin bruges ikke."
+          : "HAC 1 hæver indblæsningstemperaturen fra T2 (før flade) til T2AH (efter flade), så luften føles behagelig i rummene om vinteren. " +
+            "Ventilen åbner i 10 trin efter det valgte reguleringsprincip."),
       badge,
       primaryTarget: "history",
       primaryLabel: "Se temperaturkurver",

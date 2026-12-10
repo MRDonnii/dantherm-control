@@ -2076,3 +2076,19 @@ button.cutaway-tile:hover {
   font-size: 0.72rem; font-weight: 600; color: var(--text-secondary); white-space: nowrap;
   background: color-mix(in srgb, var(--bg-canvas) 80%, transparent); padding: 1px 8px; border-radius: 999px;
 }
+
+/* Popups clear the phone's status bar and home indicator (viewport-fit=cover + translucent status bar),
+   so the title and the close button are never hidden at the top. */
+.drawer-panel {
+  padding-top: calc(24px + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+}
+.chart-modal-backdrop,
+.modal-backdrop {
+  padding-top: calc(18px + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+}
+.chart-modal-panel,
+.modal-card {
+  max-height: calc(100dvh - 36px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+}

@@ -246,6 +246,10 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         # The motor and its speed measurement (1.14.0-beta.19).
         "afterheat_valve_motor_position_percent", "afterheat_valve_pulse_on_s",
         "afterheat_valve_pulse_crack_percent", "afterheat_valve_crack_test",
+        # The coil's water side and the seat-leak note (1.14.0-beta.20, afterheat_water).
+        "afterheat_valve_seat_leak", "afterheat_valve_seat_leak_text", "afterheat_water_flow_c",
+        "afterheat_water_return_c", "afterheat_water_delta_k", "afterheat_water_used_c", "afterheat_water_source",
+        "afterheat_heating_supply_c", "afterheat_heating_supply_wanted_c", "afterheat_heating_supply_loss_k",
         "afterheat_valve_relay_ok", "afterheat_shelly_online", "afterheat_shelly_output",
         "afterheat_shelly_brightness", "afterheat_shelly_temperature", "afterheat_shelly_power_w",
         "afterheat_shelly_error", "afterheat_shelly_last_ok_seconds", "afterheat_shelly_channel",

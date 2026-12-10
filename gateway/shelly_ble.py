@@ -192,6 +192,7 @@ class ShellyBleRpc:
         self._last_activity: float | None = None
         self._next_id = 1
         self.whole_percent = False  # the firmware takes whole percent only (light_set_on; the driver keeps it in step)
+        self.no_transition = False  # the firmware refused the explicit short transition (light_set_on)
         self.mac = ""
         try:
             self.mac = clean_mac(mac)
@@ -227,8 +228,13 @@ class ShellyBleRpc:
     # ------------------------------------------------------------- calls
     def set_on(self, brightness: float, toggle_after: int) -> dict:
         # 0.1 % as a JSON float, or a JSON integer once the firmware has refused decimals (shelly_valve).
-        return light_set_on(self, lambda value, seconds: self._call(
-            "Light.Set", {"id": 0, "on": True, "brightness": value, "toggle_after": seconds}), brightness, toggle_after)
+        # With the explicit short transition (shelly_valve.SET_TRANSITION_S) unless the firmware refused it.
+        def send(value, seconds, transition=None):
+            params = {"id": 0, "on": True, "brightness": value, "toggle_after": seconds}
+            if transition is not None:
+                params["transition_duration"] = transition
+            return self._call("Light.Set", params)
+        return light_set_on(self, send, brightness, toggle_after)
 
     def set_off(self) -> dict:
         return self._call("Light.Set", {"id": 0, "on": False})

@@ -62,7 +62,7 @@ class RpcTests(unittest.TestCase):
         rpc.set_off()
         status = rpc.status()
         self.assertEqual([url for url, _t in opener.urls], [
-            f"http://{HOST}/rpc/Light.Set?id=0&on=true&brightness=14.6&toggle_after=90",
+            f"http://{HOST}/rpc/Light.Set?id=0&on=true&brightness=14.6&toggle_after=90&transition_duration=0.5",
             f"http://{HOST}/rpc/Light.Set?id=0&on=false",
             f"http://{HOST}/rpc/Light.GetStatus?id=0"])
         self.assertTrue(all(timeout == 2.5 for _u, timeout in opener.urls))
@@ -115,6 +115,34 @@ class RpcTests(unittest.TestCase):
                 rpc.set_on(14.5, 90)
                 rpc.set_on(1.0, 90)    # never 0 (that would turn the Shelly off)
                 self.assertEqual(brightness_sent(opener), ["14.6", "15", "14", "15", "1"])
+
+    def test_every_opening_has_a_short_explicit_transition(self):
+        # beta.20: the dimmer fades by default (3 s); the pulses need sharp edges.
+        opener = FakeOpener([b"null"])
+        ShellyRpc(HOST, opener=opener).set_on(40.0, 90)
+        self.assertTrue(opener.urls[0][0].endswith("&transition_duration=0.5"))
+
+    def test_refused_transition_is_sent_again_without_it_and_remembered(self):
+        refused = {"code": -103, "message": "Invalid argument 'transition_duration'!"}
+        opener = FakeOpener([refused, b"null", b"null"])
+        rpc = ShellyRpc(HOST, opener=opener)
+        self.assertEqual(rpc.set_on(14.6, 90), {})
+        self.assertTrue(rpc.no_transition)
+        self.assertFalse(rpc.whole_percent)  # a refused transition is not "whole percent"
+        rpc.set_on(20.0, 90)
+        urls = [url for url, _t in opener.urls]
+        self.assertIn("transition_duration", urls[0])
+        self.assertNotIn("transition_duration", urls[1])
+        self.assertNotIn("transition_duration", urls[2])
+        self.assertEqual(brightness_sent(opener), ["14.6", "14.6", "20.0"])
+
+    def test_refused_transition_then_whole_percent(self):
+        refused = {"code": -103, "message": "Invalid argument 'transition_duration'!"}
+        opener = FakeOpener([refused, REFUSED_103, b"null"])
+        rpc = ShellyRpc(HOST, opener=opener)
+        self.assertEqual(rpc.set_on(14.6, 90), {})
+        self.assertTrue(rpc.no_transition and rpc.whole_percent)
+        self.assertEqual(brightness_sent(opener), ["14.6", "14.6", "15"])
 
     def test_firmware_1x_keeps_tenths(self):
         opener = FakeOpener([b"null", b"null", b"null"])
@@ -247,7 +275,7 @@ class Firmware2Shelly(FakeShelly):
     def set_on(self, brightness, toggle_after):
         return light_set_on(self, self._send_on, brightness, toggle_after)
 
-    def _send_on(self, value, seconds):
+    def _send_on(self, value, seconds, transition=None):
         if self.refuse_all or not isinstance(value, int):
             self.calls.append(("refused", value, seconds))
             raise ShellyRefused(REFUSED_103["code"], REFUSED_103["message"])

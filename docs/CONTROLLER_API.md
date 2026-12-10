@@ -100,6 +100,12 @@ Leased external switches, machine token required. Today only `fireplace`: while 
 {"fireplace":true,"valid_for_s":300}
 ```
 
+From 1.14.0-beta.20 also the district-heating unit's heating supply for the afterheat's water side, both optional, °C 5..95 (`null` clears): `heating_supply_c` (measured) and `heating_supply_wanted_c` (its own wanted supply). Whatever `valid_for_s` says, the Pi uses them only for 120 s after they came. The measured supply less the pipe's learnt loss stands in for the own 1-Wire supply sensor when that is missing; both are shown in the WebUI. A value out of range refuses the whole request before any field is applied.
+
+```json
+{"heating_supply_c":50.9,"heating_supply_wanted_c":51.9,"valid_for_s":120}
+```
+
 Rooms sent to `/api/controller/inputs` can also serve as measurement sources chosen in the WebUI: a stove temperature for automatic fireplace mode, outdoor humidity for absolute-humidity control, and a room temperature for afterheat. Rooms selected as stove or outdoor sources never take part in air-quality decisions; send them with `"control": false`, or give them the type `source`, `outdoor` or `extract` on the page Rum.
 
 ## Rooms: POST /api/controller/ha-catalog and GET /api/controller/rooms
