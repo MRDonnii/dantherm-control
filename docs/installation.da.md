@@ -26,21 +26,15 @@ Sluk ventilation og adapter, før ledninger ændres. HCH5 Control-adapteren tils
 
 ### Hvor tilsluttes adapteren?
 
-Bussen findes to steder på et HCH5 MK1 med HAC1:
+På HCH5 MK1 sidder bussen på **anlæggets grønne 6-polede Modbus-klemme uden på kabinettet**, i samme plade som 230 V-indgangen. Klemmen er mærket:
 
-1. **Anlæggets Modbus-stik (RJ12/6P6C) uden på kabinettet**, oven på eller på højre side (Dantherm HAC-manualen). Det er her, kablet fra HAC1-boksen går ind. Tap ind med en RJ12-splitter eller et RJ12-stik med skrueklemmer.
-2. **Klemme J5 "ModBus" inde i HAC1-boksen**, mærket `12V`, `0V`, `D+`, `D-`, `T`. Her står funktionen trykt på printet, så det er det sikreste sted.
+| `12V` | `0V` | `⏚` | `D+` | `D-` | `T` |
+| --- | --- | --- | --- | --- | --- |
+| Forsyning til HAC1/panel | Fælles 0 V | Skærm/jord | **Adapterens A** | **Adapterens B** | Terminering |
 
-Benrækkefølgen i RJ12-stikket er ikke offentliggjort. Stikket bærer både 12 V til HAC1 og dataparret. Mål derfor med multimeter (DC, anlægget tændt), før adapteren sættes på:
-
-| Måling | Forventet | Betyder |
-| --- | --- | --- |
-| Fast ca. 12 V mellem to ledere | 12 V | `12V` og `0V` – må aldrig på adapteren |
-| D+ mod 0V | ca. 2,5–3,5 V, flakker | D+ → adapterens A |
-| D- mod 0V | ca. 1,5–2,5 V, flakker | D- → adapterens B |
-| D+ mod D- | lille positiv spænding | A/B vender rigtigt |
-
-Kun D+ og D- sættes på adapteren. Brug kun `T` (terminering) og `0V`, hvis du ved, hvorfor.
+- Sæt adapterens A i `D+` og B i `D-`, sammen med de ledere, der allerede sidder der (HAC1-kablet). Brug et tyndt snoet par.
+- `12V`, `0V`, `⏚` og `T` må ikke forbindes til adapteren.
+- Samme bus findes også på klemme J5 "ModBus" inde i HAC1-boksen med samme mærkning. HAC-udgaver med RJ12-stik (6P6C) sættes i en RJ-sokkel samme sted på anlægget; dens benrækkefølge er ikke offentliggjort, så brug hellere den mærkede klemme.
 
 | Eksisterende bus | Typisk adaptermærkning |
 | --- | --- |
