@@ -500,6 +500,9 @@ class ControllerState:
         # Known sensor errors (measured against a reference) for the duct loss
         # only; nothing else uses them.
         "duct_rooms_offset_k": 0.0,
+        # Added to the unit's T3 (extract air) where it comes in, so it counts
+        # everywhere: control, overview, graphs, Home Assistant. The key name is
+        # kept from when it only corrected the duct loss figure.
         "duct_t3_offset_k": 0.0,
         "t2_offset_k": 0.0,
         # The T2 error was measured once (1.13.0-beta.13): see ControllerConfig.load.
@@ -1651,7 +1654,7 @@ class ControllerState:
         "vacation_afterheat_enabled": "Ferie: koldere indblæsning", "vacation_afterheat_drop_k": "Ferie: sænk indblæsningen med",
         "cooling_afterheat_hold_enabled": "Frikøling: ingen eftervarme",
         "balance_extract_excess_percent": "Udsugning over indblæsning", "balance_duct_ratio": "Kanalforhold",
-        "duct_rooms_offset_k": "Korrektion udsugningsrum", "duct_t3_offset_k": "Korrektion T3",
+        "duct_rooms_offset_k": "Korrektion udsugningsrum", "duct_t3_offset_k": "Korrektion T3 udsugning",
         "t2_offset_k": "Korrektion T2",
         "pm25_setpoint": "PM2.5-grænse", "pm25_step": "PM2.5 pr. trin", "pm25_hysteresis": "PM2.5-hysterese",
         "pm25_max_level": "Maks. trin ved PM2.5",

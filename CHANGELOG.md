@@ -3,6 +3,10 @@
 ## Unreleased
 - **Registerliste:** Ny side [docs/REGISTERS.md](docs/REGISTERS.md) samler alle Modbus-registre for HCH5 MK1, HAC1 og HCH5 MKII, hvad de betyder, og om de er bekræftet live, kun sniffet, kun står i koden eller stadig er usikre.
 
+## 1.14.0-beta.16
+- **Korrektion T3 udsugning gælder nu alle steder:** Anlæggets føler for udsugningsluften (T3) måler lidt for lavt. Den indstillede korrektion (nu +0,35 °C) lægges nu til T3 alle steder: genvinding, bypass, natkøling, oversigten, tegningen af anlægget, graferne og Home Assistant. Før blev den kun brugt i beregningen af tab i udsugningskanalen. Den målte værdi uden korrektion gemmes stadig som "extract_temp_raw", og HAC1 får stadig den målte værdi, så eftervarmen opfører sig som før.
+- Graferne for T3 får et lille hop på ca. 0,35 °C ved opdateringen, fordi de gamle målinger er gemt uden korrektion.
+
 ## 1.14.0-beta.15
 - Bluetooth-reserven til Shelly-ventilen: opdateringen holder nu Bluetooth-pakken installeret på Pi'en, når reserven er slået til. Styringen bruger Wi-Fi og skifter selv til Bluetooth, hvis Wi-Fi svigter.
 - **Anlæg & Luftstrømme fylder nu hele højden:** Panelet er lige så højt som *Styring & Hurtig-tilstande*. Den smalle linje i bunden af tegningen er skiftet ud med store felter for genvinding, blæsere, vandets afkøling, loftrum, elforbrug og bussen, og temperaturerne i tegningen er skrevet større.

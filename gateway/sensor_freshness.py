@@ -16,6 +16,9 @@ CONTROL_SENSOR_TIMESTAMPS = {
     "outdoor_temperature": ("outdoor_temperature_sample_monotonic",),
     "extract_temp": ("extract_temperature_sample_monotonic",),
     "extract_temperature": ("extract_temperature_sample_monotonic",),
+    # The unit's own T3 before the user's correction (duct_t3_offset_k).
+    "extract_temp_raw": ("extract_temperature_sample_monotonic",),
+    "extract_temperature_raw": ("extract_temperature_sample_monotonic",),
     "exhaust_temp": ("exhaust_temperature_sample_monotonic",),
     "exhaust_temperature": ("exhaust_temperature_sample_monotonic",),
     "humidity": ("humidity_sample_monotonic",),

@@ -146,6 +146,8 @@ PASSIVE_180_WINDOWS = {
     "hrc2_t5_temperature": (5.0, 40.0),
 }
 T2AH_WINDOW = (-35.0, 40.0)
+# The unit's extract-air temperature (T3) under both names; see Gateway.publish.
+T3_KEYS = ("extract_temp", "extract_temperature")
 FROST_SENSOR_WINDOW = (-35.0, 60.0)
 
 # HAC1 sometimes reports its NTC inputs (205 T2AH, 206 frost sensor) several
@@ -1332,7 +1334,24 @@ class Gateway:
             return f"{value:.2f}"
         return str(value)
 
+    def _t3_offset(self) -> float:
+        """The user's T3 correction (duct_t3_offset_k), 0 until the controller exists."""
+        try:
+            offset = float(self.controller.config.data.get("duct_t3_offset_k") or 0.0)
+        except (AttributeError, TypeError, ValueError):
+            return 0.0
+        return offset if math.isfinite(offset) and -3.0 <= offset <= 3.0 else 0.0
+
     def publish(self, key: str, value: object, *, source: str | None = None):
+        # T3 (extract air) reads too low on the unit. The correction is added
+        # here, once, where every T3 sample enters, so control, MQTT/HA, the
+        # API, history and the WebUI all see the corrected value. The unit's
+        # own value is kept as extract_temp_raw / extract_temperature_raw;
+        # that raw value is what the Pi writes back to HAC1 (register 182).
+        if key in T3_KEYS:
+            self.state[f"{key}_raw"] = value
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+                value = round(float(value) + self._t3_offset(), 2)
         # Stamp every received sample, including unchanged values. Status/ACK
         # traffic must never refresh a different measurement's lifetime.
         if key in CONTROL_SENSOR_TIMESTAMPS:
@@ -1936,6 +1955,12 @@ class Gateway:
             if not valid(key):
                 raise RuntimeError(f"afterheat temperature unavailable: {key}")
             value = float(self.state[key])
+            raw = self.state.get(f"{key}_raw")
+            if key in T3_KEYS and isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                # HAC1 gets the unit's own T3, never the corrected one: HAC1's
+                # register 182 is read back as T3, so a corrected word would be
+                # corrected again on every round trip.
+                value = float(raw)
             if key == "outdoor_temp" and frost_lock:
                 # HAC1 locks the afterheat out at 15 C outdoor. While it freezes a
                 # stale or glitched T1 must never reach that, so it is capped.
