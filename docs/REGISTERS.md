@@ -36,9 +36,9 @@ Kolonnen **L/S** viser L = læses, S = skrives. Kilderne er filer i repoet, hvor
 | 3 / `0x0003` | FC04 | 1/100 °C | T4 afkast | L | Live + Sniffet | `dantherm_gateway.py`, `passivelink_parser.py` |
 | 4 / `0x0004` | FC04 | rå 0..255 | Bruges som fugt: RH % = rå × 100 / 255, målt ved følerens temperatur og omregnet til udsugningstemperaturen. Hedder også `heat_recovery_efficiency` i koden. Se *Ikke afklaret*. | L | Usikker | `dantherm_gateway.py`, `passivelink_parser.py` |
 | 5 / `0x0005` | FC04 | o/min | Udsugningsventilatorens omdrejninger | L | Sniffet | `dantherm_gateway.py`, `passivelink_parser.py` |
-| 6 / `0x0006` | FC04 | o/min | Indblæsningsventilatorens omdrejninger | L | Sniffet | `dantherm_gateway.py`, `passivelink_parser.py` |
+| 6 / `0x0006` | FC04 | o/min | Indblæsningsventilatorens omdrejninger. Det eneste sted, hvor anlæggets egen frostsikring af veksleren ses på denne MK1: ved T4 omkring 1,5-3 °C holdes indblæsningen fx på ca. 885 o/min (ca. 14 %), uanset om Pi'en skriver 17 eller 29 % (set 2026-11-25, 2026-12-05 og 2026-12-10). Pi'en genkender det ud fra omdrejningerne (`unit_frost.py`). | L | Sniffet | `dantherm_gateway.py`, `passivelink_parser.py` |
 | 7 / `0x0007` | FC04 | kode | Bypass-spjældets faktiske tilstand (ikke en position): `0` lukket, `64` åbner, `32` lukker, `255` åben. Kører ca. 180 s hver vej. | L | Live | `dantherm_gateway.py`, `passivelink_parser.py` |
-| 8 / `0x0008` | FC04 | rå | Statuskode. Betydning ikke afkodet, vises kun som diagnose. | L | Usikker | `dantherm_gateway.py`, `passivelink_parser.py` |
+| 8 / `0x0008` | FC04 | rå | Statuskode. Betydning ikke afkodet, vises kun som diagnose. Normalt `2`; under frostsikringen 2026-12-10 læst som `5`. Ikke bekræftet, at det er frostsikringen (skiftet er ikke set live). | L | Usikker | `dantherm_gateway.py`, `passivelink_parser.py` |
 
 Register 0..3 og 4..8 læses som to blokke. Temperaturerne blev matchet mod HRC2-displayet 2026-07-15. Bypass-koderne blev tjekket mod det fysiske auto-bypass 2026-07-17, og koderne for åbner/lukker blev målt 2026-09-23.
 
@@ -47,7 +47,7 @@ Register 0..3 og 4..8 læses som to blokke. Temperaturerne blev matchet mod HRC2
 | Adresse (dec / hex) | Type/FC | Skala/enhed | Betydning | L/S | Status | Kilde |
 |---|---|---|---|---|---|---|
 | 66 / `0x0042` | FC03 / FC06 | % 0..100 | Udsugningsventilatorens setpunkt. Læses sammen med 67 som 2 ord. | L/S | Live + Sniffet | `dantherm_gateway.py`, `passivelink_parser.py` |
-| 67 / `0x0043` | FC03 / FC06 | % 0..100 | Indblæsningsventilatorens setpunkt. Pi'en skriver 67 før 66, ligesom HAC1. Enheden kan selv sænke indblæsningen under den skrevne værdi (enhedens egen frostsikring). | L/S | Live + Sniffet | `dantherm_gateway.py`, `passivelink_parser.py` |
+| 67 / `0x0043` | FC03 / FC06 | % 0..100 | Indblæsningsventilatorens setpunkt. Pi'en skriver 67 før 66, ligesom HAC1. Pi'en genkender det, hvis enheden selv sænker værdien under den skrevne (enhedens egen frostsikring). Denne MK1 gør det ikke: 67 læses tilbage som skrevet, og frostsikringen ses kun på omdrejningerne (FC04 register 6). | L/S | Live + Sniffet | `dantherm_gateway.py`, `passivelink_parser.py` |
 | 68 / `0x0044` | FC03 / FC06 | `0` / `255` | Bypass-ønske: `0` = fra/auto, `255` = til/åben. Er ikke det samme som spjældets faktiske tilstand (FC04 register 7). Andre værdier logges som ugyldige. | L/S | Live (læses tilbage efter skrivning) | `dantherm_gateway.py`, `passivelink_parser.py` |
 | 76 / `0x004C` | FC03 / FC06 | flag | Specialtilstand: `1` sammen med udsugning 0 betyder pejs (indblæsning > 0) eller standby (indblæsning 0). `0` = normal. | L/S | Live + Sniffet (kun `0` og `1` kendt) | `dantherm_gateway.py`, `passivelink_parser.py` |
 | 143 / `0x008F` | FC06 | kommandokode | Kommandoregister fra HRC2/HCP4. Se tabellen over koder nedenfor. | S | Live + Sniffet (betydning udledt af rækkefølger) | `dantherm_gateway.py`, `passivelink_parser.py`, `docs/HCP4_REPLACEMENT_TEST.md` |

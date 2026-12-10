@@ -78,6 +78,16 @@ TAU_UP_PRIOR_S, TAU_DOWN_PRIOR_S, DEAD_PRIOR_S = 110.0, 240.0, 60.0
 TAU_RANGE_S = (40.0, 600.0)
 DEAD_RANGE_S = (15.0, 150.0)
 LIFT_MAX_K = 40.0
+# 1.14.0-beta.22: the seat. While the Shelly pulses between `low` and `high` (afterheat_valve), the model learns
+# the opening averaged over a period, scaled so the heat is linear in it from `low` (no water: the valve is
+# below its opening point) to `high`. The whole-level nodes 10 % apart cannot hold that at 11-16 %: fitted on
+# the minutes around 12 % they made level 1 ~0 K and level 2 ~14 K (the seat's slope, ~1.3 K a %), so HAC1's
+# level 2 and every opening over 16 % were far too hot in the model, and closing to `low` too warm. With a seat
+# the line between its two nodes runs flat from the lower node to `low` (the lower node's lift: the valve is
+# shut), then to the seat's own lift at `high`, then to the upper node. Whole levels are not touched (HAC1 alone
+# is as before). The seat's lift is kept as entry SEAT of the model's table (``CoilModel.table``).
+SEAT = LEVEL_MAX + 1
+SEAT_MIN_SPAN = 0.1
 # Kalman filter on [air, offset]: process noise per second (K^2/s) and the sensor variance (K^2).
 KF_Q_AIR = 2e-5
 KF_Q_OFFSET = 1e-5
@@ -95,7 +105,23 @@ LEARN_SETTLE_TAUS = 2.0
 # averaged over a period, afterheat_valve) moves a hair at nearly every look: every such hair counted as a
 # change, so nothing was ever learned (live 2026-12-10: 37 min of 20 s pulses after "Lær forfra", 0 min learned).
 LEARN_STEP_LEVELS = 0.5
-LEARN_STEADY_K = 0.5
+LEARN_STEADY_K = 0.5  # (beta.21, the lift rule: no longer used, see LEARN_STEADY_LEVELS)
+# 1.14.0-beta.22: a stepless output's small change is judged on the output itself, not on its lift: at the
+# Shelly's seat the prior table rises ~0.85 K per % (10 % -> 0.1 K, 20 % -> 8.6 K), so the averaged opening's
+# normal wander of 0.3-0.6 % moved the lift by LEARN_STEADY_K and the change reset the wait again and again
+# (live 2026-12-10, beta.21: 28 min of 20 s pulses after "Lær forfra", 0 min learned). The output is smoothed
+# over LEARN_SMOOTH_S (the coil smooths it too); a change counts once that mean has left the output at the last
+# change by LEARN_STEADY_LEVELS (0.5 %) or LEARN_NOISE_SIGMAS times the output's own wander around the mean,
+# whichever is more. While the smoothed output still drifts (against its mean over LEARN_TIME_S) the offset may
+# be the drift's transient: learning slows by that drift against the same band.
+LEARN_SMOOTH_S = 120.0
+LEARN_STEADY_LEVELS = 0.05
+LEARN_NOISE_SIGMAS = 3.0
+# The wander is estimated only from outputs inside the band: a sustained change's own step must not widen the band
+# it is judged against (it did: a 1.5-3.5 % change at the seat anchored ~6 min late or never and learned on its
+# transient). Outliers left out bias a Gaussian wander by ~3 %; a wander that grows still widens the band (the
+# share inside it grows with it). The band is at most LEARN_BAND_MAX levels (2 %).
+LEARN_BAND_MAX = 0.2
 # Such a small change has settled once what is left of its transient is under this (K): a change of 0.3 K
 # waits ~1.1 lags, not the two a whole level needs (whole levels keep LEARN_SETTLE_TAUS).
 LEARN_RESIDUAL_K = 0.1
@@ -110,6 +136,12 @@ REID_EVERY_S = 30 * 60.0
 REID_BUFFER_S = 3 * 3600.0
 REID_SAMPLE_S = 10.0
 REID_MIN_S = 60 * 60.0
+# 1.14.0-beta.22: a young model at the Shelly's seat (under REID_YOUNG_LEARNED_S learned, e.g. after "Lær forfra") tries a re-fit
+# this often on this much buffer (the holdout still decides): with the hour above the first try came an hour
+# after a relearn, so live (beta.21) 28 min in there had been no try at all.
+REID_YOUNG_LEARNED_S = 30 * 60.0
+REID_EVERY_YOUNG_S = 10 * 60.0
+REID_MIN_YOUNG_S = 30 * 60.0
 REID_MIN_CHANGES = 4
 REID_SEGMENT_S = 10 * 60.0
 REID_HOLDOUT_SHARE = 0.25
@@ -256,25 +288,83 @@ class Decision:
 
 
 # ------------------------------------------------------------------ coil model
-def interp(table: list[float], x: float) -> float:
-    """Piecewise-linear on the whole-level nodes, linear beyond the ends."""
+def seat_levels(low_percent: object, high_percent: object, cross: bool = False) -> tuple[float, float] | None:
+    """The seat (see SEAT) for a pulse band in %, in levels; None when it does not fit between two nodes.
+
+    ``cross`` (the live band, not a stored seat): a band whose bottom lies under the node below its top (the
+    pulse law lowers "lukket" 1 % at a time, ValveLaw._check_low: 11-16 -> 9-16) starts its seat on that node."""
+    low, high = num(low_percent), num(high_percent)
+    if low is None or high is None:
+        return None
+    low, high = low / 10.0, high / 10.0
+    if cross and math.floor(low) == math.floor(high) - 1:
+        low = float(math.floor(high))
+    whole = math.floor(low)
+    if not 0 <= whole < LEVEL_MAX or high - low < SEAT_MIN_SPAN or high > whole + 1 - SEAT_MIN_SPAN:
+        return None
+    return (round(low, 3), round(high, 3))
+
+
+def weights(x: float, seat: tuple[float, float] | None = None) -> list[tuple[int, float]]:
+    """The table entries (and their weights) whose line gives the lift at ``x`` (0 < x < LEVEL_MAX)."""
+    if seat is not None:
+        low, high = seat
+        whole = math.floor(low)
+        if whole < x < whole + 1:
+            if x <= low:
+                return [(whole, 1.0)]
+            if x <= high:
+                share = (x - low) / (high - low)
+                return [(whole, 1.0 - share), (SEAT, share)]
+            share = (x - high) / (whole + 1 - high)
+            return [(SEAT, 1.0 - share), (whole + 1, share)]
+    lower = int(clamp(math.floor(x), 0, LEVEL_MAX - 1))
+    fraction = clamp(x - lower, 0.0, 1.0)
+    return [(lower, 1.0 - fraction), (lower + 1, fraction)]
+
+
+def interp(table: list[float], x: float, seat: tuple[float, float] | None = None) -> float:
+    """Piecewise-linear on the whole-level nodes, linear beyond the ends. With ``seat`` (and its lift as the
+    table's entry SEAT) the line between the seat's two nodes goes over the seat instead (see SEAT)."""
     if x <= 0:
         return x * (table[1] - table[0])
     if x >= LEVEL_MAX:
         return table[LEVEL_MAX] + (x - LEVEL_MAX) * (table[LEVEL_MAX] - table[LEVEL_MAX - 1])
+    if seat is not None and len(table) > SEAT:
+        return sum(table[index] * weight for index, weight in weights(x, seat))
     whole = int(x)
     return table[whole] + (x - whole) * (table[whole + 1] - table[whole])
 
 
-def inverse(table: list[float], lift: float) -> float:
+def inverse(table: list[float], lift: float, seat: tuple[float, float] | None = None) -> float:
     """The output giving ``lift`` (inverse of ``interp``; the table is non-decreasing)."""
     if lift <= 0:
         return 0.0
-    for whole in range(LEVEL_MAX):
-        if lift <= table[whole + 1]:
-            span = table[whole + 1] - table[whole]
-            return whole + ((lift - table[whole]) / span if span > 1e-9 else 0.0)
+    knots = [(float(node), table[node]) for node in range(LEVEL_MAX + 1)]
+    if seat is not None and len(table) > SEAT:
+        whole = math.floor(seat[0])
+        knots[whole + 1:whole + 1] = [(seat[0], table[whole]), (seat[1], table[SEAT])]
+    for (x0, v0), (x1, v1) in zip(knots, knots[1:]):
+        if lift <= v1:
+            span = v1 - v0
+            return x0 + ((lift - v0) / span * (x1 - x0) if span > 1e-9 else 0.0)
     return float(LEVEL_MAX)
+
+
+def _order(seat: tuple[float, float] | None) -> list[int]:
+    """The table entries in the order of their outputs (the seat's lift between its two nodes)."""
+    order = list(range(LEVEL_MAX + 1))
+    if seat is not None:
+        order.insert(math.floor(seat[0]) + 1, SEAT)
+    return order
+
+
+def _rising(table: list[float], seat: tuple[float, float] | None) -> None:
+    """Make ``table`` non-decreasing in output order (upwards) with no lift at 0, in place."""
+    table[0] = 0.0
+    order = _order(seat if len(table) > SEAT else None)
+    for before, node in zip(order, order[1:]):
+        table[node] = max(table[node], table[before])
 
 
 def _detrend(values: list[float]) -> list[float]:
@@ -323,6 +413,9 @@ class CoilModel:
 
     def __init__(self) -> None:
         self.lift = list(PRIOR_LIFT)
+        # The Shelly's pulse band in levels and the lift at its top (see SEAT); None: whole-level nodes only.
+        self.seat: tuple[float, float] | None = None
+        self.seat_lift = 0.0
         self.tau_up, self.tau_down, self.dead = TAU_UP_PRIOR_S, TAU_DOWN_PRIOR_S, DEAD_PRIOR_S
         self.fan_exp = FAN_EXP_PRIOR
         self.learned_s = 0.0
@@ -336,6 +429,12 @@ class CoilModel:
         self.outputs: deque[tuple[float, float]] = deque()
         # The changes that count for learning (see LEARN_STEADY_K): (time, output at the change).
         self.anchors: deque[tuple[float, float]] = deque()
+        # The output smoothed over LEARN_SMOOTH_S and over LEARN_TIME_S, and the mean square of its wander
+        # around the first (1.14.0-beta.22, see LEARN_STEADY_LEVELS); restarted at every whole step.
+        self.out_fast: float | None = None
+        self.out_slow: float | None = None
+        self.out_noise = 0.0
+        self.out_at: float | None = None
         # (time, air, output, scale, base, fan, the time the output stands for) every REID_SAMPLE_S, for the re-fit.
         self.buffer: deque[tuple] = deque()
         self.last_sample: float | None = None
@@ -347,11 +446,47 @@ class CoilModel:
         self.last_scale = 1.0
 
     def _reset_filter(self) -> None:
-        self.sens = [0.0] * (LEVEL_MAX + 1)
+        self.sens = [0.0] * (SEAT + 1)
         self.x: float | None = None
         self.offset = 0.0
         self.p = [[1.0, 0.0], [0.0, 1.0]]
         self.updated: float | None = None
+
+    # -------------------------------------------------------------- table
+    def table(self) -> list[float]:
+        """The lift per node, and with a seat its lift as entry SEAT (see SEAT)."""
+        return [*self.lift, self.seat_lift] if self.seat is not None else list(self.lift)
+
+    def _set_table(self, table: list[float]) -> None:
+        self.lift = [float(v) for v in table[:LEVEL_MAX + 1]]
+        if self.seat is not None and len(table) > SEAT:
+            self.seat_lift = float(table[SEAT])
+
+    def lift_at(self, output: float) -> float:
+        """The lift (K at the reference) of ``output``, over the seat where there is one."""
+        return interp(self.table(), output, self.seat)
+
+    def set_seat(self, low_percent: object, high_percent: object) -> None:
+        """The Shelly pulses between these openings (%): learn the line between their nodes over the seat
+        (see SEAT). The lift at the new top starts where the line was. A band that fits no cell (not even from
+        the node it crosses) drops the seat: the cell's line runs between its two nodes again (1.14.0-beta.22)."""
+        if num(low_percent) is None or num(high_percent) is None:
+            return
+        seat = seat_levels(low_percent, high_percent, cross=True)
+        if seat == self.seat:
+            return
+        if seat is None:
+            LOG.info("Afterheat model: band %g-%g %% fits no cell, seat dropped", float(low_percent),
+                     float(high_percent))
+            self.seat = None
+            self.sens[SEAT] = 0.0
+            return
+        before = self.lift_at(seat[1])
+        LOG.info("Afterheat model: seat %g-%g %% (lift at the top %.2f K)", seat[0] * 10, seat[1] * 10, before)
+        self.seat = seat
+        whole = math.floor(seat[0])
+        self.seat_lift = clamp(before, self.lift[whole], self.lift[whole + 1])
+        self.sens[SEAT] = 0.0
 
     # -------------------------------------------------------------- inputs
     def scale(self, fan: float | None, water: float | None, air_in: float | None) -> float:
@@ -406,7 +541,7 @@ class CoilModel:
         if self.x is None or self.updated is None or now - self.updated > 600 or now < self.updated:
             self._reset_filter()
             self.x = air
-            self.offset = clamp(air - base - scale * interp(self.lift, self.output_at(now - self.dead)),
+            self.offset = clamp(air - base - scale * self.lift_at(self.output_at(now - self.dead)),
                                 -OFFSET_LIMIT_K, OFFSET_LIMIT_K)
             self.updated = now
         else:
@@ -422,13 +557,31 @@ class CoilModel:
         self._check(now, air, scale, base)
         self._log(now, air, output, scale, base, clamp(num(fan) or FAN_REF, 10.0, 100.0), at)
 
+    def steady_band(self) -> float:
+        """How far (levels) the smoothed output may move before it counts as a change (see LEARN_STEADY_LEVELS)."""
+        return clamp(LEARN_NOISE_SIGMAS * math.sqrt(max(0.0, self.out_noise)), LEARN_STEADY_LEVELS, LEARN_BAND_MAX)
+
     def _anchor(self, now: float, output: float, scale: float) -> None:
-        """Log a change of the output that counts for learning (see LEARN_STEADY_K)."""
-        if self.anchors:
-            last = self.anchors[-1][1]
-            if (abs(output - last) < LEARN_STEP_LEVELS
-                    and scale * abs(interp(self.lift, output) - interp(self.lift, last)) < LEARN_STEADY_K):
+        """Log a change of the output that counts for learning: a step of LEARN_STEP_LEVELS (every whole HAC1
+        level), or the smoothed output leaving the output at the last change by ``steady_band``."""
+        step = not self.anchors or abs(output - self.anchors[-1][1]) >= LEARN_STEP_LEVELS
+        if step or self.out_fast is None or self.out_at is None:
+            self.out_fast = self.out_slow = output
+            self.out_noise = 0.0
+        else:
+            dt = clamp(now - self.out_at, 0.0, LEARN_TIME_S)
+            fast = 1.0 - math.exp(-dt / LEARN_SMOOTH_S)
+            deviation = output - self.out_fast
+            if abs(deviation) <= self.steady_band():  # (a change is no wander, see LEARN_BAND_MAX)
+                self.out_noise += (1.0 - math.exp(-dt / LEARN_TIME_S)) * (deviation ** 2 - self.out_noise)
+            self.out_fast += fast * (output - self.out_fast)
+            self.out_slow += (1.0 - math.exp(-dt / LEARN_TIME_S)) * (self.out_fast - self.out_slow)
+        self.out_at = now if self.out_at is None else max(now, self.out_at)
+        if not step:
+            if abs(self.out_fast - self.anchors[-1][1]) < self.steady_band():
                 return
+            output = self.out_fast
+            self.out_slow = output  # a new change: its drift is judged from here
         self.anchors.append((now, output))
         while len(self.anchors) > 2 and self.anchors[1][0] < now - 2 * DEAD_RANGE_S[1]:
             self.anchors.popleft()
@@ -459,15 +612,13 @@ class CoilModel:
         return math.sqrt(sum(e * e for _t, e in self.check_errors) / len(self.check_errors))
 
     def _predict(self, dt: float, base: float, scale: float, shown: float) -> None:
-        steady = base + scale * interp(self.lift, shown) + self.offset
+        steady = base + scale * self.lift_at(shown) + self.offset
         tau = self.tau_up if steady >= self.x else self.tau_down
         a = math.exp(-dt / tau)
         self.x = a * self.x + (1 - a) * steady
-        lower = int(clamp(math.floor(shown), 0, LEVEL_MAX - 1))
-        fraction = clamp(shown - lower, 0.0, 1.0)
-        for node in range(1, LEVEL_MAX + 1):
-            weight = (1 - fraction if node == lower else 0.0) + (fraction if node == lower + 1 else 0.0)
-            self.sens[node] = a * self.sens[node] + (1 - a) * scale * weight
+        weight = dict(weights(shown, self.seat))
+        for node in range(1, SEAT + 1):
+            self.sens[node] = a * self.sens[node] + (1 - a) * scale * weight.get(node, 0.0)
         p = self.p
         # F = [[a, 1 - a], [0, 1]]
         p00 = a * a * p[0][0] + 2 * a * (1 - a) * p[0][1] + (1 - a) ** 2 * p[1][1] + KF_Q_AIR * dt
@@ -492,12 +643,13 @@ class CoilModel:
         if dt <= 0 or energy < 0.05:
             return
         gain = min(1.0, dt / LMS_TIME_S) * clamp(innovation, -2.0, 2.0) / (energy + 0.5)
-        touched = None
-        for node in range(1, LEVEL_MAX + 1):
+        table, touched = self.table(), None
+        for node in _order(self.seat)[1:]:
             if self.sens[node] > 0.02:
-                self.lift[node] = clamp(self.lift[node] + gain * self.sens[node], 0.0, LIFT_MAX_K)
+                table[node] = clamp(table[node] + gain * self.sens[node], 0.0, LIFT_MAX_K)
                 touched = node if touched is None else touched
         if touched is not None:
+            self._set_table(table)
             self._monotone(touched)
         self.samples += 1
 
@@ -510,22 +662,23 @@ class CoilModel:
             return  # the output changed lately: the offset is still the transient's
         if not self._settled(now):
             return
-        # A slow drift under LEARN_STEADY_K never makes a change (``_anchor``): the further the output has
-        # drifted from the last change, the more of the offset may still be the drift's transient, so the
-        # slower the offset goes into the lift (and the less it counts as learnt time).
-        changes = [value for when, value in self.anchors if when <= now - self.dead]
-        drift = scale * abs(interp(self.lift, shown) - interp(self.lift, changes[-1])) if changes else 0.0
-        steady = clamp(1.0 - drift / LEARN_STEADY_K, 0.0, 1.0)
+        # A slow drift inside the band never makes a change (``_anchor``): while the smoothed output still
+        # drifts, part of the offset may be the drift's transient, so the offset goes slower into the lift (and
+        # counts less as learnt time). Judged on the output against its own band (1.14.0-beta.22), not on the
+        # lift: at the seat a steep table made the averaged opening's normal wander look like a drift.
+        drift = 0.0
+        if self.out_fast is not None and self.out_slow is not None:
+            drift = abs(self.out_fast - self.out_slow) / self.steady_band()
+        steady = clamp(1.0 - drift, 0.0, 1.0)
         if steady <= 0.0:
             return
         moved = steady * min(1.0, dt / LEARN_TIME_S) * self.offset
-        lower = int(clamp(math.floor(shown), 0, LEVEL_MAX - 1))
-        fraction = shown - lower
-        nodes = [(node, weight) for node, weight in ((lower, 1.0 - fraction), (lower + 1, fraction))
-                 if node >= 1 and weight > 1e-9]
+        nodes = [(node, weight) for node, weight in weights(shown, self.seat) if node >= 1 and weight > 1e-9]
+        table = self.table()
         for node, weight in nodes:
-            self.lift[node] = clamp(self.lift[node] + weight * moved / scale, 0.0, LIFT_MAX_K)
+            table[node] = clamp(table[node] + weight * moved / scale, 0.0, LIFT_MAX_K)
         if nodes:
+            self._set_table(table)
             self._monotone(nodes[0][0])
             self.offset -= moved
             self.learned_s += steady * dt
@@ -544,17 +697,20 @@ class CoilModel:
         tau = self.tau_up if value > before else self.tau_down
         taus = LEARN_SETTLE_TAUS
         if abs(value - before) < LEARN_STEP_LEVELS:  # a small change of a stepless output (see LEARN_RESIDUAL_K)
-            moved = self.last_scale * abs(interp(self.lift, value) - interp(self.lift, before))
+            moved = self.last_scale * abs(self.lift_at(value) - self.lift_at(before))
             taus = clamp(math.log(max(moved, 1e-9) / LEARN_RESIDUAL_K), 0.0, LEARN_SETTLE_TAUS)
         return now - self.dead - at >= taus * tau
 
     def _monotone(self, around: int) -> None:
-        for node in range(1, LEVEL_MAX + 1):
-            if node > around:
-                self.lift[node] = max(self.lift[node], self.lift[node - 1])
-        for node in range(around - 1, 0, -1):
-            self.lift[node] = min(self.lift[node], self.lift[node + 1])
-        self.lift[0] = 0.0
+        """Keep the table non-decreasing in output order, moving the entries on either side of ``around``."""
+        table, order = self.table(), _order(self.seat)
+        at = order.index(around) if around in order else 0
+        for i in range(at + 1, len(order)):
+            table[order[i]] = max(table[order[i]], table[order[i - 1]])
+        for i in range(at - 1, 0, -1):
+            table[order[i]] = min(table[order[i]], table[order[i + 1]])
+        table[0] = 0.0
+        self._set_table(table)
 
     # --------------------------------------------------------------- re-ID
     def _log(self, now: float, air: float, output: float, scale: float, base: float, fan: float = FAN_REF,
@@ -567,9 +723,14 @@ class CoilModel:
             self.buffer.popleft()
         if self.reid_at is None:
             self.reid_at = now
-        elif now - self.reid_at >= REID_EVERY_S:
+        elif now - self.reid_at >= (REID_EVERY_YOUNG_S if self.young() else REID_EVERY_S):
             self.reid_at = now
             self.reidentify()
+
+    def young(self) -> bool:
+        """Still learning at the Shelly's seat (see REID_YOUNG_LEARNED_S): re-fits are tried sooner and on less
+        buffer. HAC1 alone (no seat) keeps the hour, as before."""
+        return self.seat is not None and self.learned_s < REID_YOUNG_LEARNED_S
 
     def _segments(self, rows: list[tuple[float, float, float, float, float, float]]) -> list[list]:
         segments, current = [], []
@@ -592,7 +753,7 @@ class CoilModel:
         at its steady state, and assuming it was gave the lift of the level it started on all
         of that transient (a 10-minute segment is only ~2 cooling lags).
         """
-        lift = self.lift if lift is None else lift
+        lift = self.table() if lift is None else lift
         out: list[float] = []
         change = 0.0 if fan_exp is None else fan_exp - self.fan_exp
         for segment in segments:
@@ -601,20 +762,20 @@ class CoilModel:
                 segment = [(*row[:3], row[3] * (FAN_REF / row[5]) ** change, *row[4:]) for row in segment]
             if len(segment) < 4:
                 continue
-            residuals, sensitivity = self._free_run(segment, tau_up, tau_down, dead, gain, lift, 0.0)
+            residuals, sensitivity = self._free_run(segment, tau_up, tau_down, dead, gain, lift, 0.0, self.seat)
             residuals = _detrend(residuals)
             sensitivity = _detrend(sensitivity)
             energy = sum(g * g for g in sensitivity)
             offset = clamp(sum(g * r for g, r in zip(sensitivity, residuals)) / (energy + REID_OFFSET_WEIGHT * len(sensitivity)),
                            -OFFSET_LIMIT_K, OFFSET_LIMIT_K)
             if offset:
-                residuals = _detrend(self._free_run(segment, tau_up, tau_down, dead, gain, lift, offset)[0])
+                residuals = _detrend(self._free_run(segment, tau_up, tau_down, dead, gain, lift, offset, self.seat)[0])
             out.extend(residuals)
         return out
 
     @staticmethod
     def _free_run(segment: list, tau_up: float, tau_down: float, dead: float, gain: float, lift: list[float],
-                  offset: float) -> tuple[list[float], list[float]]:
+                  offset: float, seat: tuple[float, float] | None = None) -> tuple[list[float], list[float]]:
         """The model run open loop over one segment from its measured start: residuals and d(air)/d(offset)."""
         times = [row[0] for row in segment]
         shown_at = [row[6] if len(row) > 6 else row[0] for row in segment]  # when each output was in force
@@ -627,7 +788,7 @@ class CoilModel:
             while shown + 1 < i and shown_at[shown + 1] <= row[0] - dead:
                 shown += 1  # the output logged at or before row time - dead time
             dt = row[0] - times[i - 1]
-            steady = row[4] + row[3] * gain * interp(lift, segment[shown][2]) + offset
+            steady = row[4] + row[3] * gain * interp(lift, segment[shown][2], seat) + offset
             tau = tau_up if steady >= x else tau_down
             a = math.exp(-dt / tau)
             x = a * x + (1 - a) * steady
@@ -642,19 +803,16 @@ class CoilModel:
         residuals = self._residuals(segments, tau_up, tau_down, dead, gain, fan_exp, lift)
         return math.sqrt(sum(r * r for r in residuals) / len(residuals)) if residuals else None
 
-    @staticmethod
-    def _visited(segments: list[list]) -> list[int]:
-        """The lift nodes the logged outputs used enough to be fitted (see REID_LIFT_MIN_SHARE)."""
-        weight = [0.0] * (LEVEL_MAX + 1)
+    def _visited(self, segments: list[list]) -> list[int]:
+        """The lift nodes (and the seat) the logged outputs used enough to be fitted (see REID_LIFT_MIN_SHARE)."""
+        weight = [0.0] * (SEAT + 1)
         total = 0
         for segment in segments:
             for row in segment:
-                lower = int(clamp(math.floor(row[2]), 0, LEVEL_MAX - 1))
-                fraction = clamp(row[2] - lower, 0.0, 1.0)
-                weight[lower] += 1.0 - fraction
-                weight[lower + 1] += fraction
+                for node, share in weights(clamp(row[2], 0.0, float(LEVEL_MAX)), self.seat):
+                    weight[node] += share
                 total += 1
-        return [node for node in range(1, LEVEL_MAX + 1) if total and weight[node] >= REID_LIFT_MIN_SHARE * total]
+        return [node for node in _order(self.seat)[1:] if total and weight[node] >= REID_LIFT_MIN_SHARE * total]
 
     def _fit_lift(self, segments: list[list], p: dict[str, float], lift: list[float]) -> list[float]:
         """The lift of the outputs used, fitted jointly by least squares over the whole pulse train.
@@ -694,16 +852,18 @@ class CoilModel:
             for node, step in zip(nodes, delta):
                 lift[node] = clamp(lift[node] + clamp(step, -REID_LIFT_MAX_STEP_K, REID_LIFT_MAX_STEP_K),
                                    0.0, LIFT_MAX_K)
-            lift[0] = 0.0
-            for node in range(1, LEVEL_MAX + 1):
-                lift[node] = max(lift[node], lift[node - 1])
+            if self.seat is not None and SEAT in nodes and math.floor(self.seat[0]) + 1 not in nodes:
+                # Minutes at the seat alone say nothing of the node above it: the seat stays under it rather
+                # than lifting it (a steep slope across a narrow band made HAC1's next level ~5 K too hot).
+                lift[SEAT] = min(lift[SEAT], lift[math.floor(self.seat[0]) + 1])
+            _rising(lift, self.seat)
         return lift
 
     def reidentify(self) -> dict[str, float] | None:
         """Fit the lags, the dead time and the lift of the outputs used on the training minutes;
         adopt only on a clearly better holdout."""
         rows = list(self.buffer)
-        if len(rows) < 2 or rows[-1][0] - rows[0][0] < REID_MIN_S:
+        if len(rows) < 2 or rows[-1][0] - rows[0][0] < (REID_MIN_YOUNG_S if self.young() else REID_MIN_S):
             return None
         changes = sum(1 for a, b in zip(rows, rows[1:]) if a[2] != b[2])
         split = rows[-1][0] - (rows[-1][0] - rows[0][0]) * REID_HOLDOUT_SHARE
@@ -723,7 +883,7 @@ class CoilModel:
         fans = [row[5] for row in rows]
         if max(fans) - min(fans) >= 8.0:
             keys.append("fan_exp")  # (only identifiable when the fan has moved in the buffer)
-        lift = list(self.lift)
+        lift = self.table()
 
         def fit(p: dict[str, float], segments: list[list], trial: list[float]) -> float:
             value = self._rmse(segments, p["tau_up"], p["tau_down"], p["dead"], p["gain"], p["fan_exp"], trial)
@@ -745,7 +905,7 @@ class CoilModel:
                     if value < best - 1e-6:
                         best, params = value, trial
         lift = self._fit_lift(training, params, lift)
-        prior = fit(start, holdout, self.lift)
+        prior = fit(start, holdout, self.table())
         fitted = fit(params, holdout, lift)
         finite = math.isfinite(prior) and math.isfinite(fitted)
         accepted = finite and fitted <= (1 - REID_REL_GAIN) * prior and prior - fitted >= REID_ABS_GAIN_K
@@ -753,21 +913,22 @@ class CoilModel:
         self.reid_last = {"at": rows[-1][0], "prior_rmse": round(prior, 3), "fitted_rmse": round(fitted, 3),
                           "accepted": 1.0 if accepted else (0.5 if partly else 0.0),
                           **{k: round(v, 3) for k, v in params.items()},
-                          **{f"lift{node}": round(lift[node], 2) for node in range(1, 4)}}
+                          **{f"lift{node}": round(lift[node], 2) for node in range(1, 4)},
+                          **({"lift_seat": round(lift[SEAT], 2)} if self.seat is not None else {})}
         if partly:
             share = REID_PARTIAL_SHARE
             self.tau_up *= (params["tau_up"] / self.tau_up) ** share
             self.tau_down *= (params["tau_down"] / self.tau_down) ** share
             self.dead *= (params["dead"] / self.dead) ** share
             self.fan_exp += share * (params["fan_exp"] - self.fan_exp)
-            self.lift = [old + share * (new - old) for old, new in zip(self.lift, lift)]
+            self._set_table([old + share * (new - old) for old, new in zip(self.table(), lift)])
             LOG.info("Afterheat model moved toward a re-fit: tau up %.0f s, down %.0f s, dead time %.0f s, "
                      "fan exponent %.2f, lift 1-3 %s K (holdout %.2f -> %.2f K)", self.tau_up, self.tau_down,
                      self.dead, self.fan_exp, "/".join(f"{v:.1f}" for v in self.lift[1:4]), prior, fitted)
         if accepted:
             self.tau_up, self.tau_down, self.dead = params["tau_up"], params["tau_down"], params["dead"]
             self.fan_exp = params["fan_exp"]
-            self.lift = [clamp(value * params["gain"], 0.0, LIFT_MAX_K) for value in lift]
+            self._set_table([clamp(value * params["gain"], 0.0, LIFT_MAX_K) for value in lift])
             self.reid_accepted += 1
             LOG.info("Afterheat model re-fitted: tau up %.0f s, down %.0f s, dead time %.0f s, fan exponent %.2f, "
                      "lift 1-3 %s K (holdout %.2f -> %.2f K)", self.tau_up, self.tau_down, self.dead, self.fan_exp,
@@ -778,7 +939,7 @@ class CoilModel:
 
     # ----------------------------------------------------------- prediction
     def steady(self, output: float, scale: float, base: float) -> float:
-        return base + scale * interp(self.lift, output) + self.offset
+        return base + scale * self.lift_at(output) + self.offset
 
     def simulate(self, now: float, plan: list[float], spec: OutputSpec, scale: float, base: float,
                  step_s: float = 20.0) -> list[float]:
@@ -795,7 +956,7 @@ class CoilModel:
                 output = self.output_at(now + at)
             else:
                 output = plan[min(len(plan) - 1, int((at - spec.apply_delay_s) // spec.period))]
-            steady = base + scale * interp(self.lift, output) + self.offset
+            steady = base + scale * self.lift_at(output) + self.offset
             tau = self.tau_up if steady >= x else self.tau_down
             x += (steady - x) * (1 - math.exp(-dt / tau))
             t += dt
@@ -804,7 +965,7 @@ class CoilModel:
 
     def output_for(self, air: float, scale: float, base: float) -> float:
         """The output that settles the air at ``air`` (with the current offset)."""
-        return inverse(self.lift, max(0.0, (air - base - self.offset) / scale))
+        return inverse(self.table(), max(0.0, (air - base - self.offset) / scale), self.seat)
 
     def step_k(self, output: float, scale: float) -> float:
         """Kelvin one level unit around ``output`` gives now (the larger neighbour step)."""
@@ -821,7 +982,8 @@ class CoilModel:
                 "observed_s": round(self.observed_s),
                 "reid_accepted": self.reid_accepted, "reid_tried": self.reid_tried,
                 "offset": round(self.offset, 3), "air_in": self.air_in_last, "samples": self.samples,
-                "reid_last": self.reid_last, "lift_fit": True}
+                "reid_last": self.reid_last, "lift_fit": True,
+                "seat": ([self.seat[0], self.seat[1], round(self.seat_lift, 4)] if self.seat is not None else None)}
 
     @classmethod
     def from_dict(cls, data: object) -> "CoilModel":
@@ -842,6 +1004,13 @@ class CoilModel:
             # steps took the heat of the step before (live 2026-11-26: step 1 ~2.1 K, ~0.1 K
             # real). Those start again from the prior; the re-fit takes them on.
             model.lift[1] = min(model.lift[1], PRIOR_LIFT[1])
+        seat = data.get("seat")
+        if isinstance(seat, list) and len(seat) == 3 and all(num(v) is not None for v in seat):
+            levels = seat_levels(10.0 * float(seat[0]), 10.0 * float(seat[1]))
+            if levels is not None:
+                whole = math.floor(levels[0])
+                model.seat = levels
+                model.seat_lift = clamp(float(seat[2]), model.lift[whole], model.lift[whole + 1])
         model.tau_up = clamp(taus[0], *TAU_RANGE_S)
         model.tau_down = clamp(taus[1], *TAU_RANGE_S)
         model.dead = clamp(taus[2], *DEAD_RANGE_S)

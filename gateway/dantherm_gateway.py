@@ -1407,6 +1407,19 @@ class Gateway:
             if key in {"supply_temp", "supply_temperature"}:
                 self.state["temperature_sample_monotonic"] = time.monotonic()
 
+    def _note_status_code(self, code) -> None:
+        """Log every change of FC04 reg 8 (unit status word) with the supply fan and T4.
+
+        2026-12-10: it read 5 during the unit's exchanger frost reduction against 2 in all Sep/Oct
+        samples; the log (and the history column) show whether it is the frost flag or a winter flag.
+        """
+        previous = self.state.get("status_code")
+        if code is None or previous is None or code == previous:
+            return
+        LOG.info("Unit status code %s -> %s (supply %s %% at %s rpm, T4 %s °C, T1 %s °C)", previous, code,
+                 self.state.get("fan_supply_percent"), self.state.get("fan_supply_rpm"),
+                 self.state.get("exhaust_temp"), self.state.get("outdoor_temp"))
+
     def publish_bypass_raw(self, raw: int):
         """Publish the damper status and remember when a travel started.
 
@@ -1626,6 +1639,7 @@ class Gateway:
                 # Verificeret 2026-07-17 mod fysisk auto-bypass: 0 = lukket,
                 # 255 = helt åben; 64/32 = åbner/lukker (målt 2026-09-23).
                 self.publish_bypass_raw(bypass_raw)
+                self._note_status_code(status)
                 self.publish("status_code", status)
         elif fn == 6:
             register = int.from_bytes(frame[2:4], "big")
@@ -1852,26 +1866,33 @@ class Gateway:
     def update_unit_frost_protection(self, actual: tuple[int, int] | None) -> bool:
         """Recognise the unit's own frost protection and report it, not fight it.
 
-        When the exchanger risks icing, the HCH5 lowers the supply fan below the
-        value the Pi wrote and keeps the extract fan. That is the unit defrosting,
-        not a failed write: the Pi shows it and leaves the unit alone.
-        Returns True while that is what the readback shows.
+        When the exchanger risks icing, the HCH5 holds the supply fan back and
+        keeps the extract fan. That is the unit defrosting, not a failed write:
+        the Pi shows it and leaves the unit alone. Some units lower register 67
+        below the value the Pi wrote (seen here); the MK1 at hand keeps 67 and
+        holds only the motor speed back, which the controller sees on the rpm
+        (unit_frost.py, ``unit_frost_rpm``). Either counts.
+        Returns True while the register readback shows it (only that explains
+        a readback that differs from the write).
         """
         written = getattr(self, "written_fan_pair", None)
-        active = (
+        readback = (
             actual is not None and written is not None
             and actual[0] == written[0] and actual[1] < written[1]
         )
-        was_active = self.state.get("unit_frost_protection") is True
-        if active != was_active:
-            if active:
+        if readback != (self.state.get("unit_frost_readback") is True):
+            if readback:
                 LOG.info("The unit's frost protection lowers the supply fan to %s %% (Pi wants %s %%)",
                          actual[1], written[1])
             else:
-                LOG.info("The unit's frost protection has ended (supply fan back at the Pi's value)")
-        self.publish("unit_frost_protection", active)
-        self.publish("unit_frost_supply_percent", actual[1] if active else None)
-        return active
+                LOG.info("The unit's frost protection no longer lowers register 67")
+        self.state["unit_frost_readback"] = readback
+        self.state["unit_frost_readback_percent"] = actual[1] if readback else None
+        by_rpm = self.state.get("unit_frost_rpm") is True
+        self.publish("unit_frost_protection", readback or by_rpm)
+        self.publish("unit_frost_supply_percent",
+                     actual[1] if readback else self.state.get("unit_frost_rpm_percent") if by_rpm else None)
+        return readback
 
     def write_pair(self, ser: serial.Serial, extract: int, supply: int):
         # Samme rækkefølge som observeret fra HAC1.
@@ -2374,6 +2395,7 @@ class Gateway:
             self.publish("fan_extract_rpm", extract_rpm)
             self.publish("fan_supply_rpm", supply_rpm)
             self.publish_bypass_raw(bypass_raw)
+            self._note_status_code(status_code)
             self.publish("status_code", status_code)
             measured_rh = round(humidity_raw * 100 / 255, 1) if 0 < humidity_raw <= 255 else None
             extract_temp = self.state.get("extract_temp")

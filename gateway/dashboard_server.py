@@ -36,7 +36,9 @@ HISTORY_FIELDS = ("humidity", "outdoor_temp", "supply_temp", "extract_temp", "ex
                   # Added 1.14.0-beta.13: the own 1-Wire sensor after the afterheat coil.
                   "afterheat_after_onewire_temperature",
                   # Added 1.14.0-beta.18: the air after the coil as shown (own 1-Wire when chosen and healthy, else T2AH).
-                  "supply_air_temperature")
+                  "supply_air_temperature",
+                  # Added 1.14.0-beta.22: the unit's status word (FC04 reg 8): 2 normally, 5 seen during frost reduction.
+                  "status_code")
 # Values outside these limits are sensor glitches (T1 read 655 C for a day before the signed decode): they are
 # never stored, and rows stored before are read as missing and cleaned when the history is opened.
 AIR_RANGE, WATER_RANGE = (-50.0, 60.0), (-20.0, 110.0)

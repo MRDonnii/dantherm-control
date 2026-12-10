@@ -297,6 +297,9 @@ class AlgorithmControl:
             # Kelvin each level adds now (the fan and water of the last look), levels 1..4.
             "step_k_now": [round(scale * (model.lift[n] - model.lift[n - 1]), 2) for n in range(1, 5)],
             "lift_k": [round(v, 2) for v in model.lift],
+            # The Shelly's pulse band and the lift at its top (afterheat_control.SEAT, 1.14.0-beta.22); None: none.
+            "seat": ({"low_percent": round(model.seat[0] * 10, 1), "high_percent": round(model.seat[1] * 10, 1),
+                      "lift_k": round(model.seat_lift, 2)} if model.seat is not None else None),
             "tau_up_s": round(model.tau_up), "tau_down_s": round(model.tau_down), "dead_s": round(model.dead),
             "offset_k": round(model.offset, 2), "learned_minutes": round(learned_minutes),
             "samples": model.samples, "buffer_minutes": round(len(model.buffer) * 10 / 60),
@@ -384,6 +387,9 @@ class AlgorithmPilot(AfterheatPilot):
         output = valve / 10.0 if valve is not None else float(int(inp.level))
         target = num(inp.target) if inp.target is not None else None
         lag = (num(getattr(inp, "valve_lag_s", None)) or 0.0) if valve is not None else 0.0
+        seat = getattr(inp, "valve_seat", None)
+        if valve is not None and isinstance(seat, (tuple, list)) and len(seat) == 2:
+            self.control.model.set_seat(*seat)  # (kept when the pulses stop: the valve's seat stays where it is)
         self.control.observe(inp.now, self._raw(inp), output, inp.fan_supply, inp.water_flow,
                              inp.before_heater, target, lag)
         self.control.telemetry.sample(inp.now, self._raw(inp), target, output)

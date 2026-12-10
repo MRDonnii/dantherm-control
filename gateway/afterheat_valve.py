@@ -671,10 +671,11 @@ class ValveLaw:
 
     # -------------------------------------------------------------- parts
     def _lift(self, model: CoilModel, percent: float) -> float:
-        return interp(model.lift, percent / 10.0)
+        # (Over the model's seat where it has one, 1.14.0-beta.22: the law uses the line the model learns.)
+        return interp(model.table(), percent / 10.0, model.seat)
 
     def _percent(self, model: CoilModel, lift: float) -> float:
-        return 10.0 * inverse(model.lift, max(0.0, lift))
+        return 10.0 * inverse(model.table(), max(0.0, lift), model.seat)
 
     @staticmethod
     def _kp(gain: float, model: CoilModel) -> float:
@@ -1874,6 +1875,14 @@ class ValveSupervisor:
     def equivalent_percent(self) -> float | None:
         """The law's continuous opening u (%), one decimal, while the Shelly drives."""
         return round(float(self.law.u), 1) if self.driving and self.law.u is not None else None
+
+    def model_seat(self) -> tuple[float, float] | None:
+        """The pulse band (`low`, `high` %) while the Shelly pulses: between them the opening the model learns
+        gives heat in proportion (see model_percent), the model's seat (afterheat_control.SEAT). Else None."""
+        law = self.law
+        if self.driving and law.pulsing and law.pulse_low_eff is not None and law.pulse_high is not None:
+            return (float(law.pulse_low_eff), float(law.pulse_high))
+        return None
 
     def model_lag_s(self) -> float:
         """How long before this look the middle of ``model_percent`` lies (s): half the averaging window

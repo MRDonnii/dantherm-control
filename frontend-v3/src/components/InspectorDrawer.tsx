@@ -463,6 +463,9 @@ export function InspectorDrawer({
                   label="Indblæsningsblæser"
                   value={`${fmtInt(num(controller.actual_fan_supply_percent) ?? num(unit.fan_supply_percent), "%")} · ${fmtInt(num(controller.actual_fan_supply_rpm) ?? num(unit.fan_supply_rpm), "rpm")}`}
                 />
+                {typeof controller.unit_frost_protection_text === "string" && (
+                  <ZoneRow label="Anlæggets frostsikring" value={controller.unit_frost_protection_text} />
+                )}
                 <ZoneRow
                   label="Udsugningsblæser"
                   value={`${fmtInt(num(controller.actual_fan_extract_percent) ?? num(unit.fan_extract_percent), "%")} · ${fmtInt(num(controller.actual_fan_extract_rpm) ?? num(unit.fan_extract_rpm), "rpm")}`}

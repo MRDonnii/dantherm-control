@@ -36,6 +36,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from unit_frost import polluted_supply_refs
+
 LOG = logging.getLogger(__name__)
 
 # Seconds a condition must hold before its alarm is raised.
@@ -347,6 +349,7 @@ class Diagnostics:
         if isinstance(clean_rpm, dict):
             self.clean_rpm_ref = {str(k): {"v": float(v["v"]), "n": float(v.get("n", 1))}
                                   for k, v in clean_rpm.items() if isinstance(v, dict) and _num(v.get("v"))}
+        self._drop_frost_polluted_refs()
         days = saved.get("recovery_days", {})
         if isinstance(days, dict):
             self.recovery_days = {str(d): {str(b): int(c) for b, c in bins.items() if _num(c) is not None}
@@ -354,6 +357,20 @@ class Diagnostics:
         samples = saved.get("t2_samples", [])
         if isinstance(samples, list):
             self.t2_samples = [float(v) for v in samples if _num(v) is not None][-T2_SAMPLES_MAX:]
+
+    def _drop_frost_polluted_refs(self) -> None:
+        """Forget supply speeds learned while the unit's frost protection held the fan back.
+
+        Before 1.14.0-beta.22 that hold was not recognised on the MK1, so a
+        percent first used during it learned the held speed (e.g. 19 % at
+        772 rpm, normal ~1012). The fan would then look wrong once it ran
+        normally again. Such a speed lies far below the line the extract fan
+        follows; it is dropped and learned again.
+        """
+        for refs in (self.rpm_ref, self.clean_rpm_ref):
+            for key in polluted_supply_refs(refs, self.rpm_ref):
+                LOG.info("Dropping supply speed %s learned while the unit's frost protection held the fan back", key)
+                refs.pop(key, None)
 
     def save(self) -> None:
         if not self.path:
@@ -934,6 +951,9 @@ class Diagnostics:
             "diagnostics_alarm_text": "; ".join(a["text"] for a in alarms) or "Ingen",
             "watchdog_restarts_30min": restarts,
             "frost_state": frost_state,
+            # Information, not an alarm: the supply rpm is not judged while the unit holds it back.
+            "fan_check_note": ("Anlæggets frostsikring skruer ned for tilluften: indblæsningens "
+                               "omdrejninger tjekkes ikke imens" if unit_frost_now else None),
             "extract_recovery_percent": None if extract_recovery is None else round(max(0.0, min(100.0, extract_recovery)), 1),
             "specific_fan_power": None if sfp is None else round(sfp),
             "filter_power_ratio": None if filter_ratio is None else round(filter_ratio, 3),

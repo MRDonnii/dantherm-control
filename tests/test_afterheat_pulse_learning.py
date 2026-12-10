@@ -115,7 +115,9 @@ class SmallMovesTests(unittest.TestCase):
             self.assertEqual(len(model.anchors), 1)
             return model.learned_s - before
         self.assertAlmostEqual(learnt(0.0), 600.0, delta=1.0)
-        self.assertLess(learnt(0.04), 0.8 * learnt(0.0))
+        # (1.14.0-beta.22: judged on the output against its band (0.5 %), no longer on the lift of the prior.)
+        self.assertLess(learnt(0.04), 0.9 * learnt(0.0))
+        self.assertLess(learnt(0.045), learnt(0.04))
 
 
 class PaceTests(unittest.TestCase):

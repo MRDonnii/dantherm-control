@@ -36,6 +36,7 @@ from room_quality import quality_rooms, age_observations
 from operating_context import afterheat_context
 from pi_health import PiHealth
 from shelly_valve import ShellyValveDriver
+from unit_frost import SupplyFrostDetector
 
 # Plausible T5 (HRC2 room sensor) range; anything else means no HRC2.
 ROOM_T5_RANGE = (5.0, 40.0)
@@ -146,6 +147,8 @@ class ControllerRuntime:
         self._fan_points: dict[int, float] = {}
         self._fan_steady: dict[str, tuple[int, float]] = {}
         self._fan_curve_checked_at = 0.0
+        # The unit's own frost protection holding the supply fan back (seen on its rpm).
+        self.unit_frost = SupplyFrostDetector()
         self.smart_demand = "normal"
         self.smart_reason = "No Home Assistant room data"
         self.smart_requested_level = int(self.config.data["local_normal_level"])
@@ -1762,6 +1765,10 @@ class ControllerRuntime:
             rpm = self._first(self.gateway_state, f"fan_{fan}_rpm", f"{fan}_fan_rpm")
             if not isinstance(percent, (int, float)) or not isinstance(rpm, (int, float)) or rpm <= 0:
                 continue
+            if fan == "supply" and self.gateway_state.get("unit_frost_protection") is True:
+                # The unit holds the supply fan back: its speed says nothing about the percent.
+                self._fan_steady.pop(fan, None)
+                continue
             percent = int(round(percent))
             steady = self._fan_steady.get(fan)
             if steady is None or steady[0] != percent:
@@ -1804,6 +1811,9 @@ class ControllerRuntime:
         blocked = None
         if d.get("fireplace") or self._first(state, "fireplace") is True:
             blocked = "Pejsefunktionen er aktiv"
+        elif self.gateway_state.get("unit_frost_protection") is True:
+            # The supply rpm is held back by the unit, not set by the percent: no balance from it.
+            blocked = "Anlæggets frostsikring skruer ned for tilluften"
         sample = {
             "t1": self._safe_number(self._first(state, "outdoor_temp", "outdoor_temperature"), -50, 60),
             "t2": self.onewire.by_role("t2"),
@@ -1935,6 +1945,9 @@ class ControllerRuntime:
             "actual_fan_supply_rpm": self._first(self.gateway_state, "fan_supply_rpm", "supply_fan_rpm"),
             "actual_unit_frost_protection": self.gateway_state.get("unit_frost_protection") is True,
             "actual_unit_frost_supply_percent": self.gateway_state.get("unit_frost_supply_percent"),
+            "actual_unit_frost_source": self.gateway_state.get("unit_frost_source"),
+            "unit_frost_expected_supply_rpm": self.gateway_state.get("unit_frost_expected_supply_rpm"),
+            "unit_frost_protection_text": self._unit_frost_text(),
             "actual_bypass": self._first(self.gateway_state, "bypass_active"),
             "actual_bypass_raw": self._first(self.gateway_state, "bypass_raw"),
             "actual_bypass_request": self._first(self.gateway_state, "bypass_request"),
@@ -2230,8 +2243,68 @@ class ControllerRuntime:
                             key, applied.get(key), shown)
                 applied.pop(key, None)
 
+    def _unit_frost_text(self) -> str | None:
+        """Plain Danish line for the WebUI while the unit's frost protection holds the supply back."""
+        state = self.gateway_state
+        if state.get("unit_frost_protection") is not True:
+            return None
+        text = "Anlæggets frostsikring skruer ned for tilluften, så veksleren ikke fryser til"
+        held = state.get("unit_frost_supply_percent")
+        applied = self.engine.last_applied.get("fan_pair")
+        wanted = (applied[1] if isinstance(applied, tuple) and len(applied) == 2
+                  else self._first(state, "fan_supply_percent", "supply_fan_percent"))
+        if isinstance(held, (int, float)) and isinstance(wanted, (int, float)) and held < wanted:
+            text += f". Tilluften kører nu ca. {int(held)} % i stedet for {int(wanted)} %"
+        return text
+
+    def _update_unit_frost(self, now: float | None = None) -> None:
+        """Recognise the unit's frost protection on the supply fan's rpm and report it with the readback one.
+
+        The MK1 keeps register 67 at the Pi's value and only holds the motor back,
+        so the readback check in the gateway never sees it (2026-12-10). The
+        result goes into the shared state, so history, diagnostics and the
+        WebUI all see unit_frost_protection.
+        """
+        now = time.time() if now is None else now
+        state = self.gateway_state
+        if state.get("gateway_mode") == "mk2_controller":
+            result = self.unit_frost.reset()
+        else:
+            applied = self.engine.last_applied
+            quiet = (applied.get("fireplace") is True or applied.get("standby") is True
+                     or state.get("fireplace_gateway") == "ON" or state.get("fireplace") is True
+                     or bool(state.get("bypass_travel_direction")) or state.get("bypass_active") is True)
+            local = self._local_state()
+            result = self.unit_frost.update(
+                supply_percent=self._first(state, "fan_supply_percent", "supply_fan_percent"),
+                supply_rpm=self._first(state, "fan_supply_rpm", "supply_fan_rpm"),
+                extract_percent=self._first(state, "fan_extract_percent", "extract_fan_percent"),
+                extract_rpm=self._first(state, "fan_extract_rpm", "extract_fan_rpm"),
+                t1=self._safe_number(self._first(local, "outdoor_temp", "outdoor_temperature"), -50, 60),
+                t4=self._safe_number(self._first(local, "exhaust_temp", "exhaust_temperature"), -50, 60),
+                quiet=quiet, rpm_ref=self.diagnostics.rpm_ref, now=now)
+        by_rpm = result["active"] is True
+        if by_rpm != (state.get("unit_frost_rpm") is True):
+            if by_rpm:
+                LOG.info("The unit's frost protection holds the supply fan back: %s rpm, normal %s rpm (about %s %%)",
+                         state.get("fan_supply_rpm"), result["expected_rpm"], result["supply_percent"])
+            else:
+                LOG.info("The unit's frost protection no longer holds the supply fan back")
+        state["unit_frost_rpm"] = by_rpm
+        state["unit_frost_rpm_percent"] = result["supply_percent"] if by_rpm else None
+        state["unit_frost_expected_supply_rpm"] = result["expected_rpm"]
+        readback = state.get("unit_frost_readback") is True
+        state["unit_frost_protection"] = readback or by_rpm
+        state["unit_frost_supply_percent"] = (
+            state.get("unit_frost_readback_percent") if readback else result["supply_percent"] if by_rpm else None)
+        state["unit_frost_source"] = "readback" if readback else "rpm" if by_rpm else None
+
     def tick(self) -> None:
         self.refresh_measurements()
+        try:
+            self._update_unit_frost()
+        except Exception as error:  # measuring must never stop the controller
+            LOG.warning("Unit frost detection failed: %s", error)
         try:
             self._observe_balance()
         except Exception as error:  # measuring must never stop the controller

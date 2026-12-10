@@ -553,6 +553,8 @@ class PilotInputs:
     valve_percent: float | None = None
     # ... and how long ago the middle of that opening lies (s): a mean over a pulse period (1.14.0-beta.21).
     valve_lag_s: float | None = None
+    # ... and while it pulses, its band (`low`, `high` %): the model's seat (afterheat_control.SEAT, 1.14.0-beta.22).
+    valve_seat: tuple[float, float] | None = None
     # The warmer and the colder of the fresh after-coil readings (HAC1's T2AH and the own 1-Wire
     # sensor, afterheat_air_source): the valve's air ceiling and its frost checks on the air use
     # them, whichever reading steers. None: only the steering reading is known.

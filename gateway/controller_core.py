@@ -3665,7 +3665,7 @@ class ControllerEngine:
             valve_driving = self.afterheat_valve.driving
             pilot = self.afterheat_pilot.update(replace(
                 inputs, valve_driving=valve_driving, valve_percent=self.afterheat_valve.model_percent(valve_view),
-                valve_lag_s=self.afterheat_valve.model_lag_s()))
+                valve_lag_s=self.afterheat_valve.model_lag_s(), valve_seat=self.afterheat_valve.model_seat()))
             self.last_pilot = dict(pilot)
             self.last_valve = dict(valve)
             afterheat_command = afterheat_setpoint if afterheat_on else None

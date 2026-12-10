@@ -1787,7 +1787,11 @@ export function UnitCutaway({
           <FooterTile
             label="Blæsere ind / ud"
             value={`${fmtInt(supplyPct)} / ${fmtInt(extractPct, "%")}`}
-            sub={supplyRpm !== null || extractRpm !== null ? `${fmtInt(supplyRpm)} / ${fmtInt(extractRpm, "rpm")}` : undefined}
+            sub={
+              controller.actual_unit_frost_protection === true
+                ? "Frostsikring skruer ned for tilluften"
+                : supplyRpm !== null || extractRpm !== null ? `${fmtInt(supplyRpm)} / ${fmtInt(extractRpm, "rpm")}` : undefined
+            }
             accent="var(--accent-purple)"
             onClick={() => onOpenChart("fans")}
           />
