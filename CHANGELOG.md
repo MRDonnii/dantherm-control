@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- **Registerliste:** Ny side [docs/REGISTERS.md](docs/REGISTERS.md) samler alle Modbus-registre for HCH5 MK1, HAC1 og HCH5 MKII, hvad de betyder, og om de er bekræftet live, kun sniffet, kun står i koden eller stadig er usikre.
+
 ## 1.14.0-beta.12
 - **Kun Shelly'en vises, når den styrer:** Mens Shelly'en styrer eftervarmeventilen, viser WebUI'en ikke længere HAC1's trin ("Trin 2/10", "HAC1 trin") eller "HAC1 styrer selv". HAC1 regner stadig sit trin ud i baggrunden, men det bruges ikke, og det var let at tro, at HAC1 styrede. Overalt står der nu "Shelly styrer", "Shelly tager over" eller "HAC1 styrer". Når HAC1 styrer, ser alt ud som før.
 - **Ny ventilmåler:** Ventilåbningen vises som ét stort tal ("Ventilen er 13,4 % åben") og én bjælke, der går fra 0 til 30 % (står der "af 100 %"), så små åbninger kan ses. Under korte varmestød står der "Ventilen virker som 12,1 % åben", bjælken viser det skraverede område, ventilen skifter imellem (fx 11-16 %), og en prik viser, hvor den står lige nu. En kort tekst forklarer, at det er helt normalt. Måleren findes under *Eftervarmens styring* og *Controller & Hardware → Ventilstyring med Shelly*; oversigten, termostaten og inspektøren viser det samme i kort form.

@@ -18,6 +18,7 @@ HCH5 Control turns a Raspberry Pi and a USB-RS485 adapter into a local controlle
 
 - [What you get](#what-you-get)
 - [Complete feature list](docs/FEATURES.md)
+- [Modbus register list (Danish)](docs/REGISTERS.md)
 - [How the pieces fit together](#how-the-pieces-fit-together)
 - [Hardware](#hardware)
 - [HCH5 MKII (beta)](#hch5-mkii-beta)
