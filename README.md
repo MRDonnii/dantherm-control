@@ -73,7 +73,7 @@ To let weather humidity inform ventilation, also enable humidity smart control a
 - optional power meter on the unit's supply (for example a Shelly) in Home Assistant;
 - optional (beta, off by default): a Shelly Dimmer 0/1-10V PM Gen3 and a changeover relay, so the Pi drives the afterheat valve steplessly (see [Stepless afterheat valve](#stepless-afterheat-valve-through-a-shelly-beta)).
 
-Turn off the ventilation unit and the adapter before changing RS485 wiring. Connect A to A and B to B, do not add termination blindly and never use an M-Bus adapter. The [Danish installation guide](docs/installation.da.md) has the full wiring notes.
+Turn off the ventilation unit and the adapter before changing RS485 wiring. Connect A to A and B to B, do not add termination blindly and never use an M-Bus adapter. The [Danish installation guide](docs/installation.da.md) has the full wiring notes. On an HCH5 MK1 the bus is the green 6-pole terminal on the outside of the cabinet (`12V 0V ⏚ D+ D- T`): A goes into `D+`, B into `D-`, see the [wiring illustration](docs/rs485-terminal.svg).
 
 For **active control**, disconnect the original HCP4 from the RS485 control path so the Pi can become master. If an HCP4 is connected and writes to the bus, the Pi yields immediately and blocks its own writes.
 
