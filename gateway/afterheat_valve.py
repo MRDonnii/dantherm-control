@@ -33,10 +33,13 @@ link's report (ages and counters), never the network.
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
+import os
 from collections import deque
 from dataclasses import dataclass
+from pathlib import Path
 
 from afterheat_control import (HARD_FLOOR_DEFAULT_K, SOFT_FLOOR_DEFAULT_K, WARM_BIAS_K, CoilModel,
                                clamp, danish, interp, inverse, num)
@@ -128,18 +131,47 @@ CRACK_AUTO = 0.0                    # the opening point setting: 0 is `low` + 1
 CRACK_RANGE = (0.0, 40.0)
 CRACK_ABOVE_LOW = 1.0
 
+# ------------------------------------- what the coil model learns from (1.14.0-beta.21)
+# Pulses much shorter than the coil's lags are averaged by the coil itself: the air never sees 11 and 16 %,
+# it sees their mean. The model is then taught the opening averaged over the last period (``ValveLaw.
+# averaged_percent``): the motor's travel above the opening point, integrated look by look and put on the
+# law's own scale (u = low + duty * (high - low), so a whole period at `high` is `high` and one closed is
+# `low`), the same opening the law's predictor works with. That is continuous (a running mean) and becomes
+# the opening in force again one period after the pulses end. Longer periods (over this share of the
+# model's faster lag) are left as before (the law's u).
+PULSE_AVG_LAG_SHARE = 0.5
+EQ_GAP_S = 60.0               # a longer gap between two looks starts the running mean afresh
+
 # ------------------------------------------------------------ the takeover
 # HAC1's level alone is a poor start: while it drives it saw-tooths between whole levels (12 % shows
 # as 0, 10 or 20), and while it cannot see its own effect it drifts (live 2026-12-09: level 4, so the
 # first takeover opened 40 % where about 12 % was needed, and the air rose from 21.4 to 27 °C).
 START_MODEL_MINUTES = 30.0    # the model's opening starts a takeover once it has learned this long ...
 START_MODEL_ERROR_K = 2.0     # ... and its minute-ahead predictions are this good (live "uncertain": 0.8-1.4 K)
+# The half pace upwards while the model learns (SLEW_LEARNING_SHARE) ends at the latest this long after the
+# model began (a "Lær forfra"), once its minute-ahead predictions are better than START_MODEL_ERROR_K
+# (1.14.0-beta.21: nothing can hold the law at half pace for good).
+LEARNING_PACE_MAX_S = 3600.0
 HAC1_MEAN_S = 600.0           # else HAC1's time-weighted mean opening over this long ...
 HAC1_MEAN_MIN_S = 180.0       # ... when HAC1 really drove the valve at least this long of it
 HAC1_GAP_S = float(STALE_S)   # a longer gap between two looks is not counted
-START_SOURCES = ("model", "hac1_avg", "hac1_level", "resume")
+START_SOURCES = ("model", "hac1_avg", "hac1_level", "resume", "saved", "safe")
 START_WORDS = {"model": "beregnet", "hac1_avg": "HAC1's gennemsnit", "hac1_level": "HAC1's trin",
-               "resume": "fortsætter hvor den slap"}
+               "resume": "fortsætter hvor den slap", "saved": "fortsætter efter genstart",
+               "safe": "starter lukket og åbner roligt"}
+# The law's own opening is kept on disk while the Shelly drives (1.14.0-beta.21: live 2026-12-10 a restart of
+# the gateway started the law from HAC1's level, 30-40 %, while it had pulsed at 11-16 % with the air on
+# target; the air went 8 K over). A takeover within this long after the last save, with the same settings,
+# goes on from that opening; the state is written at most this often while driving.
+SAVED_MAX_AGE_S = 900.0
+SAVED_EVERY_S = 30.0
+# Without a trusted model a supervisor takeover starts at most this far over `low` (the model's own opening is
+# then only a guess); the law opens on from there at its normal, learning-aware pace (1.14.0-beta.21).
+START_UNTRUSTED_STEP_PERCENT = 5.0
+# A planned stop of the gateway while the Shelly drives (1.14.0-beta.21): the Shelly keeps the law's opening
+# with its own timer set to this long, instead of handing the valve to HAC1 for the restart (HAC1's own level
+# 3-4 heated the air 8 K live). The new process takes up from it; if it does not come back, the timer ends it.
+STOP_HOLD_S = 180
 
 # ------------------------------------------------------------ the supervisor
 START_TIMEOUT_S = 15.0        # a good readback within this long after starting, or hand back
@@ -378,6 +410,25 @@ def motor_step(position: float, command: float, dt: float, s_per_percent: float)
     return position + clamp(command - position, -reach, reach)
 
 
+def motor_integral(position: float, command: float, dt: float, s_per_percent: float,
+                   crack: float | None = None) -> float:
+    """The time integral over ``dt`` seconds of the motor's position (%·s) as it runs from ``position``
+    towards ``command``, or with ``crack`` of its opening above the opening point."""
+    def above(value: float) -> float:
+        return value if crack is None else max(0.0, value - crack)
+    if dt <= 0:
+        return 0.0
+    if s_per_percent <= 0:
+        return dt * above(command)
+    ramp = abs(command - position) * s_per_percent
+    end = command if dt >= ramp else position + math.copysign(dt / s_per_percent, command - position)
+    if crack is None:
+        area = min(dt, ramp) * (position + end) / 2.0
+    else:
+        area = _ramp_area(position, end, crack, s_per_percent)
+    return area + max(0.0, dt - ramp) * above(command)
+
+
 def _ramp_area(start: float, end: float, crack: float, s_per_percent: float) -> float:
     """The opening-seconds above ``crack`` while the motor runs from ``start`` to ``end``."""
     if s_per_percent <= 0:
@@ -446,6 +497,9 @@ class ValveLaw:
     def __init__(self, learn: bool = False, model: CoilModel | None = None) -> None:
         self.learn = learn
         self.model = model if model is not None else CoilModel()
+        # ``output`` at the first update is the opening really in force (the simulator, a direct law) and
+        # may start a takeover; the supervisor clears it: there it is HAC1's level (see _start_opening).
+        self.start_from_output = True
         # How far the pulse's `low` was lowered because the valve did not close there (kept over a
         # reset; cleared by forget_pulse_low when the pulse settings change).
         self.pulse_low_drop = 0
@@ -460,6 +514,18 @@ class ValveLaw:
         ``keep_motor``: the Pi kept driving the valve (the opening-point measurement): its position is still known."""
         if not keep_motor:
             self.motor_pos = self.motor_at = self.motor_cmd = None
+            # The running mean for the coil model (see PULSE_AVG_LAG_SHARE): (time, integral) points of the
+            # opening on the law's scale, the scale of the stretch since the last look ((low, high, opening
+            # point) while pulsing, else None: the motor's position itself), the last look, the window (s;
+            # None: no short pulses), the last look that pulsed and the last one whose stretch was not at rest
+            # (pulsing or the motor running): the mean is used until a whole window has been at rest since.
+            self.eq_points: deque[tuple[float, float]] = deque()
+            self.eq_map: tuple[float, float, float] | None = None
+            self.eq_at: float | None = None
+            self.eq_window: float | None = None
+            self.eq_pulse_at: float | None = None
+            self.eq_busy_at: float | None = None
+            self.eq_lag = 0.0
         self.started = False
         self.last_update: float | None = None
         self.u: float | None = None          # the continuous command (%)
@@ -471,6 +537,7 @@ class ValveLaw:
         self.kp: float | None = None
         self.limits = (OUTPUT_MIN_PERCENT, 100.0)
         self.start_source: str | None = None  # where this run started (START_SOURCES)
+        self.resume_source = "resume"        # the start source a ``resume`` is shown as ("saved": after a restart)
         self.goal: float | None = None       # the air target of the last update (°C) ...
         self.r: float | None = None          # ... and what the law aims at (goal + warm bias)
         self.hot = False                     # the air is clearly too warm (HOT_K above r) ...
@@ -531,6 +598,77 @@ class ValveLaw:
             self.motor_pos = motor_step(self.motor_pos, self.motor_cmd, now - self.motor_at, s_per_percent)
             self.motor_at = now
 
+    # ------------------------------------------- the opening the coil model learns from
+    def _track_opening(self, now: float, s_per_percent: float) -> None:
+        """Integrate the opening since the last look (the motor from where it was towards the opening sent
+        then) on the law's scale: while pulsing low + (high - low) * (above the opening point) / (high -
+        opening point), else the motor's position. See PULSE_AVG_LAG_SHARE."""
+        last, self.eq_at = self.eq_at, now
+        # (motor_at off the last look: the motor was moved outside the law (the opening-point measurement),
+        # the stretch since is not known to the mean: start it afresh.)
+        if (last is None or self.motor_pos is None or self.motor_cmd is None or not 0 < now - last <= EQ_GAP_S
+                or self.motor_at is None or abs(self.motor_at - last) > 1e-6):
+            self.eq_points = deque([(now, 0.0)]) if self.motor_pos is not None else deque()
+            return
+        dt = now - last
+        moving = abs(self.motor_cmd - self.motor_pos) > 1e-9
+        if self.eq_map is not None or (moving and self.eq_window is not None and self.eq_pulse_at is not None
+                                       and now - self.eq_pulse_at < 2 * self.eq_window):
+            self.eq_busy_at = now  # (a stepless opening after the pulses: its small moves end the mean in time)
+        if self.eq_map is None:
+            area = motor_integral(self.motor_pos, self.motor_cmd, dt, s_per_percent)
+        else:
+            low, high, crack = self.eq_map
+            above = motor_integral(self.motor_pos, self.motor_cmd, dt, s_per_percent, crack)
+            area = low * dt + (high - low) * above / max(0.1, high - crack)
+        if not self.eq_points:
+            self.eq_points.append((last, 0.0))
+        self.eq_points.append((now, self.eq_points[-1][1] + area))
+        keep = max(self.eq_window or 0.0, PULSE_PERIOD_RANGE_S[1]) + EQ_GAP_S
+        while len(self.eq_points) > 2 and self.eq_points[1][0] < now - keep:
+            self.eq_points.popleft()
+
+    def averaged_percent(self, now: float) -> float | None:
+        """The opening (%) to teach the coil model at the look ``now``: the mean over the last pulse period
+        while short pulses run, and after them until a whole period has been at rest (then the mean is the
+        opening in force); else None (the caller uses the opening in force)."""
+        self.eq_lag = 0.0
+        if (self.eq_window is None or self.eq_busy_at is None or now >= self.eq_busy_at + self.eq_window - 1e-9
+                or self.eq_at != now or len(self.eq_points) < 2):
+            return None
+        start = now - self.eq_window
+        points = self.eq_points
+        if points[0][0] >= start:
+            (t0, i0), (t1, i1) = points[0], points[-1]
+            if t1 - t0 < PULSE_LOOK_S:
+                return None
+            self.eq_lag = (now - t0) / 2.0
+            return (i1 - i0) / (t1 - t0)
+        before = points[0]
+        for point in points:
+            if point[0] >= start:
+                share = (start - before[0]) / max(1e-9, point[0] - before[0])
+                at_start = before[1] + share * (point[1] - before[1])
+                self.eq_lag = self.eq_window / 2.0
+                return (points[-1][1] - at_start) / self.eq_window
+            before = point
+        return None
+
+    def averaged_lag(self) -> float:
+        """How long before the look the middle of the last ``averaged_percent`` lies (s; 0: no mean). The
+        coil model logs the mean there (CoilModel.observe ``lag``): a mean over the last period stands for
+        the heat given half a period ago, and logged at the look it would make the model's dead time half a
+        period short, while the law's predictor (step 4) applies that dead time to u, which leads the heat."""
+        return self.eq_lag
+
+    def _note_average(self, now: float, model: CoilModel, period: float) -> None:
+        """This look pulses: the model learns from the mean over a period when the period is short."""
+        if period <= PULSE_AVG_LAG_SHARE * min(model.tau_up, model.tau_down) + 1e-9:
+            self.eq_window = period
+            self.eq_pulse_at = self.eq_busy_at = now
+        else:
+            self.eq_window = None
+
     # -------------------------------------------------------------- parts
     def _lift(self, model: CoilModel, percent: float) -> float:
         return interp(model.lift, percent / 10.0)
@@ -589,6 +727,7 @@ class ValveLaw:
         A coil reading is taken only while water flows (see WATER_FF_TAU_S).
         """
         spp = clamp(float(motor_s_per_percent), *MOTOR_S_PER_PERCENT_RANGE)
+        self._track_opening(float(now), spp)
         self._motor_now(float(now), spp, num(output))
         result = self._update(now=now, air=air, output=output, target=target, fan=fan, water=water, air_in=air_in,
                               frost_lock=frost_lock, frost_floor=frost_floor, gain=gain,
@@ -625,6 +764,7 @@ class ValveLaw:
             if self.pulsing:
                 self._pulse_stop()
             self.pulse_low_eff = self.pulse_high = None
+            self.eq_map = None
             return self._law(**args)
         return self._pulsed(args, float(pulse_low), float(pulse_high), float(pulse_period_s), spp,
                             float(crack_percent), air_source)
@@ -790,6 +930,11 @@ class ValveLaw:
             result.update(output_percent=out, override="pulse", why=why, pulse_active=True,
                           pulse_duty=round(100.0 * self.p_duty, 1), pulse_on_s=round(self.p_on, 1),
                           pulse_crack_percent=round(self.p_crack, 1) if self.p_crack is not None else None)
+        if self.pulsing:
+            self.eq_map = (low_eff, high, self.p_crack if self.p_crack is not None else low_eff + CRACK_ABOVE_LOW)
+            self._note_average(now, args["model"] if args["model"] is not None else self.model, period)
+        else:
+            self.eq_map = None
         self._check_low(now, float(result["output_percent"]), low, low_eff, args["air_in"], str(result["override"]),
                         result)
         result.update(pulse_low_percent=self.pulse_low_eff, pulse_high_percent=high,
@@ -843,7 +988,9 @@ class ValveLaw:
         y_hi, y_lo = _air_high(y, air_high), _air_low(y, air_low)
         u_in = num(output)
         if self.learn and u_in is not None:
-            model.observe(now, y, u_in / 10.0, fan, water, air_in)
+            averaged = self.averaged_percent(float(now))  # (the simulator: as ValveSupervisor.model_percent)
+            model.observe(now, y, (u_in if averaged is None else averaged) / 10.0, fan, water, air_in,
+                          0.0 if averaged is None else self.averaged_lag())
         if self.started and self.last_update is not None and 0 <= now - self.last_update < UPDATE_S - 1e-6:
             return self.result
         dt = 0.0 if self.last_update is None else clamp(now - self.last_update, 0.0, DT_MAX_S)
@@ -923,7 +1070,7 @@ class ValveLaw:
         # 10. Slew: the air moves at most so fast, the valve at most so far.
         rate = (SLEW_COLD_K_PER_MIN if cold and u_c > u_prev else
                 SLEW_HOT_K_PER_MIN if hot and u_c < u_prev else SLEW_K_PER_MIN)
-        if u_c > u_prev and not cold_coil and not self.model_trust(model)[0]:
+        if u_c > u_prev and not cold_coil and self.model_learning(model):
             # A model still learning (a fresh prior after "Lær forfra"): open at half the pace, also
             # when too cold (a cold start overshot 6.5 K live). Closing and the frost lock keep their pace.
             rate *= SLEW_LEARNING_SHARE
@@ -995,11 +1142,27 @@ class ValveLaw:
         error = model.prediction_error()
         return learned, learned and error is not None and error <= START_MODEL_ERROR_K
 
+    @classmethod
+    def model_learning(cls, model: CoilModel) -> bool:
+        """The model is still learning (the law opens at half its pace): not learned yet, and not yet
+        LEARNING_PACE_MAX_S since it began with minute-ahead predictions under START_MODEL_ERROR_K."""
+        if cls.model_trust(model)[0]:
+            return False
+        error = model.prediction_error()
+        return not (getattr(model, "observed_s", 0.0) >= LEARNING_PACE_MAX_S
+                    and error is not None and error < START_MODEL_ERROR_K)
+
     def _start_opening(self, model: CoilModel, u_in: float | None, r: float, base: float, scale: float,
-                       hac1_mean: float | None) -> tuple[float | None, str]:
+                       hac1_mean: float | None, warm: bool, low: float) -> tuple[float, str]:
         """Where a takeover starts (%) and why: the model's steady opening for the control target
         when it is trusted; else HAC1's mean opening while it drove lately; else the model's opening
-        anyway once it has learned; else HAC1's level now."""
+        anyway once it has learned; else the opening in force (``u_in``, ``start_from_output`` only).
+
+        In the supervisor (``start_from_output`` False, 1.14.0-beta.21) never HAC1's level now: HAC1 sets it
+        by its own rules (live 2026-12-10, a restart of the gateway: level 3-4, so 30-40 %, while the Shelly
+        had pulsed at 11-16 % with the air on target; the air went 8 K over). An opening not backed by a
+        trusted model is not taken while the air is already at or over the goal (``warm``) either. The
+        fallback is closed (``low``), and the law opens from there at its normal pace."""
         learned, trusted = self.model_trust(model)
         u_model = self._percent(model, max(0.0, r - base) / scale) if learned else None
         if u_model is not None and not math.isfinite(u_model):
@@ -1007,11 +1170,18 @@ class ValveLaw:
         mean = num(hac1_mean)
         if u_model is not None and trusted:
             return u_model, "model"
-        if mean is not None:
-            return mean, "hac1_avg"
-        if u_model is not None:
+        if self.start_from_output:
+            warm = False
+        if not warm and mean is not None:
+            return mean, "hac1_avg"  # where HAC1 really held the valve lately: bumpless, not a guess
+        if not warm and u_model is not None:
+            if not self.start_from_output:
+                # An untrusted model's opening is a guess: at most a small step over closed (1.14.0-beta.21).
+                return max(low, min(u_model, low + START_UNTRUSTED_STEP_PERCENT)), "model"
             return u_model, "model"
-        return u_in, "hac1_level"
+        if self.start_from_output and u_in is not None:
+            return u_in, "hac1_level"
+        return low, "safe"
 
     def _start(self, now: float, y: float, u_in: float | None, r: float, base: float, scale: float, kp: float,
                u_lo: float, u_hi: float, model: CoilModel, hac1_mean: float | None = None,
@@ -1022,9 +1192,10 @@ class ValveLaw:
         low_b, high_b = _grid_limits(u_lo, u_hi, whole)
         resume = num(resume)
         if resume is not None and math.isfinite(resume):
-            u0, source = resume, "resume"
+            u0, source = resume, self.resume_source
         else:
-            u0, source = self._start_opening(model, u_in, r, base, scale, hac1_mean)
+            goal = self.goal if self.goal is not None else r
+            u0, source = self._start_opening(model, u_in, r, base, scale, hac1_mean, y >= goal, low_b)
         if u_in is not None and u0 is not None and (no_raise or _air_high(y, y_high) >= AIR_STEER_DOWN_C) and u_in < u0:
             u0, source = u_in, "hac1_level"  # the summer lock and the air ceiling: never more open than HAC1 had it
         u0 = _on_grid(clamp(u0 if u0 is not None else low_b, low_b, high_b), whole)
@@ -1084,8 +1255,20 @@ class ValveLaw:
 class ValveSupervisor:
     """Decides whether the Shelly drives the valve, runs the law and keeps HAC1's shadow setpoint."""
 
-    def __init__(self) -> None:
+    def __init__(self, state_path: str | Path | None = None) -> None:
         self.law = ValveLaw()
+        self.law.start_from_output = False  # its first ``output`` is HAC1's level (see ValveLaw._start_opening)
+        # The law's opening kept on disk while the Shelly drives (SAVED_MAX_AGE_S): read once at the start
+        # of the gateway, used by the first takeover only, removed when HAC1 takes the valve back.
+        self.state_path = Path(state_path) if state_path else None
+        self.saved = self._load_saved()
+        self.saved_at: float | None = None
+        # Until when (wall) the Shelly holds the law's opening after a planned stop (STOP_HOLD_S): the driver
+        # must not switch it off before the first decision of this process.
+        self.hold_until: float | None = (self.saved or {}).get("hold_until")
+        self.frost_floor_up = False  # the frost rules raised the floor at the last look
+        self.model_average: float | None = None  # this look's opening for the coil model (model_percent)
+        self.model_lag = 0.0                     # ... and how long ago its middle lies (model_lag_s)
         self.state = STATE_HAC1
         self.command: float | None = None
         self.shadow: int | None = None
@@ -1204,6 +1387,7 @@ class ValveSupervisor:
     def _handback(self, reason: str, clock: float, wall: float, fault: bool) -> None:
         old = self.state
         self.handback_reason, self.handback_at = reason, wall
+        self._clear_saved()
         self.command, self.shadow = None, None
         self.law.reset()
         self.resume_percent = None  # a resume holds only inside the same driving session
@@ -1224,7 +1408,17 @@ class ValveSupervisor:
 
     def _start(self, inp: PilotInputs, s: ValveSettings, clock: float, wall: float) -> None:
         self.law.reset()
-        self.resume_percent = None  # a new session never takes up an opening from an earlier one
+        self.resume_percent = None  # a new session never takes up an opening from an earlier one ...
+        saved, self.saved = self.saved, None
+        if (saved is not None and 0.0 <= wall - saved["at"] <= SAVED_MAX_AGE_S
+                and saved["key"] == self._saved_key(s)):
+            # ... except the law's own opening from just before a restart of the gateway (same settings).
+            self.resume_percent = saved["u"]
+            self.law.resume_source = "saved"
+            if s.pulse:
+                self.law.pulse_low_drop = saved["low_drop"]
+            LOG.warning("Afterheat valve: goes on from %.1f %% saved %.0f s before the restart",
+                        saved["u"], wall - saved["at"])
         self.started_at = clock
         self.session += 1
         self.host = s.host
@@ -1234,6 +1428,102 @@ class ValveSupervisor:
         self._set_state(STATE_STARTING, "Shellyen tager over", wall)
         LOG.warning("Afterheat valve: the Shelly takes over from HAC1 level %s (HAC1 mean %s %%)", inp.level,
                     "-" if self.start_mean is None else f"{self.start_mean:.1f}")
+
+    # ------------------------------------------------- the opening on disk
+    @staticmethod
+    def _saved_key(s: ValveSettings) -> list:
+        """The settings a saved opening belongs to: another actuator or other limits/pulses start afresh."""
+        return [s.actuator, bool(s.pulse), int(s.pulse_low), int(s.pulse_high), int(s.pulse_period_s),
+                round(float(s.min_percent), 1), round(float(s.max_percent), 1),
+                round(float(s.motor_s_per_percent), 2), round(float(s.crack_percent), 1)]
+
+    def _load_saved(self) -> dict | None:
+        if self.state_path is None:
+            return None
+        try:
+            data = json.loads(self.state_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as error:
+            LOG.warning("Afterheat valve: the saved opening could not be read: %s", error)
+            return None
+        if not isinstance(data, dict) or not isinstance(data.get("key"), list):
+            return None
+        u, at, drop = num(data.get("u")), num(data.get("at")), num(data.get("low_drop"))
+        if u is None or at is None or not math.isfinite(u) or not math.isfinite(at):
+            return None
+        hold = num(data.get("hold_until"))
+        return {"u": clamp(u, OUTPUT_MIN_PERCENT, 100.0), "at": at, "key": data["key"],
+                "low_drop": int(clamp(drop or 0, 0, PULSE_LOW_MAX_DROP)),
+                "hold_until": hold if hold is not None and math.isfinite(hold) else None}
+
+    def _save(self, wall: float, hold_until: float | None = None) -> bool:
+        """Keep the law's continuous opening on disk (at most every SAVED_EVERY_S; a hold always)."""
+        if self.state_path is None or self.law.u is None or not self.law.started:
+            return False
+        if hold_until is None and self.saved_at is not None and 0.0 <= wall - self.saved_at < SAVED_EVERY_S:
+            return False
+        self.saved_at = wall
+        data = {"version": 1, "at": round(wall, 1), "u": round(float(self.law.u), 2),
+                "low_drop": int(self.law.pulse_low_drop), "key": self._saved_key(self.settings)}
+        if hold_until is not None:
+            data["hold_until"] = round(hold_until, 1)
+        try:
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.state_path.with_name(self.state_path.name + ".tmp")
+            tmp.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+            os.replace(tmp, self.state_path)
+        except OSError as error:
+            LOG.warning("Afterheat valve: the opening could not be saved: %s", error)
+            return False
+        return True
+
+    def stop_hold(self, wall: float) -> tuple[float, int] | None:
+        """A planned stop of the gateway: (opening %, seconds) the Shelly should keep until the new process
+        takes over (STOP_HOLD_S), or None (it is switched off and HAC1 drives, as before).
+
+        Only while the law itself drives steadily (not starting, not the opening-point measurement), the
+        frost rules have not raised the floor, and the opening is on disk for the new process. The opening
+        held is the lower of the one in force and the law's continuous one: never more than the law had."""
+        s = self.settings
+        if (self.state != STATE_SHELLY or self.crack_test.running or self.frost_floor_up
+                or s.actuator != "shelly" or self.command is None or self.law.u is None or not self.law.started):
+            return None
+        if not self._save(wall, hold_until=wall + STOP_HOLD_S):
+            return None
+        percent = clamp(min(float(self.command), float(self.law.u)), OUTPUT_MIN_PERCENT, 100.0)
+        LOG.warning("Afterheat valve: the Shelly keeps %.1f %% for at most %d s over the restart", percent,
+                    STOP_HOLD_S)
+        return percent, STOP_HOLD_S
+
+    def hold_remaining(self, wall: float) -> float:
+        """Seconds the Shelly still holds the opening from before a planned stop (0: no hold)."""
+        return 0.0 if self.hold_until is None else max(0.0, self.hold_until - wall)
+
+    def _check_hold(self, inp: PilotInputs, s: ValveSettings, block: str | None, coil_warm: bool,
+                    wall: float) -> None:
+        """End the hold from a planned stop: once the law drives again, the time is up, the saved opening
+        is not for these settings, or a real reason (fresh readings) keeps the Shelly off. The frost rules
+        always end it at once: HAC1's frost logic drives then."""
+        if self.hold_until is None:
+            return
+        fresh = (AfterheatPilot._fresh(inp.level, inp.level_age)
+                 and AfterheatPilot._fresh(inp.t2ah, inp.t2ah_age))
+        saved = self.saved
+        if (self.driving or wall >= self.hold_until or self.state != STATE_HAC1
+                or saved is None or saved["key"] != self._saved_key(s)
+                or (block is not None and fresh) or self.frost_hold_until is not None
+                or self.cold_hold_until is not None or (inp.frost_lock and not coil_warm)):
+            self.hold_until = None
+
+    def _clear_saved(self) -> None:
+        self.saved_at = None
+        if self.state_path is None:
+            return
+        try:
+            self.state_path.unlink(missing_ok=True)
+        except OSError as error:
+            LOG.warning("Afterheat valve: the saved opening could not be removed: %s", error)
 
     # ------------------------------------------------------- HAC1's opening
     def _note_hac1(self, inp: PilotInputs, link: dict, clock: float) -> None:
@@ -1315,6 +1605,7 @@ class ValveSupervisor:
             waiting = self._not_ready(link, s)
             if waiting is None:
                 self._start(inp, s, clock, wall)
+        self._check_hold(inp, s, block, coil_warm, wall)
         # The Shelly's own timer: shorter under the frost lock, renewed well inside it.
         self.watchdog_s = min(s.watchdog_s, FROST_WATCHDOG_MAX_S) if inp.frost_lock else s.watchdog_s
         self.renew_s = max(1, min(s.renew_s, self.watchdog_s // 3))
@@ -1324,12 +1615,17 @@ class ValveSupervisor:
             if stop is not None:
                 self._crack_end(stop, wall)
         result = None
+        self.model_average = None
+        self.model_lag = 0.0
         if self.driving:
             try:
                 if self.crack_test.running:
                     result = self._drive_crack_test(inp, s, raw, clock, wall)
                 else:
                     result = self._drive(inp, s, raw, coil_warm, frost, model, tolerance, output_step(link))
+                    self._save(wall)
+                    self.model_average = self.law.averaged_percent(float(inp.now))
+                    self.model_lag = self.law.averaged_lag() if self.model_average is not None else 0.0
             except Exception as error:  # noqa: BLE001 - a fault in the law hands back, never leaves the valve unsteered
                 LOG.exception("Afterheat valve law failed: %s", error)
                 self._handback("Fejl i ventilstyringen", clock, wall, fault=True)
@@ -1350,6 +1646,7 @@ class ValveSupervisor:
         self.last_result = result or {}
         frost_floor_up = ((inp.frost_lock and not coil_warm)
                           or (frost is not None and frost <= s.coil_c + FROST_GUARD_K))
+        self.frost_floor_up = frost_floor_up
         self._check_seat(inp, s, clock, result, frost_floor_up)
         self.status = self._status(link, inp, clock)
         return self.status
@@ -1578,10 +1875,18 @@ class ValveSupervisor:
         """The law's continuous opening u (%), one decimal, while the Shelly drives."""
         return round(float(self.law.u), 1) if self.driving and self.law.u is not None else None
 
+    def model_lag_s(self) -> float:
+        """How long before this look the middle of ``model_percent`` lies (s): half the averaging window
+        while the mean is taught, else 0 (see ValveLaw.averaged_lag)."""
+        return round(float(self.model_lag), 2) if self.driving and self.model_average is not None else 0.0
+
     def model_percent(self, link: dict | None) -> float | None:
         """The opening to teach the coil model while the Shelly drives it (None: HAC1's level). While
-        the valve pulses at its seat this is the equivalent opening u, as the law's predictor sees it
-        (at both ends u is the real opening: `low` closed, `high` all the time)."""
+        short pulses run (and a little after) the opening the valve gave, averaged over the last period
+        (1.14.0-beta.21, see PULSE_AVG_LAG_SHARE); with longer pulses the equivalent opening u, as the law's
+        predictor sees it (at both ends u is the real opening: `low` closed, `high` all the time)."""
+        if self.driving and self.model_average is not None:
+            return round(float(self.model_average), 2)
         if self.driving and self.law.pulsing and self.law.u is not None:
             return self.equivalent_percent()
         return shelly_percent(dict(link or {}), self.driving, self.command)

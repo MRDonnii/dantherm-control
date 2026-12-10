@@ -89,6 +89,16 @@ LEARN_AFTER_S = 45.0
 LEARN_TIME_S = 300.0
 # ... and only once the output in force has settled: this many lags after it showed (see _settled).
 LEARN_SETTLE_TAUS = 2.0
+# 1.14.0-beta.21: what counts as a change of the output for that wait (``CoilModel.anchors``): a move of at
+# least LEARN_STEP_LEVELS (every whole HAC1 level, as before), or one whose lift differs this much from the
+# output at the last change (K at the scale now). The Shelly's opening (and while it pulses the opening
+# averaged over a period, afterheat_valve) moves a hair at nearly every look: every such hair counted as a
+# change, so nothing was ever learned (live 2026-12-10: 37 min of 20 s pulses after "Lær forfra", 0 min learned).
+LEARN_STEP_LEVELS = 0.5
+LEARN_STEADY_K = 0.5
+# Such a small change has settled once what is left of its transient is under this (K): a change of 0.3 K
+# waits ~1.1 lags, not the two a whole level needs (whole levels keep LEARN_SETTLE_TAUS).
+LEARN_RESIDUAL_K = 0.1
 # The lift of each output is also learned from transients (a short turn on a level never
 # settles): normalised LMS on the model's sensitivity to each lift node, this slow.
 LMS_TIME_S = 300.0
@@ -316,14 +326,18 @@ class CoilModel:
         self.tau_up, self.tau_down, self.dead = TAU_UP_PRIOR_S, TAU_DOWN_PRIOR_S, DEAD_PRIOR_S
         self.fan_exp = FAN_EXP_PRIOR
         self.learned_s = 0.0
+        # Seconds of looks at the coil since this model began (a "Lær forfra" begins a new one), 1.14.0-beta.21.
+        self.observed_s = 0.0
         self.reid_accepted = 0
         self.reid_tried = 0
         self.reid_last: dict[str, float] | None = None
         self.air_in_last: float | None = None
         self._reset_filter()
         self.outputs: deque[tuple[float, float]] = deque()
-        # (time, air, output, scale, base, fan) every REID_SAMPLE_S, for the re-fit.
-        self.buffer: deque[tuple[float, float, float, float, float, float]] = deque()
+        # The changes that count for learning (see LEARN_STEADY_K): (time, output at the change).
+        self.anchors: deque[tuple[float, float]] = deque()
+        # (time, air, output, scale, base, fan, the time the output stands for) every REID_SAMPLE_S, for the re-fit.
+        self.buffer: deque[tuple] = deque()
         self.last_sample: float | None = None
         self.reid_at: float | None = None
         # Open-loop checks (due at, predicted air) and the errors seen (when, K).
@@ -365,17 +379,29 @@ class CoilModel:
 
     # --------------------------------------------------------- filter/learn
     def observe(self, now: float, air: float, output: float, fan: float | None, water: float | None,
-                air_in: float | None) -> None:
-        """One measurement (any rate): log the output, advance and correct the filter, learn."""
+                air_in: float | None, lag: float = 0.0) -> None:
+        """One measurement (any rate): log the output, advance and correct the filter, learn.
+
+        ``lag`` (s, 1.14.0-beta.21): the output is a mean whose middle lies this long ago (the Shelly's
+        opening averaged over a pulse period, afterheat_valve): it is logged at that time (never before the
+        last logged output), so the dead time stays the coil's own and not the coil's less half a period."""
         if num(air) is None or num(output) is None:
             return
         if num(air_in) is not None and -30 < float(air_in) < 50:
             self.air_in_last = float(air_in)
+        at = now - clamp(num(lag) or 0.0, 0.0, DEAD_RANGE_S[1])
+        if self.outputs:
+            at = min(now, max(at, self.outputs[-1][0]))
+        if self.anchors:
+            at = min(now, max(at, self.anchors[-1][0]))
         if not self.outputs or self.outputs[-1][1] != output:
-            self.outputs.append((now, float(output)))
+            self.outputs.append((at, float(output)))
         while len(self.outputs) > 2 and self.outputs[1][0] < now - 2 * DEAD_RANGE_S[1]:
             self.outputs.popleft()
         scale = self.last_scale = self.scale(fan, water, air_in)
+        self._anchor(at, float(output), scale)
+        if self.updated is not None and 0 < now - self.updated <= 600:
+            self.observed_s += now - self.updated
         base = self.base(air_in)
         if self.x is None or self.updated is None or now - self.updated > 600 or now < self.updated:
             self._reset_filter()
@@ -394,7 +420,18 @@ class CoilModel:
             self._lms(innovation, now - start)
             self._learn(now, now - start, scale)
         self._check(now, air, scale, base)
-        self._log(now, air, output, scale, base, clamp(num(fan) or FAN_REF, 10.0, 100.0))
+        self._log(now, air, output, scale, base, clamp(num(fan) or FAN_REF, 10.0, 100.0), at)
+
+    def _anchor(self, now: float, output: float, scale: float) -> None:
+        """Log a change of the output that counts for learning (see LEARN_STEADY_K)."""
+        if self.anchors:
+            last = self.anchors[-1][1]
+            if (abs(output - last) < LEARN_STEP_LEVELS
+                    and scale * abs(interp(self.lift, output) - interp(self.lift, last)) < LEARN_STEADY_K):
+                return
+        self.anchors.append((now, output))
+        while len(self.anchors) > 2 and self.anchors[1][0] < now - 2 * DEAD_RANGE_S[1]:
+            self.anchors.popleft()
 
     def _check(self, now: float, air: float, scale: float, base: float) -> None:
         """Score the model: the air it said CHECK_AHEAD_S ago against the air now."""
@@ -469,11 +506,19 @@ class CoilModel:
         shown = self.output_at(now - self.dead)
         if shown <= 0.05 or dt <= 0:
             return
-        if any(now - self.dead - LEARN_AFTER_S < when <= now for when, _value in self.outputs):
+        if any(now - self.dead - LEARN_AFTER_S < when <= now for when, _value in self.anchors):
             return  # the output changed lately: the offset is still the transient's
         if not self._settled(now):
             return
-        moved = min(1.0, dt / LEARN_TIME_S) * self.offset
+        # A slow drift under LEARN_STEADY_K never makes a change (``_anchor``): the further the output has
+        # drifted from the last change, the more of the offset may still be the drift's transient, so the
+        # slower the offset goes into the lift (and the less it counts as learnt time).
+        changes = [value for when, value in self.anchors if when <= now - self.dead]
+        drift = scale * abs(interp(self.lift, shown) - interp(self.lift, changes[-1])) if changes else 0.0
+        steady = clamp(1.0 - drift / LEARN_STEADY_K, 0.0, 1.0)
+        if steady <= 0.0:
+            return
+        moved = steady * min(1.0, dt / LEARN_TIME_S) * self.offset
         lower = int(clamp(math.floor(shown), 0, LEVEL_MAX - 1))
         fraction = shown - lower
         nodes = [(node, weight) for node, weight in ((lower, 1.0 - fraction), (lower + 1, fraction))
@@ -483,7 +528,7 @@ class CoilModel:
         if nodes:
             self._monotone(nodes[0][0])
             self.offset -= moved
-            self.learned_s += dt
+            self.learned_s += steady * dt
 
     def _settled(self, now: float) -> bool:
         """The output in force has shown long enough (dead time + LEARN_SETTLE_TAUS lags) to be judged.
@@ -492,12 +537,16 @@ class CoilModel:
         of the step before (or misses the heat of the next), and learning from it gave step 1
         the residual heat of the step-2 pulses (live 2026-11-26: ~2.1 K learned, ~0.1 K real).
         """
-        changes = [(when, value) for when, value in self.outputs if when <= now - self.dead]
+        changes = [(when, value) for when, value in self.anchors if when <= now - self.dead]
         if len(changes) < 2:
             return True
         (_before_at, before), (at, value) = changes[-2], changes[-1]
         tau = self.tau_up if value > before else self.tau_down
-        return now - self.dead - at >= LEARN_SETTLE_TAUS * tau
+        taus = LEARN_SETTLE_TAUS
+        if abs(value - before) < LEARN_STEP_LEVELS:  # a small change of a stepless output (see LEARN_RESIDUAL_K)
+            moved = self.last_scale * abs(interp(self.lift, value) - interp(self.lift, before))
+            taus = clamp(math.log(max(moved, 1e-9) / LEARN_RESIDUAL_K), 0.0, LEARN_SETTLE_TAUS)
+        return now - self.dead - at >= taus * tau
 
     def _monotone(self, around: int) -> None:
         for node in range(1, LEVEL_MAX + 1):
@@ -508,11 +557,12 @@ class CoilModel:
         self.lift[0] = 0.0
 
     # --------------------------------------------------------------- re-ID
-    def _log(self, now: float, air: float, output: float, scale: float, base: float, fan: float = FAN_REF) -> None:
+    def _log(self, now: float, air: float, output: float, scale: float, base: float, fan: float = FAN_REF,
+             at: float | None = None) -> None:
         if self.last_sample is not None and now - self.last_sample < REID_SAMPLE_S:
             return
         self.last_sample = now
-        self.buffer.append((now, air, float(output), scale, base, fan))
+        self.buffer.append((now, air, float(output), scale, base, fan, now if at is None else at))
         while self.buffer and self.buffer[0][0] < now - REID_BUFFER_S:
             self.buffer.popleft()
         if self.reid_at is None:
@@ -567,13 +617,14 @@ class CoilModel:
                   offset: float) -> tuple[list[float], list[float]]:
         """The model run open loop over one segment from its measured start: residuals and d(air)/d(offset)."""
         times = [row[0] for row in segment]
+        shown_at = [row[6] if len(row) > 6 else row[0] for row in segment]  # when each output was in force
         x = segment[0][1]
         g = 0.0
         residuals, sensitivity = [], []
         shown = 0
         for i in range(1, len(segment)):
             row = segment[i]
-            while shown + 1 < i and times[shown + 1] <= row[0] - dead:
+            while shown + 1 < i and shown_at[shown + 1] <= row[0] - dead:
                 shown += 1  # the output logged at or before row time - dead time
             dt = row[0] - times[i - 1]
             steady = row[4] + row[3] * gain * interp(lift, segment[shown][2]) + offset
@@ -767,6 +818,7 @@ class CoilModel:
         return {"version": self.VERSION, "lift": [round(v, 4) for v in self.lift], "tau_up": round(self.tau_up, 2),
                 "tau_down": round(self.tau_down, 2), "dead": round(self.dead, 2),
                 "fan_exp": round(self.fan_exp, 3), "learned_s": round(self.learned_s),
+                "observed_s": round(self.observed_s),
                 "reid_accepted": self.reid_accepted, "reid_tried": self.reid_tried,
                 "offset": round(self.offset, 3), "air_in": self.air_in_last, "samples": self.samples,
                 "reid_last": self.reid_last, "lift_fit": True}
@@ -796,6 +848,7 @@ class CoilModel:
         fan_exp = num(data.get("fan_exp"))
         model.fan_exp = FAN_EXP_PRIOR if fan_exp is None else clamp(fan_exp, *FAN_EXP_RANGE)
         model.learned_s = max(0.0, num(data.get("learned_s")) or 0.0)
+        model.observed_s = max(0.0, num(data.get("observed_s")) or 0.0)
         model.reid_accepted = int(num(data.get("reid_accepted")) or 0)
         model.reid_tried = int(num(data.get("reid_tried")) or 0)
         model.offset = clamp(num(data.get("offset")) or 0.0, -OFFSET_LIMIT_K, OFFSET_LIMIT_K)

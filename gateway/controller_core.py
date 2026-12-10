@@ -2203,7 +2203,9 @@ class ControllerEngine:
         # The Shelly valve (afterheat_valve.py): the supervisor decides in resolve(), the link carries
         # the wish to the driver thread (shelly_valve.py), which the runtime starts and stops.
         self.valve_link = ValveLink()
-        self.afterheat_valve = ValveSupervisor()
+        # The law's opening is kept next to the settings, so a restart of the gateway goes on from it.
+        self.afterheat_valve = ValveSupervisor(
+            state_path=Path(config_path).with_name("afterheat_valve_state.json") if config_path else None)
         self.water_side = WaterSide()  # the coil's water side (1.14.0-beta.20)
         self.last_valve: dict[str, object] = {}
         self.current_auto_level: int | None = None
@@ -3662,7 +3664,8 @@ class ControllerEngine:
                 crack_test=self.config.take_valve_crack_test())
             valve_driving = self.afterheat_valve.driving
             pilot = self.afterheat_pilot.update(replace(
-                inputs, valve_driving=valve_driving, valve_percent=self.afterheat_valve.model_percent(valve_view)))
+                inputs, valve_driving=valve_driving, valve_percent=self.afterheat_valve.model_percent(valve_view),
+                valve_lag_s=self.afterheat_valve.model_lag_s()))
             self.last_pilot = dict(pilot)
             self.last_valve = dict(valve)
             afterheat_command = afterheat_setpoint if afterheat_on else None
@@ -3838,10 +3841,18 @@ class ControllerEngine:
             valve = self.afterheat_valve
             settings = ValveSettings.from_config(self.config.data)
             driving = valve.driving and off_reason is None and valve.command is not None
+            # The opening left on the Shelly by a planned stop stays until the supervisor decides (not when
+            # the Pi is not master: then off as always).
+            hold_s = 0.0 if driving or off_reason is not None else valve.hold_remaining(time.time())
             self.valve_link.want(
                 valve.command if driving else None, watchdog_s=valve.watchdog_s, renew_s=valve.renew_s,
                 host=settings.host, reason=off_reason or valve.reason, relay_min_w=settings.relay_min_w,
-                ble_mac=settings.ble_mac if settings.ble else None, session=valve.session)
+                ble_mac=settings.ble_mac if settings.ble else None, session=valve.session, hold_s=hold_s)
+
+    def valve_stop_hold(self) -> tuple[float, int] | None:
+        """A planned stop: the opening the Shelly keeps over the restart, or None (off, HAC1 drives)."""
+        with self.lock:
+            return self.afterheat_valve.stop_hold(time.time())
 
     def valve_percent(self, hac1_level: object, hac1_age: object) -> float | int | None:
         """The valve's real opening: the Shelly's while it drives (0.1 %), else HAC1's level x 10."""

@@ -204,9 +204,12 @@ class EngineTests(unittest.TestCase):
         self.engine.valve_link.report(host=HOST, online=True, failures=0)
         result = self.resolve()
         self.assertEqual(result["afterheat_valve_state"], "starting")
-        self.assertEqual(result["afterheat_valve_command"], 20.0)
+        # 1.14.0-beta.21: no model and no HAC1 mean: closed, not HAC1's level 2 (20 %).
+        self.assertEqual(result["afterheat_valve_command"], 1.0)
+        self.assertEqual(result["afterheat_valve_start_source"], "safe")
         self.obey()
         for _ in range(10):
+            obeyed = self.engine.afterheat_valve.command
             result = self.resolve()
             self.obey()
             self.assertEqual(result["afterheat_valve_state"], "shelly")
@@ -216,7 +219,8 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(result["afterheat_control_reason"], "Pi'en styrer ventilen direkte (Shelly)")
         model = self.engine.afterheat_pilot.control.model
         self.assertAlmostEqual(model.outputs[-1][1], result["afterheat_valve_percent"] / 10)
-        self.assertEqual(result["afterheat_valve_percent"], result["afterheat_valve_command"])
+        # The opening in force is the one the Shelly read back (the law opens from closed, step by step).
+        self.assertEqual(result["afterheat_valve_percent"], obeyed)
 
     def test_frost_floor_still_clamps_the_shadow(self):
         self.engine.valve_link.report(host=HOST, online=True, failures=0)
@@ -250,7 +254,7 @@ class EngineTests(unittest.TestCase):
         self.engine.apply()
         wish = self.engine.valve_link.desired()
         self.assertEqual((wish.percent, wish.host, wish.watchdog_s, wish.renew_s, wish.relay_min_w, wish.ble_mac),
-                         (20.0, HOST, 90, 20, 0.8, None))
+                         (1.0, HOST, 90, 20, 0.8, None))
         self.assertEqual(wish.session, self.engine.afterheat_valve.session)
         self.engine.want_valve("Pi er ikke master")
         self.assertIsNone(self.engine.valve_link.desired().percent)
@@ -314,6 +318,19 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.shelly.calls[-1], ("on", 20.0, 90))
         runtime.stop()
         self.assertEqual(self.shelly.calls[-1], ("off",))
+
+    def test_a_planned_stop_while_the_law_drives_keeps_the_opening(self):
+        # 1.14.0-beta.21: the supervisor's hold reaches the Shelly (its own timer), not an off.
+        runtime = self.make_runtime(**SHELLY)
+        self.assertIsNotNone(runtime.engine.afterheat_valve.state_path)  # the opening is kept on disk
+        runtime.engine.valve_link.want(20.0, host=HOST, session=1)
+        runtime.valve_driver.run_pass()
+        runtime.valve_driver.run_pass()
+        runtime.engine.valve_stop_hold = lambda: (12.0, 180)
+        runtime.stop()
+        self.assertEqual(self.shelly.calls[-1], ("on", 12.0, 180))
+        # HAC1 driving (no hold): off as before.
+        self.assertIsNone(self.make_runtime(**SHELLY).engine.valve_stop_hold())
 
     def test_the_shellys_opening_is_the_valve_and_reaches_the_history(self):
         state = {"hac1_output_level": 2, "hac1_output_level_monotonic": time.monotonic() - 1}

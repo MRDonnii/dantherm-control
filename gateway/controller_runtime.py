@@ -2411,8 +2411,15 @@ class ControllerRuntime:
         # restores HAC1's own setpoint (run() and run_mk2() both stop the runtime first). The
         # driver's stop is bounded (shelly_valve.STOP_DEADLINE_S, 10 s), so join + stop stay well
         # inside the gateway's hard-exit time and the restore still runs.
+        # A planned stop while the law drives steadily: the Shelly keeps its opening over the restart instead
+        # (afterheat_valve.STOP_HOLD_S, its own timer the net), so HAC1's own level never drives the gap.
         try:
-            self.valve_driver.stop()
+            hold = self.engine.valve_stop_hold()
+        except Exception:  # noqa: BLE001 - shutdown must finish; off is the fallback
+            LOG.exception("Unable to keep the Shelly valve's opening on stop")
+            hold = None
+        try:
+            self.valve_driver.stop(hold=hold)
         except Exception:  # noqa: BLE001 - shutdown must finish; the Shelly's own timer is the net
             LOG.exception("Unable to turn the Shelly valve off on stop")
 

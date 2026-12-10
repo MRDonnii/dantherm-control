@@ -48,6 +48,7 @@ READBACK_AFTER_S = 4.0       # read back this long after a set (any transition i
 # refuses the argument (-103 naming it) gets the opening again at once without it (``no_transition``).
 SET_TRANSITION_S = 0.5
 OFF_POLL_S = 30.0            # while off: look every 30 s (so the WebUI can show the connection)
+HOLD_POLL_S = 5.0            # while holding the opening from before a restart: look this often
 RETRY_S = 5.0                # after a failed pass
 WISH_STALE_S = 15.0          # a wish not renewed this long turns the Shelly off
 STOP_JOIN_S = RPC_TIMEOUT_S + BLE_CALL_BUDGET_S + 0.5  # a call in flight (WiFi, then Bluetooth) ends first
@@ -322,6 +323,9 @@ class ValveWish:
     ble_mac: str | None
     session: int
     at: float
+    # Seconds (from ``at``) the Shelly keeps the opening it was left at by a planned stop: no off before then
+    # (1.14.0-beta.21; the supervisor decides, the Shelly's own timer is the net).
+    hold_s: float = 0.0
 
 
 class ValveLink:
@@ -343,7 +347,8 @@ class ValveLink:
         self._report: dict[str, object] = dict(self.REPORT_DEFAULTS)
 
     def want(self, percent: float | None, *, watchdog_s: int = 90, renew_s: int = 20, host: str = "",
-             reason: str = "", relay_min_w: float = 0.8, ble_mac: str | None = None, session: int = 0) -> None:
+             reason: str = "", relay_min_w: float = 0.8, ble_mac: str | None = None, session: int = 0,
+             hold_s: float = 0.0) -> None:
         """What the Shelly should do now (None: off). Must be renewed within WISH_STALE_S."""
         if percent is not None:
             try:
@@ -353,7 +358,7 @@ class ValveLink:
                 percent = None
         wish = ValveWish(percent=percent, watchdog_s=int(watchdog_s), renew_s=int(renew_s), host=host or "",
                          reason=reason, relay_min_w=float(relay_min_w), ble_mac=ble_mac or None,
-                         session=int(session), at=self.clock())
+                         session=int(session), at=self.clock(), hold_s=max(0.0, float(hold_s or 0.0)))
         with self._lock:
             self._wish = wish
 
@@ -436,12 +441,13 @@ class ShellyValveDriver:
                 LOG.warning("Shelly valve driver pass took %.1f s", took)
             self.stop_event.wait(LOOP_S)
 
-    def stop(self, deadline_s: float = STOP_DEADLINE_S) -> None:
+    def stop(self, deadline_s: float = STOP_DEADLINE_S, hold: tuple[float, int] | None = None) -> None:
         """Stop the thread and turn the Shelly off once (the relay gives the valve back to HAC1).
 
         Always sends the off, after any call still in flight (a set whose answer was lost may have
         turned it on), and never takes longer than ``deadline_s``: what does not fit is left to the
-        Shelly's own timer.
+        Shelly's own timer. ``hold`` (opening %, seconds): a planned stop while the law drives; the Shelly,
+        when on, keeps that opening with its own timer set to the seconds instead (the off if that fails).
         """
         end = time.monotonic() + max(0.0, float(deadline_s))
         self.stop_event.set()
@@ -450,11 +456,19 @@ class ShellyValveDriver:
             self.thread = None
         if self.transports and self.call_lock.acquire(timeout=max(0.0, end - time.monotonic())):
             try:
-                ok, _ = self._call_locked("set_off", deadline=end)
+                ok = False
+                if hold is not None and self.on is True:
+                    target, seconds = self._target(float(hold[0])), int(hold[1])
+                    ok, _ = self._call_locked("set_on", target, seconds, deadline=end)
+                    if ok:
+                        self.sent = float(round_whole(target)) if self.whole else target
+                        self.sent_at, self.sent_watchdog = self.clock(), seconds
+                if not ok:
+                    ok, _ = self._call_locked("set_off", deadline=end)
+                    if ok:
+                        self.on, self.sent = False, None
             finally:
                 self.call_lock.release()
-            if ok:
-                self.on, self.sent = False, None
             self._report()
         # Closed in the background, waited for only until the deadline; a later start makes new ones.
         transports, self.transports, self.key = self.transports, [], None
@@ -630,7 +644,9 @@ class ShellyValveDriver:
             self.relay_ok = None
             self.need_set = True
         self.wish_on = want_on
-        if not want_on:
+        if not want_on and not stale and wish is not None and now - wish.at < wish.hold_s:
+            self._pass_hold(now)
+        elif not want_on:
             self._pass_off(now)
         else:
             self._pass_on(now, wish)
@@ -650,6 +666,14 @@ class ShellyValveDriver:
             if status is not None:
                 self.on = status.get("output") if isinstance(status.get("output"), bool) else None
                 self.relay_ok = None
+
+    def _pass_hold(self, now: float) -> None:
+        """The opening from before a planned stop stays (its own timer is running): only look at it, so the
+        supervisor sees the Shelly answer and can take over from it."""
+        if self.polled_at is None or now - self.polled_at >= HOLD_POLL_S:
+            status = self._read(now)
+            if status is not None:
+                self.on = status.get("output") if isinstance(status.get("output"), bool) else None
 
     def _pass_on(self, now: float, wish: ValveWish) -> None:
         # Renewing the Shelly's timer comes before a readback still pending (failed readbacks must

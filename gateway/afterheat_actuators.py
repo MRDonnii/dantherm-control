@@ -161,10 +161,10 @@ class AlgorithmControl:
         return self.paused_until is not None
 
     def observe(self, now: float, air: float | None, output: float | None, fan: float | None,
-                water: float | None, air_in: float | None, target: float | None) -> None:
+                water: float | None, air_in: float | None, target: float | None, lag: float = 0.0) -> None:
         if num(air) is None or num(output) is None:
             return
-        self.model.observe(now, float(air), float(output), fan, water, air_in)
+        self.model.observe(now, float(air), float(output), fan, water, air_in, lag)
         self.safety.observe(now, float(output), self.spec.period, air, target, self.tolerance["warm_bias_k"])
 
     def decide(self, view: ControlView, facts: SafetyFacts) -> tuple[Decision, SafetyResult] | None:
@@ -383,8 +383,9 @@ class AlgorithmPilot(AfterheatPilot):
             return
         output = valve / 10.0 if valve is not None else float(int(inp.level))
         target = num(inp.target) if inp.target is not None else None
+        lag = (num(getattr(inp, "valve_lag_s", None)) or 0.0) if valve is not None else 0.0
         self.control.observe(inp.now, self._raw(inp), output, inp.fan_supply, inp.water_flow,
-                             inp.before_heater, target)
+                             inp.before_heater, target, lag)
         self.control.telemetry.sample(inp.now, self._raw(inp), target, output)
         # The model's view a minute and ten minutes ahead, once a tick (read-only, for the HA block).
         self.prediction = predict(self.control.model, inp.now)
