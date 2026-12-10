@@ -3,6 +3,9 @@
 ## Unreleased
 - **Registerliste:** Ny side [docs/REGISTERS.md](docs/REGISTERS.md) samler alle Modbus-registre for HCH5 MK1, HAC1 og HCH5 MKII, hvad de betyder, og om de er bekræftet live, kun sniffet, kun står i koden eller stadig er usikre.
 
+## 1.14.0-beta.17
+- **Eftervarmen lukker nu hurtigt, når luften bliver alt for varm:** Efter en kold start (fx når anlægget har været slukket, og fladen er kølet af) åbner ventilen hurtigt for at få varmen op. Før lukkede den bagefter kun langsomt igen, så luften efter fladen kunne løbe op til 29 °C, før grænsen stoppede den (set 10/12: 6,5 grader over målet). Nu gælder: Er luften mere end 1 grad over det, styringen sigter efter, lukker ventilen lige så hurtigt, som den åbner, når det er for koldt. Luften skal have været for varm i et halvt minut, så én forkert høj måling ikke lukker ventilen. Derefter stopper de korte varmestød med det samme, og det ekstra, styringen havde lagt til under den kolde start, aftager i løbet af et par minutter. Det fjernes ikke på én gang, for så falder luften for langt under målet bagefter. Tæt på målet, ved frostsikring og ved grænsen på 29-30 °C virker alt som før.
+
 ## 1.14.0-beta.16
 - **Korrektion T3 udsugning gælder nu alle steder:** Anlæggets føler for udsugningsluften (T3) måler lidt for lavt. Den indstillede korrektion (nu +0,35 °C) lægges nu til T3 alle steder: genvinding, bypass, natkøling, oversigten, tegningen af anlægget, graferne og Home Assistant. Før blev den kun brugt i beregningen af tab i udsugningskanalen. Den målte værdi uden korrektion gemmes stadig som "extract_temp_raw", og HAC1 får stadig den målte værdi, så eftervarmen opfører sig som før.
 - Graferne for T3 får et lille hop på ca. 0,35 °C ved opdateringen, fordi de gamle målinger er gemt uden korrektion.

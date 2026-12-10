@@ -54,6 +54,10 @@ Y_FILTER_S = 20.0             # small wiggles of the measured air are smoothed t
 Y_NOISE_K = 0.15              # ... a move larger than this passes at once
 SLEW_K_PER_MIN = 1.0          # the air may be moved this fast by the valve (K/min) ...
 SLEW_COLD_K_PER_MIN = 4.0     # ... upwards this fast while it is too cold
+SLEW_HOT_K_PER_MIN = 4.0      # ... and downwards this fast while it is clearly too warm (1.14.0-beta.17)
+HOT_K = 1.0                   # clearly too warm: the air, also as predicted, this far above what the law aims at ...
+HOT_HOLD_S = 30.0             # ... for this long (a false high reading of up to ~15 s, held 15 s more by the dip filter, is not enough)
+HOT_BLEED_S = 90.0            # while clearly too warm a positive integral fades with this time constant
 SLEW_PERCENT_PER_MIN = 15.0   # and the valve at most this many % a minute
 OUTPUT_MIN_PERCENT = 1.0      # 0 % turns the Shelly off (= HAC1 drives): 1 % is "closed"
 OUTPUT_STEP = 0.1             # the valve is set in 0.1 % (the Shelly reads it back exactly)
@@ -336,6 +340,8 @@ class ValveLaw:
         self.start_source: str | None = None  # where this run started (START_SOURCES)
         self.goal: float | None = None       # the air target of the last update (°C) ...
         self.r: float | None = None          # ... and what the law aims at (goal + warm bias)
+        self.hot = False                     # the air is clearly too warm (HOT_K above r) ...
+        self.hot_since: float | None = None  # ... since when (it must hold HOT_HOLD_S first)
         # Pulses at the seat (``pulse=True``).
         self.pulsing = False
         self.p_start: float | None = None    # start of the current period
@@ -486,12 +492,17 @@ class ValveLaw:
                 self.p_on = on
                 self.p_acc = max(-period, self.p_acc - on)
             self.pulsing = True
+            if self.hot:  # clearly too warm: no more heat this period, and none owed to the next
+                self.p_on = min(self.p_on, now - self.p_start)
+                self.p_acc = min(self.p_acc, 0.0)
+                self.p_duty = 0.0
             out = high if now - self.p_start < self.p_on else low_eff
             self.b = out
             where = f"luft {danish(y)} °C, mål {danish(self.goal)} °C"
             every = (f"hvert {period / 60:g}. minut" if period % 60 == 0 and period > 60 else
                      "hvert minut" if period == 60 else f"hvert {period:.0f}. sekund")
-            why = (f"Korte varmestød: {high:g} % i {self.p_on:.0f} sek. {every} · {where}" if self.p_on > 0
+            why = (f"Luften er for varm: holder ventilen lukket ({low_eff:g} %) · {where}" if self.hot else
+                   f"Korte varmestød: {high:g} % i {self.p_on:.0f} sek. {every} · {where}" if self.p_on > 0
                    else f"Holder ventilen lukket ({low_eff:g} %) · {where}")
             result.update(output_percent=out, override="pulse", why=why, pulse_active=True,
                           pulse_duty=round(100.0 * self.p_duty, 1))
@@ -611,8 +622,18 @@ class ValveLaw:
         # 9. Too cold now (or soon): never close.
         cold = y < goal - float(soft_floor_k) or predicted < goal - float(hard_floor_k)
         u_c = max(wanted, u_prev) if cold else wanted
+        # 9b. Clearly too warm now and as predicted (live 2026-12-10: after a cold start the air ran
+        # 6.5 K past the goal while the valve closed at the normal pace): close as fast as it opens when cold.
+        hot_now = not cold and self.y_f > r + HOT_K and predicted > r + HOT_K
+        if not hot_now:
+            self.hot_since = None
+        elif self.hot_since is None:
+            self.hot_since = now
+        hot = hot_now and now - self.hot_since >= HOT_HOLD_S - 1e-9
+        self.hot = hot
         # 10. Slew: the air moves at most so fast, the valve at most so far.
-        rate = SLEW_COLD_K_PER_MIN if cold and u_c > u_prev else SLEW_K_PER_MIN
+        rate = (SLEW_COLD_K_PER_MIN if cold and u_c > u_prev else
+                SLEW_HOT_K_PER_MIN if hot and u_c < u_prev else SLEW_K_PER_MIN)
         step_k = rate * dt / 60.0 / scale
         lift_prev = self._lift(model, u_prev)
         low_u = min(u_prev, self._percent(model, lift_prev - step_k))
@@ -629,6 +650,9 @@ class ValveLaw:
         down_blocked = u_c < u_star - 1e-9 or u_star <= u_lo + 1e-9
         if not ((e_w > 0 and up_blocked) or (e_w < 0 and down_blocked) or (cold and e_w < 0)):
             self.integral += kp * e_w * dt / ti
+        if hot and self.integral > 0:  # windup from a cold start fades instead of holding the valve open;
+            # not cut to 0 at once, or the air dips well below the goal afterwards (review of beta.17)
+            self.integral *= math.exp(-dt / HOT_BLEED_S)
         self._clamp_integral(model, scale, r, base, u_lo, u_hi)
         # 12. 0.1 % output (whole percent when the Shelly takes nothing else), changed only when the
         # wish moved the hysteresis away. The continuous command u stays as it is: only b is rounded.
@@ -654,7 +678,7 @@ class ValveLaw:
                         "low" if b <= low_b + 1e-9 and wanted < b else "high" if b >= high_b - 1e-9 and wanted > b
                         else "none")
         self.result = {"output_percent": b, "wanted_percent": round(wanted, 1), "override": override,
-                       "why": self._why(override, b, b_prev, y, goal, u_lo, cold_coil, frost_guard),
+                       "why": self._why(override, b, b_prev, y, goal, u_lo, cold_coil, frost_guard, hot),
                        "continuous_percent": round(u_star, 2), "limits": (round(low_b, 1), round(high_b, 1))}
         return self.result
 
@@ -718,7 +742,7 @@ class ValveLaw:
 
     @staticmethod
     def _why(override: str, b: float, b_prev: float, y: float, goal: float, u_lo: float, cold_coil: bool,
-             frost_guard: bool) -> str:
+             frost_guard: bool, hot: bool = False) -> str:
         where = f"luft {danish(y)} °C, mål {danish(goal)} °C"
         if override == "frost":
             return f"Frostsikring: luften er for kold, åbner til {_pct(b)}"
@@ -738,6 +762,8 @@ class ValveLaw:
             return f"Ventilen står på det højeste · {where}"
         if b > b_prev:
             return f"Åbner lidt mere · {where}"
+        if hot and b <= b_prev:
+            return f"Luften er for varm: lukker hurtigere · {where}"
         if b < b_prev:
             return f"Lukker lidt · {where}"
         return f"Holder ventilen · {where}"

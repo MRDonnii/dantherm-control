@@ -15,7 +15,8 @@ from afterheat_pilot import AfterheatPilot, PilotInputs, hac1_action  # noqa: E4
 from afterheat_sim import (RLV2_VALVES, DirectValvePlant, SeatValvePlant, quality, run_direct,  # noqa: E402
                            run_seat, seat_model)
 from afterheat_valve import (FAULT_COOLDOWN_S, FROST_HOLD_S, FROST_WATCHDOG_MAX_S, GLITCH_HOLD_S,  # noqa: E402
-                             PULSE_LOW_CHECK_S, PULSE_LOW_MAX_DROP, SLEW_PERCENT_PER_MIN, UPDATE_S, ValveLaw,
+                             FROST_MIN_PERCENT, HOT_HOLD_S, HOT_K, PULSE_LOW_CHECK_S, PULSE_LOW_MAX_DROP,
+                             SLEW_HOT_K_PER_MIN, SLEW_PERCENT_PER_MIN, UPDATE_S, ValveLaw,
                              ValveSupervisor, _pct, next_output, shadow_setpoint, shelly_percent)
 from shelly_valve import round_whole  # noqa: E402
 
@@ -83,14 +84,22 @@ class LawTests(unittest.TestCase):
             self.assertLessEqual(model.scale(None, None, None) * (interp(model.lift, b / 10) - interp(model.lift, a / 10)),
                                  4.0 * UPDATE_S / 60 + 0.01)  # (the command is shown to 0.01 %)
         self.assertGreater(commands[-1], commands[0])
-        # Too warm: closes at most 1 K/min of air.
-        law = ValveLaw(model=model)
-        law_run(law, 30, air=22.3, output=40.0)
-        results = law_run(law, 30, air=26.0, output=law.b, start=2000.0)
-        commands = [r["continuous_percent"] for r in results]
-        for a, b in zip(commands, commands[1:]):
-            self.assertGreaterEqual(b - a, -per_update - 1e-6)
-            self.assertGreaterEqual(interp(model.lift, b / 10) - interp(model.lift, a / 10), -UPDATE_S / 60 - 0.01)
+        # A little too warm (under the aim + HOT_K): closes at most 1 K/min of air; clearly too warm
+        # (1.14.0-beta.17): at most 4 K/min, and faster than that 1 K/min.
+        for air, rate in ((23.2, 1.0), (26.0, SLEW_HOT_K_PER_MIN)):
+            with self.subTest(air=air):
+                law = ValveLaw(model=model)
+                law_run(law, 30, air=22.3, output=40.0)
+                results = law_run(law, 30, air=air, output=law.b, start=2000.0)
+                commands = [r["continuous_percent"] for r in results]
+                drops = []
+                for a, b in zip(commands, commands[1:]):
+                    self.assertGreaterEqual(b - a, -per_update - 1e-6)
+                    drops.append(interp(model.lift, a / 10) - interp(model.lift, b / 10))
+                    self.assertLessEqual(drops[-1], rate * UPDATE_S / 60 + 0.01)
+                self.assertLess(commands[-1], commands[0])
+                if rate > 1.0:
+                    self.assertGreater(max(drops), 1.5 * UPDATE_S / 60)
 
     def test_noise_of_a_twentieth_kelvin_moves_nothing(self):
         for output in (15.0, 30.0):
@@ -996,6 +1005,89 @@ class PulseTests(unittest.TestCase):
                 else:
                     looks(law, 2 * PULSE_LOW_CHECK_S, every=4.0, air=air, air_in=air_in)
                 self.assertEqual(law.pulse_low_drop, 0)
+
+    def incident(self, *, pulse=True, seconds=1100, **kw):
+        """Live 2026-12-10 (4 °C outside, after an hour off): the coil is cold, the air 18.6 °C for
+        5 min while the valve opens, then it rises 1.4 K/min past the goal (22.5) up to the 29 °C
+        ceiling. Rows (t, air, result, continuous opening)."""
+        law = ValveLaw(model=seat_model())
+        rows, b = [], 11.0
+        for t in range(seconds):
+            air = 18.6 if t < 300 else min(29.0, 18.6 + 1.4 * (t - 300) / 60)
+            result = law.update(now=1000.0 + t, air=air, output=b, target=22.5, fan=26.0, water=46.0, air_in=19.7,
+                                step=1.0, warm_bias_k=0.15, **LIVE_SETTINGS,
+                                **{**PULSE, "pulse": pulse, "coil_warm": True, **kw})
+            b = result["output_percent"]
+            rows.append((t, air, dict(result), law.u))
+        return law, rows
+
+    def test_clearly_too_warm_closes_within_two_minutes(self):
+        law, rows = self.incident()
+        hot_at = next(t for t, air, _r, _u in rows if air > 22.5 + 0.15 + HOT_K)
+        self.assertTrue(any(r["output_percent"] == 16.0 or r["output_percent"] > 16.0 for t, _a, r, _u in rows
+                            if t < hot_at))  # it did open hard while cold
+        # Within a minute of passing goal + 1 K for HOT_HOLD_S: no more heat pulses ...
+        hot_at += HOT_HOLD_S
+        after = [(t, r, u) for t, air, r, u in rows if hot_at + 60 <= t and air < 29.0]
+        self.assertTrue(after)
+        self.assertTrue(all(r["output_percent"] <= 11.0 for _t, r, _u in after), after[:3])
+        self.assertTrue(all(r["pulse_duty"] in (None, 0.0) for _t, r, _u in after))
+        # ... and within two minutes the continuous opening (which sets the duty) is down at `low`.
+        self.assertTrue(all(u <= 11.5 for t, _r, u in after if t >= hot_at + 120))
+        self.assertIn("for varm", after[0][1]["why"])
+        self.assertLessEqual(law.integral, 0.0)  # the cold-start windup has faded
+
+    def closed_loop(self, *, cold_k, fade_s, minutes=90, spike_at=None, spike_s=0, pulse=True):
+        """The seat plant settled at 11 %, its air read `cold_k` too cold, fading over `fade_s`
+        (a cold start as seen by the law); optionally one false +1.5 K reading. Rows (t, air, hot)."""
+        law, plant, b = ValveLaw(model=seat_model()), SeatValvePlant(start=11.0), 11.0
+        for _ in range(1500):
+            plant.step(11.0)
+        rows, cold = [], cold_k
+        for t in range(int(minutes * 60)):
+            spike = 1.5 if spike_at is not None and spike_at <= t < spike_at + spike_s else 0.0
+            air = plant.air - cold
+            result = law.update(now=1000.0 + t, air=air + spike, output=b, target=22.5, fan=plant.fan,
+                                water=plant.water, air_in=plant.before, step=1.0, warm_bias_k=0.15,
+                                gain=1.0, integral_minutes=2.0, soft_floor_k=0.4, hard_floor_k=0.6, coil_warm=True,
+                                **({**PULSE, "pulse": True} if pulse else {}))
+            b = float(result["output_percent"])
+            plant.step(b)
+            cold *= math.exp(-1.0 / fade_s) if fade_s else 1.0
+            rows.append((t, air, law.hot))
+        return rows
+
+    def test_clearly_too_warm_no_deep_dip_after_a_cold_start(self):
+        # Review of beta.17: cutting the integral to 0 at once let the air fall 1-1.6 K under the goal
+        # after the peak. The windup now fades: the peak stays down and the dip stays shallow.
+        for cold_k, fade_s in ((4.0, 600.0), (8.0, 900.0), (10.0, 1200.0)):
+            with self.subTest(cold_k=cold_k):
+                rows = self.closed_loop(cold_k=cold_k, fade_s=fade_s)
+                peak_t, peak = max(((t, air) for t, air, _h in rows[60:]), key=lambda x: x[1])
+                self.assertLess(peak, 25.0)
+                self.assertGreater(min(air for t, air, _h in rows if t > peak_t), 21.8)
+
+    def test_one_false_high_reading_is_not_too_warm(self):
+        # Review of beta.17: one high reading (held 15 s by the dip filter) must not close the valve.
+        for spike_s in (1, 10):
+            with self.subTest(spike_s=spike_s):
+                rows = self.closed_loop(cold_k=0.0, fade_s=0.0, minutes=80, spike_at=3600, spike_s=spike_s)
+                self.assertFalse(any(hot for t, _a, hot in rows if t >= 3600))
+                after = [air for t, air, _h in rows if 3600 <= t < 4800]
+                self.assertGreater(min(after), 22.2)
+                self.assertLess(max(after), 23.0)
+
+    def test_clearly_too_warm_closes_fast_without_pulses_too(self):
+        _law, rows = self.incident(pulse=False)
+        hot_at = next(t for t, air, _r, _u in rows if air > 22.5 + 0.15 + HOT_K)
+        u_hot = next(u for t, _a, _r, u in rows if t == hot_at)
+        u_later = next(u for t, _a, _r, u in rows if t == hot_at + 120)
+        self.assertLess(u_later, u_hot - 5.0)  # the old pace was about 1 %/min here
+
+    def test_clearly_too_warm_keeps_the_frost_minimum(self):
+        # A cold coil under the frost lock: the 10 % minimum holds however warm the air is.
+        _law, rows = self.incident(frost_lock=True, frost_floor=8.0, coil_warm=False)
+        self.assertTrue(all(r["output_percent"] >= FROST_MIN_PERCENT for _t, _a, r, _u in rows))
 
     def test_seat_plant_limit_cycle_is_gone(self):
         # The live trouble (2026-12-09, fan 26 %): play 0.73 %, seat 12.73 %, a steep lift, a glitch now
