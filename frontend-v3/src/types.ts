@@ -585,6 +585,40 @@ export function relearnInfo(model: Dict | null | undefined): { learning: boolean
   return { learning, since, text: `Lærer forfra siden ${clock}${why}` };
 }
 
+/** Hvor langt eftervarmens model er nået (afterheat_model_*, 1.14.0-beta.23): ordet, procenten og en linje på dansk. */
+export interface ModelProgress {
+  state: "learning" | "uncertain" | "ready" | null;
+  word: string;
+  percent: number | null;
+  text: string | null;
+  tone: "blue" | "teal" | "amber" | "muted";
+  /** Lærer stadig og styrer forsigtigere opad imens. */
+  paceLimited: boolean;
+}
+
+export function modelProgress(controller: Dict | null | undefined): ModelProgress {
+  const c = (controller ?? {}) as Dict;
+  const raw = str(c.afterheat_model_state) || str(((c.afterheat_model ?? {}) as Dict).state);
+  const state = raw === "learning" || raw === "uncertain" || raw === "ready" ? raw : null;
+  const p = num(c.afterheat_model_progress_percent);
+  const percent = p === null ? null : Math.max(0, Math.min(100, Math.round(p)));
+  const text = str(c.afterheat_model_text) || null;
+  const paceLimited = c.afterheat_model_pace_limited === true;
+  if (state === "learning") return { state, word: "Lærer", percent, text, tone: "blue", paceLimited };
+  if (state === "uncertain") return { state, word: "Usikker", percent: 100, text, tone: "amber", paceLimited: false };
+  if (state === "ready") return { state, word: "Klar", percent: 100, text, tone: "teal", paceLimited: false };
+  return { state: null, word: "", percent: null, text: null, tone: "muted", paceLimited: false };
+}
+
+/** Linjen uden det ord, der allerede står foran (fx "Klar · rammer …" → "rammer …"). */
+export function modelProgressDetail(info: ModelProgress): string {
+  const text = info.text ?? "";
+  if (!info.word) return text;
+  return text
+    .replace(/^Lærer anlægget at kende:\s*\d+\s*%\s*(·\s*)?/, "")
+    .replace(new RegExp(`^${info.word}(\\s*[·:]\\s*|$)`), "");
+}
+
 /** Fremløbet, som eftervarmens styring regner med, og hvor det kommer fra (afterheat_water, 1.14.0-beta.20). */
 export function waterUsedText(controller: Dict): string {
   const value = num(controller.afterheat_water_used_c);

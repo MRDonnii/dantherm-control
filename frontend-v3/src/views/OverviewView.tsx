@@ -31,7 +31,7 @@ interface OverviewViewProps {
   controller: Dict;
   csrf?: string | null;
   onUpdated: (next?: Dict) => void;
-  onNavigate: (view: ViewId) => void;
+  onNavigate: (view: ViewId, tab?: string) => void;
 }
 
 function ComfortRing({ loadPercent }: { loadPercent: number }) {
@@ -411,6 +411,7 @@ export function OverviewView({
           controller={controller}
           csrf={csrf}
           onUpdated={onUpdated}
+          onOpenAfterheat={() => onNavigate("technique", "afterheat")}
         />
       </div>
 

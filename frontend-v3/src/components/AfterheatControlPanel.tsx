@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Flame, Gauge, RefreshCw, Sparkles } from "
 import { fetchJson, postJson } from "../api";
 import { fmt, fmtInt, fmtTemp, fmtValve, num, relearnInfo, str, valveInfo, type Dict } from "../types";
 import { ValveGauge } from "./ValveGauge";
+import { ModelProgressLine } from "./ModelProgressLine";
 import { ValveDetails, ValveTakeoverNotice } from "./ValveStatus";
 
 interface PerformanceRow {
@@ -272,6 +273,11 @@ export function AfterheatControlPanel({
   const pilot = (now?.afterheat_pilot_learned ?? (controller.afterheat_pilot_learned as PilotLearned | undefined)) ?? null;
   const modelBadge = MODEL_STATE_BADGE[str(model?.state)] ?? { label: str(model?.state, "Ukendt"), tone: "info" };
   const relearnNow = relearnInfo(model as Dict | null);
+  // How far the model has come (afterheat_model_*, 1.14.0-beta.23): the same line as on the front page.
+  const progressSource: Dict = { ...controller, ...((now ?? {}) as Dict) };
+  const learnedMin = num(progressSource.afterheat_model_learned_minutes);
+  const neededMin = num(progressSource.afterheat_model_needed_minutes);
+  const sinceMin = num(progressSource.afterheat_model_since_relearn_minutes);
 
   const perfBucket = report?.performance?.[perfRange];
   const perfRows = perfBucket?.algorithms ?? [];
@@ -486,6 +492,9 @@ export function AfterheatControlPanel({
                 Lær forfra
               </button>
             </div>
+            <div style={{ marginBottom: 8 }}>
+              <ModelProgressLine controller={progressSource} full />
+            </div>
             {relearnNow.text && (
               <div style={{ fontSize: "0.78rem", color: "var(--accent-amber)", marginBottom: 8 }}>{relearnNow.text}</div>
             )}
@@ -514,6 +523,20 @@ export function AfterheatControlPanel({
                   <span>Dødtid / forsinkelse (delay)</span>
                   <strong>{fmtDurationSec(model.dead_s)}</strong>
                 </div>
+                {learnedMin !== null && neededMin !== null && (
+                  <div className="kv-row" style={{ padding: "5px 0", fontSize: "0.81rem" }}>
+                    <span>Lært i rolig drift</span>
+                    <strong>
+                      {fmtInt(Math.min(learnedMin, neededMin))} af {fmtInt(neededMin)} min
+                    </strong>
+                  </div>
+                )}
+                {sinceMin !== null && (
+                  <div className="kv-row" style={{ padding: "5px 0", fontSize: "0.81rem" }}>
+                    <span>Fulgt anlægget siden Lær forfra</span>
+                    <strong>{fmtInt(sinceMin)} min</strong>
+                  </div>
+                )}
                 <div className="kv-row" style={{ padding: "5px 0", fontSize: "0.81rem" }}>
                   <span>Forudsigelsesfejl (1 min)</span>
                   <strong>{fmt(model.prediction_error_k, 2, "K")}</strong>

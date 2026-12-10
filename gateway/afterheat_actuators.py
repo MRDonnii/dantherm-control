@@ -31,6 +31,7 @@ from afterheat_control import (ALGORITHM_CODES, ALGORITHM_DEFAULT, ALGORITHM_LAB
 from afterheat_air_source import AIR_SOURCE_DEFAULT, AIR_SOURCES
 from afterheat_pilot import (HAC1_DOWN_BAND_K, LEVEL_MAX, SETPOINT_MAX, SETPOINT_MIN,
                              STEP_COST_FORBIDDEN, TICK_PERIOD_S, AfterheatPilot, LevelHeat, PilotInputs)
+from afterheat_valve import LEARNING_PACE_MAX_S, START_MODEL_MINUTES, ValveLaw
 
 LOG = logging.getLogger("afterheat-control")
 
@@ -38,6 +39,10 @@ STORE_VERSION = 1
 SAVE_EVERY_S = 10 * 60.0
 # The same decision is reused this long when the actuator asks again (e.g. HAC1's clock unknown).
 REUSE_DECISION_S = 20.0
+# The model leaves "learning" once it has learned this long (minutes) and has a prediction score.
+MODEL_LEARN_MINUTES = START_MODEL_MINUTES
+# Above this prediction error (K) a learned model is "uncertain".
+MODEL_UNCERTAIN_K = 0.5
 FAULT_LIMIT = 3
 FAULT_PAUSE_S = 30 * 60.0
 # The MPC's hold setpoint (AlgorithmPilot._model_hold): the spread (K) of the air HAC1 reads
@@ -281,9 +286,43 @@ class AlgorithmControl:
     def status_summary(self) -> dict[str, object]:
         """The model's state word: learning (under 30 min or no score yet), uncertain, ready."""
         error = self.model.prediction_error()
-        if self.model.learned_s / 60 < 30 or error is None:
+        if self.model.learned_s / 60 < MODEL_LEARN_MINUTES or error is None:
             return {"state": "learning"}
-        return {"state": "uncertain" if error > 0.5 else "ready"}
+        return {"state": "uncertain" if error > MODEL_UNCERTAIN_K else "ready"}
+
+    def learning_view(self) -> dict[str, object]:
+        """How far the model has come, flat for the WebUI and HA (afterheat_model_*, 1.14.0-beta.23).
+
+        The progress reaches 100 exactly when the model leaves "learning" (learned MODEL_LEARN_MINUTES and
+        a prediction score) or when the valve law's half pace upwards ends (ValveLaw.model_learning: learned,
+        or LEARNING_PACE_MAX_S observed with good predictions). Until then it is the larger share of the
+        two clocks (learned minutes of MODEL_LEARN_MINUTES, observed time of LEARNING_PACE_MAX_S), at most 99.
+        """
+        model = self.model
+        state = str(self.status_summary()["state"])
+        error = model.prediction_error()
+        error = None if error is None else round(error, 2)
+        learned_s = max(0.0, float(model.learned_s))
+        observed_s = max(0.0, float(getattr(model, "observed_s", 0.0) or 0.0))
+        pace_limited = ValveLaw.model_learning(model)
+        if state != "learning" or not pace_limited:
+            progress = 100
+        else:
+            share = max(learned_s / (MODEL_LEARN_MINUTES * 60.0), observed_s / LEARNING_PACE_MAX_S)
+            progress = int(clamp(math.floor(share * 100.0), 0.0, 99.0))
+        return {
+            "afterheat_model_state": state,
+            "afterheat_model_progress_percent": progress,
+            "afterheat_model_learned_minutes": int(learned_s // 60),
+            "afterheat_model_needed_minutes": int(MODEL_LEARN_MINUTES),
+            "afterheat_model_since_relearn_minutes": (int(observed_s // 60) if self.relearn_at is not None
+                                                      else None),
+            "afterheat_model_prediction_error_k": error,
+            "afterheat_model_pace_limited": bool(state == "learning" and pace_limited),
+            "afterheat_model_text": learning_text(state, progress, error, pace_limited),
+            "afterheat_model_relearn_at": self.relearn_at,
+            "afterheat_model_relearn_reason": self.relearn_reason,
+        }
 
     def status(self) -> dict[str, object]:
         """What the shared model has learned, in plain terms for the WebUI (see learning_state)."""
@@ -312,6 +351,20 @@ class AlgorithmControl:
             # The last "Lær forfra" (wall time) and why: "owner" or "basis changed" (1.14.0-beta.19).
             "relearn_at": self.relearn_at, "relearn_reason": self.relearn_reason,
         }
+
+
+def learning_text(state: str, progress: int, error: float | None, pace_limited: bool) -> str:
+    """The model's state in one line of plain Danish (no formulas), see AlgorithmControl.learning_view."""
+    hit = None if error is None else f"rammer luften inden for {danish(error)} °C"
+    if state == "ready":
+        return "Klar" + (f" · {hit}" if hit else "")
+    if state == "uncertain":
+        return "Usikker" + (f": {hit}" if hit else "") + " – lærer videre"
+    if not pace_limited:
+        return ("Næsten klar: styrer nu i normalt tempo" + (f" · {hit}" if hit else
+                                                             " · venter på at kunne tjekke sine gæt"))
+    return (f"Lærer anlægget at kende: {progress} % · skruer forsigtigt op imens"
+            + (f" · {hit}" if hit else ""))
 
 
 class AlgorithmPilot(AfterheatPilot):
@@ -556,6 +609,7 @@ class AlgorithmPilot(AfterheatPilot):
             "afterheat_algorithm_state": fallback,
             "afterheat_safety_override": result.override if result is not None else None,
             "afterheat_model": control.status(),
+            **control.learning_view(),
             "afterheat_algorithm_forecast": (list(control.decision.forecast)
                                              if algorithm_steers and control.decision is not None else None),
             # What the standard pilot itself has learned: K per level step (reference fan) and fall overruns.

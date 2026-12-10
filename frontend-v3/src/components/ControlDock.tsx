@@ -24,15 +24,18 @@ import {
 } from "../types";
 import { ValveTakeoverNotice } from "./ValveStatus";
 import { ValveGauge } from "./ValveGauge";
+import { ModelProgressLine } from "./ModelProgressLine";
 
 interface ControlDockProps {
   unit: Dict;
   controller: Dict;
   csrf?: string | null;
   onUpdated: (nextController?: Dict) => void;
+  /** Åbner eftervarmens detaljer (modellen, algoritmerne). */
+  onOpenAfterheat?: () => void;
 }
 
-export function ControlDock({ unit, controller, csrf, onUpdated }: ControlDockProps) {
+export function ControlDock({ unit, controller, csrf, onUpdated, onOpenAfterheat }: ControlDockProps) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -309,6 +312,8 @@ export function ControlDock({ unit, controller, csrf, onUpdated }: ControlDockPr
             <span>{afterheatEnabled ? "Til" : "Fra"}</span>
           </button>
         </div>
+
+        <ModelProgressLine controller={controller} onOpen={onOpenAfterheat} />
 
         {frostLockActive && (
           <div style={{ fontSize: "0.75rem", color: "var(--accent-blue)" }}>

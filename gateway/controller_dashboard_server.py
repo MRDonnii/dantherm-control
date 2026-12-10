@@ -231,6 +231,11 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         "afterheat_next_action", "afterheat_algorithm", "afterheat_algorithm_label", "afterheat_algorithm_active",
         "afterheat_algorithm_wanted", "afterheat_algorithm_why", "afterheat_algorithm_state",
         "afterheat_safety_override", "afterheat_algorithm_forecast", "afterheat_model", "afterheat_ha", "afterheat_pilot_learned",
+        # How far the model has come, flat (1.14.0-beta.23, AlgorithmControl.learning_view).
+        "afterheat_model_state", "afterheat_model_progress_percent", "afterheat_model_learned_minutes",
+        "afterheat_model_needed_minutes", "afterheat_model_since_relearn_minutes",
+        "afterheat_model_prediction_error_k", "afterheat_model_pace_limited", "afterheat_model_text",
+        "afterheat_model_relearn_at", "afterheat_model_relearn_reason",
         "actual_supply_air_temperature", "actual_supply_air_temperature_source", "hac1_t2ah_temperature",
         "heating_coil_after_temperature", "afterheat_frost_lock",
         # The Shelly valve (1.14.0-beta.8, afterheat_valve).
