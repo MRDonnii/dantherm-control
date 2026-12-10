@@ -22,7 +22,7 @@ Denne guide tager dig fra en tom Raspberry Pi til et HCH5-anlæg, der styres lok
 
 ## 2. Tilslut RS485
 
-Sluk anlæg og adapter først. Forbind A til A og B til B (stol ikke på farver). Tilføj ikke en ekstra 120 Ω-terminering, og brug aldrig en M-Bus-adapter. Kommer der ingen data, så sluk og byt kun A og B. Detaljer og tabel over mærkninger står i [installationsguiden](installation.da.md#sikker-rs485-tilslutning).
+Sluk anlæg og adapter først. Forbind A til A og B til B (stol ikke på farver). Tilføj ikke en ekstra 120 Ω-terminering, og brug aldrig en M-Bus-adapter. Kommer der ingen data, så sluk og byt kun A og B. Detaljer og tabel over mærkninger står i [Tilslutning af RS485](rs485-tilslutning.da.md).
 
 Skal Pi'en styre anlægget, kobles HCP4 fra RS485-styrevejen. Er HCP4 tilsluttet og skriver på bussen, trækker Pi'en sig straks og blokerer sine egne skrivninger.
 
