@@ -22,8 +22,9 @@ import {
   type InspectorZone,
   type ViewId,
   valveInfo,
-  fmtValve,
+  valveShortText,
 } from "../types";
+import { ValveDetails, ValveTakeoverNotice } from "./ValveStatus";
 
 interface InspectorDrawerProps {
   zone: InspectorZone;
@@ -168,7 +169,10 @@ function zoneMeta(
       title: "Eftervarmeflade (HAC 1)",
       subtitle: "Vandbåren varmeflade efter veksleren",
       explanation:
-        "HAC 1 hæver indblæsningstemperaturen fra T2 (før flade) til T2AH (efter flade), så luften føles behagelig i rummene om vinteren. Ventilen åbner i 10 trin efter det valgte reguleringsprincip.",
+        "HAC 1 hæver indblæsningstemperaturen fra T2 (før flade) til T2AH (efter flade), så luften føles behagelig i rummene om vinteren. " +
+        (valveInfo(controller).controller !== "hac1"
+          ? "Shelly'en styrer ventilen trinløst med 0–10 V. HAC1's trin bruges ikke."
+          : "Ventilen åbner i 10 trin efter det valgte reguleringsprincip."),
       badge,
       primaryTarget: "history",
       primaryLabel: "Se temperaturkurver",
@@ -504,18 +508,22 @@ export function InspectorDrawer({
                       : "—"
                   }
                 />
+                {valveInfo(controller).takeover && (
+                  <div style={{ margin: "4px 0 8px" }}>
+                    <ValveTakeoverNotice info={valveInfo(controller)} compact />
+                  </div>
+                )}
                 <ZoneRow
-                  label="HAC 1 ventilstilling"
-                  value={
-                    valveInfo(controller).pct !== null
-                      ? `${valveInfo(controller).text} · ${valveInfo(controller).driver}` +
-                        (valveInfo(controller).shelly && valveInfo(controller).commanded !== null
-                          ? ` (bedt om ${fmtValve(valveInfo(controller).commanded)})`
-                          : num(controller.afterheat_level) !== null
-                            ? ` · HAC1 trin ${fmtInt(controller.afterheat_level)}/10`
-                            : "")
-                      : "—"
-                  }
+                  label="Ventilstilling"
+                  value={(() => {
+                    const v = valveInfo(controller);
+                    if (v.controller !== "hac1") return valveShortText(v);
+                    if (v.pct === null) return "—";
+                    return (
+                      `${v.text} · HAC1` +
+                      (num(controller.afterheat_level) !== null ? ` · HAC1 trin ${fmtInt(controller.afterheat_level)}/10` : "")
+                    );
+                  })()}
                 />
                 <ZoneRow
                   label="Aktuel varmeeffekt"
@@ -533,6 +541,11 @@ export function InspectorDrawer({
                     "Standard",
                   )}
                 />
+                {(valveInfo(controller).shelly || valveInfo(controller).shellyConfigured) && (
+                  <div style={{ marginTop: 10 }}>
+                    <ValveDetails info={valveInfo(controller)} controller={controller} compact />
+                  </div>
+                )}
               </>
             )}
 

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Flame, Gauge, RefreshCw, Sparkles } from "lucide-react";
 import { fetchJson } from "../api";
 import { fmt, fmtInt, fmtTemp, fmtValve, num, str, valveInfo, type Dict } from "../types";
+import { ValveGauge } from "./ValveGauge";
+import { ValveDetails, ValveTakeoverNotice } from "./ValveStatus";
 
 interface PerformanceRow {
   algorithm: string;
@@ -133,8 +135,8 @@ const SCALE_PERIODS: { hours: ScaleHours; label: string }[] = [
   { hours: 168, label: "168 timer" },
 ];
 
-function algoDisplay(key: string | null | undefined, custom?: { key: string; label: string }[]): string {
-  if (!key) return "HAC1 styrer selv";
+function algoDisplay(key: string | null | undefined, custom?: { key: string; label: string }[], shellyDrives = false): string {
+  if (!key) return shellyDrives ? "Shelly styrer" : "HAC1 styrer selv";
   const found = custom?.find(item => item.key === key);
   return found?.label ?? ALGO_LABELS[key] ?? key;
 }
@@ -219,7 +221,8 @@ export function AfterheatControlPanel({ controller }: { controller: Dict }) {
   const activeAlgoKey = str(controller.afterheat_algorithm_active ?? now?.afterheat_algorithm_active) || null;
   const wantedLevel = num(controller.afterheat_algorithm_wanted ?? now?.afterheat_algorithm_wanted ?? controller.afterheat_level_wanted ?? now?.afterheat_level_wanted);
   const currentLevel = num(controller.afterheat_level ?? now?.afterheat_level);
-  const valveNow = valveInfo({ ...(now ?? {}), ...controller } as Dict);
+  const valveSrc = { ...(now ?? {}), ...controller } as Dict;
+  const valveNow = valveInfo(valveSrc);
   const targetTemp = num(controller.afterheat_target ?? now?.afterheat_target);
   const coilTemp = num(controller.heating_coil_after_temperature ?? now?.heating_coil_after_temperature);
   const reason = str(controller.afterheat_control_reason ?? now?.afterheat_control_reason, "—");
@@ -302,6 +305,12 @@ export function AfterheatControlPanel({ controller }: { controller: Dict }) {
           </span>
         </div>
 
+        {valveNow.takeover && (
+          <div style={{ marginBottom: 14 }}>
+            <ValveTakeoverNotice info={valveNow} />
+          </div>
+        )}
+
         <div
           style={{
             display: "grid",
@@ -312,36 +321,40 @@ export function AfterheatControlPanel({ controller }: { controller: Dict }) {
         >
           <div className="chart-stat-box">
             <span>Aktiv algoritme</span>
-            <strong style={{ fontSize: "0.96rem" }}>{algoDisplay(activeAlgoKey, report?.algorithms)}</strong>
+            <strong style={{ fontSize: "0.96rem" }}>{algoDisplay(activeAlgoKey, report?.algorithms, valveNow.shelly)}</strong>
           </div>
-          <div className="chart-stat-box">
-            <span>Aktuelt trin / Ønsket</span>
-            <strong className="tabular">
-              {currentLevel !== null ? `Trin ${fmtInt(currentLevel)}` : "—"}
-              <small style={{ color: "var(--text-secondary)", fontWeight: 540, marginLeft: 6 }}>
-                ({wantedLevel !== null ? `ønske ${fmt(wantedLevel, 1)}` : "—"})
-              </small>
-            </strong>
-          </div>
-          <div className="chart-stat-box">
-            <span>Ventilåbning · {valveNow.driver}</span>
-            <strong className="tabular">{valveNow.text}</strong>
-            <div
-              style={{ height: 6, borderRadius: 3, background: "var(--bg-inset)", marginTop: 6, overflow: "hidden" }}
-              aria-hidden="true"
-            >
-              <div
-                style={{
-                  width: `${valveNow.pct ?? 0}%`,
-                  height: "100%",
-                  background: valveNow.shelly ? "var(--accent-amber)" : "var(--accent-teal)",
-                }}
-              />
+          {valveNow.controller === "hac1" && (
+            <>
+            <div className="chart-stat-box">
+              <span>Aktuelt trin / Ønsket</span>
+              <strong className="tabular">
+                {currentLevel !== null ? `Trin ${fmtInt(currentLevel)}` : "—"}
+                <small style={{ color: "var(--text-secondary)", fontWeight: 540, marginLeft: 6 }}>
+                  ({wantedLevel !== null ? `ønske ${fmt(wantedLevel, 1)}` : "—"})
+                </small>
+              </strong>
             </div>
-            {valveNow.shelly && valveNow.commanded !== null && (
-              <small style={{ color: "var(--text-secondary)" }}>Bedt om {fmtValve(valveNow.commanded)}</small>
-            )}
-          </div>
+            <div className="chart-stat-box">
+              <span>Ventilåbning · {valveNow.driver}</span>
+              <strong className="tabular">{valveNow.text}</strong>
+              <div
+                style={{ height: 6, borderRadius: 3, background: "var(--bg-inset)", marginTop: 6, overflow: "hidden" }}
+                aria-hidden="true"
+              >
+                <div
+                  style={{
+                    width: `${valveNow.pct ?? 0}%`,
+                    height: "100%",
+                    background: valveNow.shelly ? "var(--accent-amber)" : "var(--accent-teal)",
+                  }}
+                />
+              </div>
+              {valveNow.shelly && valveNow.commanded !== null && (
+                <small style={{ color: "var(--text-secondary)" }}>Bedt om {fmtValve(valveNow.commanded)}</small>
+              )}
+            </div>
+            </>
+          )}
           <div className="chart-stat-box">
             <span>Luft efter fladen</span>
             <strong className="tabular">{fmtTemp(coilTemp)}</strong>
@@ -352,11 +365,33 @@ export function AfterheatControlPanel({ controller }: { controller: Dict }) {
           </div>
         </div>
 
-        <div className="kv-list">
-          <div className="kv-row">
-            <span>Begrundelse</span>
-            <strong style={{ maxWidth: "68%", textAlign: "right" }}>{reason}</strong>
+        {valveNow.controller !== "hac1" && (
+          <div style={{ marginBottom: 14 }}>
+            <ValveGauge info={valveNow} />
+            {valveNow.controller === "shelly" &&
+              valveNow.commanded !== null &&
+              valveNow.actual !== null &&
+              Math.abs(valveNow.commanded - valveNow.actual) >= 0.05 && (
+                <small style={{ display: "block", marginTop: 6, color: "var(--text-secondary)" }}>
+                  Shelly'en har fået besked om {fmtValve(valveNow.commanded)}
+                </small>
+              )}
           </div>
+        )}
+
+        {(valveNow.shelly || valveNow.shellyConfigured) && (
+          <div style={{ marginBottom: 14 }}>
+            <ValveDetails info={valveNow} controller={valveSrc} />
+          </div>
+        )}
+
+        <div className="kv-list">
+          {valveNow.controller === "hac1" && (
+            <div className="kv-row">
+              <span>Begrundelse</span>
+              <strong style={{ maxWidth: "68%", textAlign: "right" }}>{reason}</strong>
+            </div>
+          )}
           {now?.afterheat_algorithm_why && (
             <div className="kv-row">
               <span>Algoritmens vurdering</span>

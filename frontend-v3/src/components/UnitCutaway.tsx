@@ -9,6 +9,7 @@ import {
   type InspectorZone,
   type SensorChartKey,
   valveInfo,
+  fmtValve,
 } from "../types";
 
 interface UnitCutawayProps {
@@ -433,8 +434,19 @@ export function UnitCutaway({
   const extractStreamPath =
     "M 806 333 L 456 333 C 428 333, 408 294, 383 269 L 281 175 C 256 150, 236 126, 202 126 L 16 126";
 
-  const valveFraction =
-    afterheatValvePct !== null ? Math.max(0, Math.min(100, afterheatValvePct)) / 100 : 0;
+  // Shelly'en: zoomet skala (0–30 % osv.), så små åbninger kan ses; HAC1: 0–100 %.
+  const valveDrives = valve.controller !== "hac1";
+  const valveShown = valveDrives ? valve.effective : afterheatValvePct;
+  const valveScale = valveDrives ? valve.zTop : 100;
+  const valveFraction = valveShown !== null ? Math.max(0, Math.min(valveScale, valveShown)) / valveScale : 0;
+  const valveShownText =
+    valve.controller === "starting"
+      ? "—"
+      : valve.pulse && valve.effective !== null
+        ? `≈${fmtValve(valve.effective)}`
+        : valveDrives
+          ? fmtValve(valve.effective)
+          : valve.text;
 
   return (
     <div className="cutaway-wrap">
@@ -1243,7 +1255,7 @@ export function UnitCutaway({
             fill={afterheatActive ? "var(--accent-amber)" : "var(--text-primary)"}
             style={{ fontVariantNumeric: "tabular-nums" }}
           >
-            {afterheatValvePct !== null ? `Ventil ${valve.text}` : "Passiv"}
+            {valveDrives || afterheatValvePct !== null ? `Ventil ${valveShownText}` : "Passiv"}
           </text>
           {/* Valve opening bar 0..100% */}
           <rect
@@ -1264,6 +1276,20 @@ export function UnitCutaway({
             rx="3"
             fill={afterheatActive ? "var(--accent-amber)" : "var(--accent-teal)"}
           />
+          {valve.pulse && (
+            <rect
+              x={688 + 64 * Math.min(1, valve.pulse.low / valveScale)}
+              y="71"
+              width={Math.max(1.5, 64 * (Math.min(1, valve.pulse.high / valveScale) - Math.min(1, valve.pulse.low / valveScale)))}
+              height="6"
+              fill="none"
+              stroke="var(--accent-teal)"
+              strokeWidth="1"
+              strokeDasharray="2 1.5"
+            >
+              <title>{`Korte varmestød: skifter ${Math.round(valve.pulse.low)}–${Math.round(valve.pulse.high)} %`}</title>
+            </rect>
+          )}
           {/* Valve stem down into coil */}
           <line
             x1="720"
@@ -1975,9 +2001,15 @@ export function UnitCutaway({
           <div className="mobile-subcard-head">
             <span>2 · HAC 1 Eftervarme &amp; Vandkreds</span>
             <span style={{ color: afterheatActive ? "var(--accent-amber)" : "var(--text-muted)" }}>
-              {afterheatActive
-                ? `Trin ${afterheatLevel ?? 0}/10 · ${afterheatW !== null ? fmtInt(afterheatW, "W") : "Aktiv"}`
-                : "Slukket"}
+              {valve.controller === "starting"
+                ? "Shelly tager over"
+                : valveDrives
+                  ? valve.pulse && valve.effective !== null
+                    ? `≈${fmtValve(valve.effective)} varmestød`
+                    : `Shelly styrer · ${fmtValve(valve.effective)}`
+                  : afterheatActive
+                    ? `Trin ${afterheatLevel ?? 0}/10 · ${afterheatW !== null ? fmtInt(afterheatW, "W") : "Aktiv"}`
+                    : "Slukket"}
             </span>
           </div>
           <div
@@ -1998,7 +2030,7 @@ export function UnitCutaway({
             <div>
               <div className="mobile-pill-label">HAC 1 Varmeflade · 0–10 V</div>
               <div className="mobile-pill-value" style={{ color: afterheatActive ? "var(--accent-amber)" : "var(--text-primary)" }}>
-                {afterheatValvePct !== null ? `${valve.text} ventil` : "Klar"}
+                {valveDrives || afterheatValvePct !== null ? `${valveShownText} ventil` : "Klar"}
                 {afterheatW !== null ? ` · ${fmtInt(afterheatW, "W")}` : ""}
               </div>
             </div>

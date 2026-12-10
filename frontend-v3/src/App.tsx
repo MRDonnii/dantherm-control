@@ -24,6 +24,7 @@ import { ScheduleView } from "./views/ScheduleView";
 import { SettingsView } from "./views/SettingsView";
 import { TechniqueView } from "./views/TechniqueView";
 import { SystemView } from "./views/SystemView";
+import { PullToRefresh } from "./components/PullToRefresh";
 
 function viewFromHash(): ViewId {
   const h = window.location.hash.replace(/^#\/?/, "").split("?")[0];
@@ -148,6 +149,7 @@ export function App() {
 
   return (
     <div className="studio-shell">
+      <PullToRefresh onRefresh={() => sync(true)} />
       <aside className="studio-rail" aria-label="Hovedmenu">
         <div className="brand-block">
           <div className="brand-logo" aria-hidden="true">

@@ -19,7 +19,10 @@ import {
   str,
   type Dict,
   valveInfo,
+  valveOverviewLine,
+  valveShortText,
 } from "../types";
+import { ValveTakeoverNotice } from "./ValveStatus";
 
 interface ControlDockProps {
   unit: Dict;
@@ -74,6 +77,7 @@ export function ControlDock({ unit, controller, csrf, onUpdated }: ControlDockPr
     : rawSetpoint;
 
   const afterheatLevel = num(controller.afterheat_level);
+  const valve = valveInfo(controller);
   const afterheatPowerW = num(controller.afterheat_power_w);
   const afterheatAlgoLabel = str(controller.afterheat_algorithm_label);
   const afterheatActive =
@@ -234,13 +238,30 @@ export function ControlDock({ unit, controller, csrf, onUpdated }: ControlDockPr
           }}
         >
           <span>Eftervarme-termostat</span>
-          <span className="tabular" style={{ color: afterheatActive ? "var(--accent-amber)" : "var(--text-muted)" }}>
-            {valveInfo(controller).pct !== null
-              ? `Ventil ${valveInfo(controller).text} · ${valveInfo(controller).driver}`
-              : afterheatLevel !== null ? `HAC 1 trin ${fmtInt(afterheatLevel)}/10` : "HAC 1"}
+          <span
+            className="tabular"
+            style={{
+              color: !afterheatActive
+                ? "var(--text-muted)"
+                : valve.controller !== "hac1"
+                  ? "var(--accent-teal)"
+                  : "var(--accent-amber)",
+            }}
+          >
+            {valve.controller !== "hac1"
+              ? valveShortText(valve)
+              : valve.pct !== null
+                ? `Ventil ${valve.text} · HAC1`
+                : afterheatLevel !== null ? `HAC 1 trin ${fmtInt(afterheatLevel)}/10` : "HAC 1"}
             {afterheatPowerW !== null ? ` · ${fmtInt(afterheatPowerW, "W")}` : ""}
           </span>
         </div>
+        {valveOverviewLine(valve, controller) && (
+          <div className="valve-overview-line tabular">
+            <strong>Shelly styrer</strong> · {valveOverviewLine(valve, controller)}
+          </div>
+        )}
+        {valve.takeover && <ValveTakeoverNotice info={valve} compact />}
 
         <div className="thermo-row">
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>

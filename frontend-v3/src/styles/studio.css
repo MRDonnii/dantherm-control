@@ -1814,3 +1814,137 @@ button:disabled {
     color: #0f172a;
   }
 }
+
+/* ── Eftervarmeventil: måler med zoom (ValveGauge) ─────────────────────────── */
+.valve-gauge {
+  /* Shelly'en er det normale: rolig grøn. HAC1 uden Shelly: neutral blå. HAC1 efter en fejl: rav (advarsel). */
+  --vg-shelly: var(--accent-teal);
+  --vg-hac1: #58b9ff;
+  --vg-warn: var(--accent-amber);
+  --vg-accent: var(--vg-shelly);
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px 10px;
+  border-radius: 14px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+}
+:root[data-theme="light"] .valve-gauge { --vg-hac1: #0b6fb8; }
+.valve-gauge--hac1 { --vg-accent: var(--vg-hac1); }
+.valve-gauge--takeover { --vg-accent: var(--vg-warn); border-color: color-mix(in srgb, var(--vg-warn) 45%, transparent); }
+.valve-gauge__warn { color: var(--vg-warn); font-weight: 600; }
+.valve-gauge__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.valve-gauge__label { font-size: 0.74rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-secondary); font-weight: 600; }
+.valve-gauge__chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px;
+  font-size: 0.74rem; font-weight: 650; color: var(--vg-accent);
+  background: color-mix(in srgb, var(--vg-accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--vg-accent) 35%, transparent);
+  white-space: nowrap;
+}
+.valve-gauge__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--vg-accent); }
+.valve-gauge--starting .valve-gauge__dot { animation: vg-blink 1.2s ease-in-out infinite; }
+@keyframes vg-blink { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .valve-gauge--starting .valve-gauge__dot { animation: none; } }
+.valve-gauge__headline { font-size: 19px; font-weight: 700; line-height: 1.25; color: var(--text-primary); }
+.valve-gauge__sub { font-size: 13px; line-height: 1.4; color: var(--text-secondary); }
+.valve-gauge__scale { position: relative; margin-top: 4px; padding-bottom: 16px; }
+.valve-gauge__bar {
+  position: relative; height: 14px; border-radius: 7px; overflow: hidden;
+  background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+}
+.valve-gauge__bar.is-empty { background: transparent; border: 1.5px dashed color-mix(in srgb, var(--text-muted) 70%, transparent); }
+.valve-gauge__fill {
+  position: absolute; inset: 0 auto 0 0; border-radius: 7px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--vg-accent) 65%, transparent), var(--vg-accent));
+  transition: width 0.6s ease;
+}
+.valve-gauge__band {
+  position: absolute; top: 0; bottom: 0;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--vg-shelly) 70%, transparent) 0 3px, transparent 3px 6px);
+  border-left: 1px solid var(--vg-shelly); border-right: 1px solid var(--vg-shelly);
+}
+.valve-gauge__tick { position: absolute; top: 3px; bottom: 3px; width: 1px; background: rgba(255, 255, 255, 0.28); }
+.valve-gauge__tick.is-hac1 { background: color-mix(in srgb, var(--vg-hac1) 60%, transparent); }
+:root[data-theme="light"] .valve-gauge__tick:not(.is-hac1) { background: rgba(0, 0, 0, 0.18); }
+.valve-gauge__marker { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25); }
+.valve-gauge__now {
+  position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%;
+  background: var(--vg-shelly); border: 2px solid var(--bg-surface-solid); transition: left 0.4s ease, opacity 0.4s ease;
+}
+.valve-gauge__ticks { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; font-size: 10.5px; color: var(--text-muted); }
+.valve-gauge__ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.valve-gauge__ticks span.is-start { transform: none; }
+.valve-gauge__ticks span.is-end { transform: translateX(-100%); }
+.valve-gauge__of { font-style: normal; opacity: 0.8; }
+.valve-gauge__legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-secondary); }
+.valve-gauge__legend span { display: inline-flex; align-items: center; gap: 5px; }
+.valve-gauge__legend i { display: inline-block; width: 12px; height: 8px; border-radius: 2px; }
+.valve-gauge__legend .lg-fill { background: linear-gradient(90deg, color-mix(in srgb, var(--vg-accent) 65%, transparent), var(--vg-accent)); }
+.valve-gauge__legend .lg-band { background: repeating-linear-gradient(135deg, var(--vg-shelly) 0 2px, transparent 2px 4px); outline: 1px solid var(--vg-shelly); }
+.valve-gauge__legend .lg-now { width: 9px; height: 9px; border-radius: 50%; background: var(--vg-shelly); }
+.valve-gauge--compact { padding: 10px 12px 8px; }
+.valve-gauge--compact .valve-gauge__bar { height: 10px; border-radius: 5px; }
+@container (max-width: 380px) {
+  .valve-gauge--compact .valve-gauge__legend,
+  .valve-gauge--compact:not(.valve-gauge--starting) .valve-gauge__sub { display: none; }
+}
+
+/* HAC1 har overtaget, selv om Shelly'en er sat op */
+.valve-takeover {
+  display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 12px;
+  background: var(--accent-amber-soft); border: 1px solid color-mix(in srgb, var(--accent-amber) 45%, transparent);
+  color: var(--text-primary); font-size: 0.84rem; line-height: 1.4;
+}
+.valve-takeover > svg { color: var(--accent-amber); flex: 0 0 auto; margin-top: 2px; }
+.valve-takeover strong { display: block; font-weight: 650; }
+.valve-takeover span { display: block; color: var(--text-secondary); font-size: 0.8rem; }
+.valve-takeover--compact { padding: 8px 10px; font-size: 0.8rem; gap: 8px; }
+
+/* Den udvidede Shelly-visning */
+.valve-details { border-radius: 12px; border: 1px solid var(--border-subtle); background: var(--bg-inset); overflow: hidden; }
+.valve-details__toggle {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 9px 12px; background: none; border: 0; cursor: pointer; text-align: left;
+  font-size: 0.8rem; font-weight: 650; color: var(--text-secondary); min-height: 40px;
+}
+.valve-details__toggle svg { transition: transform 0.2s ease; }
+.valve-details.is-open .valve-details__toggle svg { transform: rotate(180deg); }
+.valve-details__grid {
+  margin: 0; padding: 2px 12px 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 14px;
+}
+.valve-details__grid > div { min-width: 0; }
+.valve-details__grid dt { font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.03em; font-weight: 600; }
+.valve-details__grid dd { margin: 1px 0 0; font-size: 0.86rem; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+.valve-details__grid > div.is-bad dd { color: var(--accent-amber); }
+.valve-details--compact .valve-details__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.valve-overview-line { font-size: 0.76rem; line-height: 1.35; color: var(--text-secondary); padding: 0 2px; }
+.valve-overview-line strong { color: var(--accent-teal); font-weight: 650; }
+
+/* Ikoner der drejer (opdatér-knappen og træk-for-at-opdatere) */
+.spin { animation: ptr-spin 0.9s linear infinite; }
+@keyframes ptr-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
+
+/* Træk ned for at opdatere (kun berøring) */
+@media (pointer: coarse) {
+  html, body { overscroll-behavior-y: none; }
+}
+.ptr-indicator {
+  position: fixed; left: 50%; top: env(safe-area-inset-top, 0px); z-index: 120;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none;
+  transition: transform 0.22s ease, opacity 0.22s ease;
+}
+.ptr-indicator.is-pulling { transition: none; }
+.ptr-bubble {
+  width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--bg-surface-solid, var(--bg-elevated)); color: var(--text-secondary);
+  border: 1px solid var(--border-subtle); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+.ptr-indicator.is-ready .ptr-bubble, .ptr-indicator.is-refreshing .ptr-bubble { color: var(--accent-teal); }
+.ptr-label {
+  font-size: 0.72rem; font-weight: 600; color: var(--text-secondary); white-space: nowrap;
+  background: color-mix(in srgb, var(--bg-canvas) 80%, transparent); padding: 1px 8px; border-radius: 999px;
+}

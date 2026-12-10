@@ -156,33 +156,267 @@ export function extractRooms(controller: Dict): RoomStatusRow[] {
   return rows.sort((a, b) => Number(b.isDriver) - Number(a.isDriver) || b.loadPercent - a.loadPercent || a.name.localeCompare(b.name, "da"));
 }
 
+/** Hvem der styrer eftervarmeventilen lige nu. */
+export type ValveController = "shelly" | "starting" | "hac1";
+
+/** Korte varmestød: ventilen skifter mellem low og high; duty = andel af tiden på high (%). */
+export interface ValvePulse {
+  low: number;
+  high: number;
+  duty: number | null;
+  periodMin: number;
+  periodS: number;
+}
+
+/** HAC1 har overtaget ventilen, selv om en Shelly er sat op (efter en fejl, en spærre eller en pause). */
+export interface ValveTakeover {
+  state: "hac1" | "cooldown" | "latched";
+  reason: string | null;
+  /** "HAC1 har overtaget: Shellyen svarer ikke". */
+  headline: string;
+  /** Hvad der sker nu (latched/cooldown), ellers null. */
+  hint: string | null;
+}
+
 /** Ventilens rigtige åbning (én decimal) og hvem der styrer den. */
 export interface ValveInfo {
+  /** Rå åbning lige nu (Shelly'ens eller HAC1-trin × 10). */
   pct: number | null;
   text: string;
   driver: string;
+  /** True når Shelly'en styrer eller er ved at tage over (controller !== "hac1"). */
   shelly: boolean;
   commanded: number | null;
+  controller: ValveController;
+  /** False for en gammel gateway uden afterheat_valve_state. */
+  known: boolean;
+  /** Det store tal: "virker som" under varmestød, ellers den rigtige åbning; null mens Shelly'en tager over. */
+  effective: number | null;
+  actual: number | null;
+  pulse: ValvePulse | null;
+  reason: string | null;
+  /** Top på zoom-skalaen (30–100 %); 100 for HAC1. */
+  zTop: number;
+  /** En Shelly er sat op til at styre ventilen (afterheat_actuator "shelly" eller en Shelly-adresse). */
+  shellyConfigured: boolean;
+  /** Sat når HAC1 styrer, selv om en Shelly er sat op: vises som en advarsel. */
+  takeover: ValveTakeover | null;
 }
 
-export function fmtValve(v: unknown): string {
+const clampPct = (v: number | null): number | null => (v === null ? null : Math.max(0, Math.min(100, v)));
+
+/** "13,4 %" (én decimal, komma). whole=true dropper ",0" (HAC1's hele trin: "20 %"). */
+export function fmtValve(v: unknown, whole = false): string {
   const n = num(v);
-  return n === null ? "—" : `${n.toLocaleString("da-DK", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
+  if (n === null) return "—";
+  const digits = whole && Math.abs(n - Math.round(n)) < 0.05 ? 0 : 1;
+  return `${n.toLocaleString("da-DK", { minimumFractionDigits: digits, maximumFractionDigits: digits })} %`;
 }
 
-export function valveInfo(controller: Dict): ValveInfo {
-  const shelly = controller.afterheat_valve_active === true;
+/** Zoom-skalaens top: mindst 30 %, altid hele 10'ere, højst 100 %. */
+export function valveZoomTop(effective: number | null, high: number | null): number {
+  const top = Math.max(effective ?? 0, high ?? 0);
+  return Math.min(100, Math.max(30, Math.ceil((top + 5) / 10) * 10));
+}
+
+export function valveInfo(controller: Dict, settings?: Dict | null): ValveInfo {
+  const rawState = controller.afterheat_valve_state;
+  const known = typeof rawState === "string";
+  let ctl: ValveController;
+  if (known) {
+    ctl = rawState === "shelly" || rawState === "starting" ? rawState : "hac1";
+    if (controller.afterheat_actuator === "hac1") ctl = "hac1";
+  } else {
+    ctl = controller.afterheat_valve_active === true ? "shelly" : "hac1";
+  }
+  const driving = ctl !== "hac1";
   let pct = num(controller.actual_afterheat_valve_percent) ?? num(controller.afterheat_valve_percent);
   if (pct === null) {
     const lvl = num(controller.actual_afterheat_level) ?? num(controller.afterheat_level);
     if (lvl !== null) pct = Math.max(0, Math.min(10, lvl)) * 10;
   }
-  if (pct !== null) pct = Math.max(0, Math.min(100, pct));
+  pct = clampPct(pct);
+
+  const eq = clampPct(num(controller.afterheat_valve_equivalent_percent));
+  const low = clampPct(num(controller.afterheat_valve_pulse_low_percent));
+  const high = clampPct(num(controller.afterheat_valve_pulse_high_percent));
+  // The gateway sends percent 0..100 (0.1 steps): 0.5 is 0.5 %, not half the time.
+  let duty = num(controller.afterheat_valve_pulse_duty);
+  if (duty !== null) duty = Math.max(0, Math.min(100, duty));
+  const periodS =
+    num(controller.afterheat_valve_pulse_period_s) ?? num(settings?.afterheat_valve_pulse_period_s) ?? 120;
+  const pulsing = ctl === "shelly" && controller.afterheat_valve_pulse_active === true && eq !== null;
+  const pulse: ValvePulse | null =
+    pulsing && low !== null && high !== null
+      ? { low, high, duty, periodMin: Math.max(1, Math.round(periodS / 60)), periodS }
+      : null;
+  const effective = ctl === "starting" ? null : pulsing ? eq : pct;
+  const reasonRaw = str(controller.afterheat_valve_reason).trim();
+  const actuator = controller.afterheat_actuator;
+  const shellyConfigured =
+    actuator === "shelly" || (actuator === undefined && str(controller.afterheat_shelly_host).trim() !== "");
+  const takeover =
+    known && shellyConfigured && ctl === "hac1" ? valveTakeoverOf(controller, rawState as string) : null;
+  const driverLabel =
+    ctl === "shelly" ? "Shelly styrer" : ctl === "starting" ? "Shelly tager over" : "HAC1 styrer";
   return {
     pct,
     text: fmtValve(pct),
-    driver: shelly ? "Pi via Shelly" : "HAC1",
-    shelly,
+    driver: known ? driverLabel : driving ? "Pi via Shelly" : "HAC1",
+    shelly: driving,
     commanded: num(controller.afterheat_valve_command),
+    controller: ctl,
+    known,
+    effective,
+    actual: pct,
+    pulse,
+    reason: driving && reasonRaw ? reasonRaw : null,
+    zTop: ctl === "hac1" ? 100 : valveZoomTop(effective, pulse?.high ?? null),
+    shellyConfigured,
+    takeover,
   };
+}
+
+const LATCH_SUFFIX = /\s*·\s*slået fra til næste gem\s*$/i;
+
+/** Hvorfor HAC1 styrer, selv om Shelly'en er sat op (kun for afterheat_valve_state hac1/cooldown/latched). */
+export function valveTakeoverOf(controller: Dict, state: string): ValveTakeover {
+  const st: ValveTakeover["state"] = state === "cooldown" || state === "latched" ? state : "hac1";
+  const whyRaw =
+    str(controller.afterheat_valve_handback_reason).trim() ||
+    str(controller.afterheat_valve_reason).replace(LATCH_SUFFIX, "").trim();
+  const why = whyRaw.replace(/[.\s]+$/, "");
+  return {
+    state: st,
+    reason: why || null,
+    headline: why ? `HAC1 har overtaget: ${why}` : "HAC1 har overtaget ventilen",
+    hint:
+      st === "latched"
+        ? "Slået fra indtil indstillingerne gemmes igen"
+        : st === "cooldown"
+          ? "Shelly'en prøver igen om lidt"
+          : null,
+  };
+}
+
+/** "27 sek." / "1,5 min" / "2 min". */
+export function fmtSeconds(sec: number | null): string {
+  if (sec === null || !Number.isFinite(sec)) return "—";
+  const s = Math.max(0, sec);
+  if (s < 90) return `${Math.round(s).toLocaleString("da-DK")} sek.`;
+  const min = Math.round((s / 60) * 10) / 10;
+  return `${min.toLocaleString("da-DK", { maximumFractionDigits: 1 })} min`;
+}
+
+const yesNo = (v: unknown): string => (v === true ? "Ja" : v === false ? "Nej" : "—");
+
+export interface ValveDetailRow {
+  label: string;
+  value: string;
+  /** Rækken viser et problem (fx "Nej" ved Shelly'en svarer). */
+  bad?: boolean;
+}
+
+/** Detaljerne om, hvad Shelly'en gør lige nu (den udvidede visning). Tom liste uden Shelly. */
+export function valveDetailRows(v: ValveInfo, controller: Dict): ValveDetailRow[] {
+  if (!v.shellyConfigured && !v.shelly) return [];
+  const rows: ValveDetailRow[] = [];
+  if (v.controller === "shelly") {
+    if (v.pulse && v.effective !== null) {
+      const p = v.pulse;
+      rows.push({ label: "Virker som", value: fmtValve(v.effective) });
+      rows.push({ label: "Varmestød", value: `skifter ${Math.round(p.low)}–${Math.round(p.high)} %` });
+      const onS = p.duty !== null ? (p.duty / 100) * p.periodS : null;
+      rows.push({
+        label: "Stødets længde",
+        value: `${onS !== null ? `${fmtSeconds(onS)} ` : ""}hver ${fmtSeconds(p.periodS)}`,
+      });
+      if (p.duty !== null) rows.push({ label: "Åben (høj) i", value: `${fmtWholePct(p.duty)} af tiden` });
+      rows.push({ label: "Lige nu", value: fmtValve(v.actual, true) });
+    } else {
+      rows.push({ label: "Åbning", value: fmtValve(v.effective) });
+    }
+    if (v.commanded !== null && v.actual !== null && Math.abs(v.commanded - v.actual) >= 0.05) {
+      rows.push({ label: "Bedt om", value: fmtValve(v.commanded) });
+    }
+  }
+  if (v.takeover) {
+    rows.push({ label: "Hvorfor", value: v.takeover.reason ?? "—" });
+    const retry = num(controller.afterheat_valve_retry_seconds);
+    if (v.takeover.state === "cooldown" && retry !== null) rows.push({ label: "Prøver igen om", value: fmtSeconds(retry) });
+  } else {
+    rows.push({ label: "Hvorfor", value: str(controller.afterheat_valve_reason, "—") });
+  }
+  rows.push({ label: "Relæet trækker", value: yesNo(controller.afterheat_valve_relay_ok), bad: controller.afterheat_valve_relay_ok === false });
+  rows.push({ label: "Shelly'en svarer", value: yesNo(controller.afterheat_shelly_online), bad: controller.afterheat_shelly_online === false });
+  const err = str(controller.afterheat_shelly_error).trim();
+  if (v.takeover && err) rows.push({ label: "Seneste fejl", value: err, bad: true });
+  return rows;
+}
+
+/** Kort linje til oversigten, fx "Varmestød 11–16 % · 27 sek. hver 2 min · Shelly'en svarer". */
+export function valveOverviewLine(v: ValveInfo, controller: Dict): string | null {
+  if (v.controller !== "shelly") return null;
+  const parts: string[] = [];
+  if (v.pulse) {
+    const p = v.pulse;
+    parts.push(`Varmestød ${Math.round(p.low)}–${Math.round(p.high)} %`);
+    if (p.duty !== null) parts.push(`${fmtSeconds((p.duty / 100) * p.periodS)} hver ${fmtSeconds(p.periodS)}`);
+  } else if (v.reason) {
+    parts.push(v.reason);
+  }
+  const online = controller.afterheat_shelly_online;
+  parts.push(online === false ? "Shelly'en svarer ikke" : online === true ? "Shelly'en svarer" : "");
+  if (controller.afterheat_valve_relay_ok === false) parts.push("relæet trækker ikke");
+  const text = parts.filter(Boolean).join(" · ");
+  return text || null;
+}
+
+/**
+ * Skal detaljerne være åbne? De åbner af sig selv, når Shelly'en begynder at styre
+ * (medmindre brugeren selv har lukket dem i denne session); ellers bevares brugerens valg.
+ */
+export function valveDetailsOpenNext(prevDrives: boolean, drives: boolean, open: boolean, userClosed: boolean): boolean {
+  if (drives && !prevDrives) return !userClosed;
+  return open;
+}
+
+/** Kort tekst til linjer som "Ventil 13,4 % · Shelly" / "Ventil ≈12,1 % · varmestød" / "Shelly tager over". */
+export function valveShortText(v: ValveInfo): string {
+  if (v.controller === "starting") return "Shelly tager over";
+  if (v.pulse && v.effective !== null) return `Ventil ≈${fmtValve(v.effective)} · varmestød`;
+  return `Ventil ${fmtValve(v.effective ?? v.pct)} · Shelly`;
+}
+
+export function valveHeadline(v: ValveInfo): string {
+  if (v.controller === "starting") return "Shelly'en overtager ventilen";
+  if (v.controller === "hac1") return `Ventilen er ${fmtValve(v.pct, true)} åben`;
+  if (v.pulse && v.effective !== null) return `Ventilen virker som ${fmtValve(v.effective)} åben`;
+  return `Ventilen er ${fmtValve(v.effective)} åben`;
+}
+
+const fmtWholePct = (n: number): string => `${Math.round(n).toLocaleString("da-DK")} %`;
+
+/** "hvert 2. minut", "hvert minut", "hvert 90. sekund". */
+export function fmtEvery(periodS: number): string {
+  const s = Math.round(periodS);
+  if (s === 60) return "hvert minut";
+  return s % 60 === 0 ? `hvert ${s / 60}. minut` : `hvert ${s}. sekund`;
+}
+
+/** Den forklarende linje under overskriften (null = ingen). HAC1 bruger sin egen forklaring. */
+export function valveSubline(v: ValveInfo): string | null {
+  if (v.controller === "starting") return "Det tager et øjeblik. Ventilen står stille imens.";
+  if (v.controller === "hac1") return null;
+  if (v.pulse && v.effective !== null) {
+    const p = v.pulse;
+    const share = p.duty !== null ? `, ca. ${fmtWholePct(p.duty)} af tiden` : "";
+    return (
+      // periodS is the whole cycle, not the length of the high pulse.
+      `Korte varmestød: den står på ${fmtWholePct(p.low)} og åbner kort til ${fmtWholePct(p.high)} ` +
+      `${fmtEvery(p.periodS)}${share}. ` +
+      `Det er helt normalt og giver samme varme som ${fmtValve(v.effective)}.`
+    );
+  }
+  return v.reason;
 }

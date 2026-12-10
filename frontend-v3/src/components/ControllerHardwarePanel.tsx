@@ -1,5 +1,6 @@
 import { Flame, Gauge, Snowflake, Wind } from "lucide-react";
-import { fmt, fmtValve, num, str, type Dict } from "../types";
+import { fmt, fmtValve, num, str, valveInfo, valveSubline, type Dict } from "../types";
+import { ValveGauge } from "./ValveGauge";
 import {
   ControllerSaveBar,
   ControllerSaveStatus,
@@ -78,6 +79,8 @@ export function ControllerHardwarePanel({
   const stepCount = numVal("fan_step_count", 4) === 6 ? 6 : 4;
   const piMode = strVal("afterheat_control_mode", "native") === "pi";
   const shellyOn = strVal("afterheat_actuator", "hac1") === "shelly";
+  const valve = valveInfo(controller, { afterheat_valve_pulse_period_s: numVal("afterheat_valve_pulse_period_s", 120) });
+  const valveDrives = valve.controller !== "hac1";
   const shellyChannel = str(controller.afterheat_shelly_channel);
   const handbackAt = num(controller.afterheat_valve_handback_at);
   const handbackWhat = str(controller.afterheat_valve_handback_reason);
@@ -117,6 +120,11 @@ export function ControllerHardwarePanel({
         }
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          {valveDrives && (
+            <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+              Bruges ikke, mens Shelly'en styrer.
+            </div>
+          )}
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <span style={{ fontSize: "0.82rem", color: "var(--text-secondary)", fontWeight: 580 }}>
               Reguleringstilstand:
@@ -233,12 +241,13 @@ export function ControllerHardwarePanel({
         subtitle="Lader Pi'en styre eftervarmeventilen helt præcist. Fejler noget, tager HAC1 over igen"
         icon={<Gauge size={18} />}
         badge={
-          <span className="chip">
-            Styres af: <strong>{shellyOn ? "Pi via Shelly" : "HAC1"}</strong>
+          <span className={valve.takeover ? "chip amber" : "chip"}>
+            Styres af: <strong>{valve.takeover ? "HAC1 har overtaget" : valve.known ? valve.driver : shellyOn ? "Pi via Shelly" : "HAC1"}</strong>
           </span>
         }
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          {(valveDrives || valve.takeover) && <ValveGauge info={valve} compact />}
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <span style={{ fontSize: "0.82rem", color: "var(--text-secondary)", fontWeight: 580 }}>Ventilen styres af:</span>
             <div className="theme-seg" role="radiogroup" aria-label="Ventilstyring" style={{ gridTemplateColumns: "repeat(2, 1fr)", minWidth: 260 }}>
@@ -296,6 +305,9 @@ export function ControllerHardwarePanel({
               <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
                 Ventilen kan ikke stå stille lige over lukkepunktet. Når der kun skal lidt varme til, åbner den i stedet helt kort og lukker igen.
               </div>
+              {valve.pulse && (
+                <div style={{ fontSize: "0.74rem", color: "var(--text-primary)", marginTop: 4 }}>{valveSubline(valve)}</div>
+              )}
             </div>
             <input type="checkbox" checked={boolVal("afterheat_valve_pulse_enabled", false)} onChange={e => setField("afterheat_valve_pulse_enabled", e.target.checked)} />
           </label>
@@ -343,7 +355,7 @@ export function ControllerHardwarePanel({
             <div className="kv-row"><span>Ventilåbning nu</span><strong className="tabular">{fmtValve(controller.afterheat_valve_percent)}</strong></div>
             <div className="kv-row"><span>Bedt om</span><strong className="tabular">{shellyOn || controller.afterheat_valve_active === true ? fmtValve(controller.afterheat_valve_command) : "—"}</strong></div>
             {controller.afterheat_valve_pulse_active === true && (
-              <div className="kv-row"><span>Svarer til fast åbning</span><strong className="tabular">{fmtValve(controller.afterheat_valve_equivalent_percent)}</strong></div>
+              <div className="kv-row"><span>Virker som</span><strong className="tabular">{fmtValve(controller.afterheat_valve_equivalent_percent)}</strong></div>
             )}
             <div className="kv-row"><span>Hvad sker der</span><strong style={{ maxWidth: "68%", textAlign: "right" }}>{str(controller.afterheat_valve_reason, "—")}</strong></div>
             <div className="kv-row"><span>Shellyen svarer</span><strong>{controller.afterheat_shelly_online === true ? "Ja" : controller.afterheat_shelly_online === false ? "Nej" : "—"}</strong></div>
