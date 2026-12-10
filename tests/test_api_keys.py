@@ -474,7 +474,9 @@ class HttpTests(unittest.TestCase):
                       {"afterheat_shelly_ble": True}, {"afterheat_shelly_ble_mac": "AA:BB:CC:DD:EE:FF"},
                       {"afterheat_shelly_relay_min_w": 0}, {"afterheat_valve_min_percent": 5},
                       {"afterheat_valve_max_percent": 50}, {"afterheat_shelly_watchdog_s": 300},
-                      {"afterheat_shelly_renew_s": 60}):
+                      {"afterheat_shelly_renew_s": 60}, {"afterheat_valve_pulse_enabled": True},
+                      {"afterheat_valve_pulse_low_percent": 12}, {"afterheat_valve_pulse_high_percent": 17},
+                      {"afterheat_valve_pulse_period_s": 90}):
             with self.subTest(patch=patch):
                 calls = len(self.runtime.calls)
                 status, body, _ = self.call("POST", "/api/controller/command", key, {"mode": "auto", **patch})

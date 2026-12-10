@@ -105,6 +105,61 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.state.valve_saves, 1)
 
 
+PULSE_KEYS = ("afterheat_valve_pulse_enabled", "afterheat_valve_pulse_low_percent",
+              "afterheat_valve_pulse_high_percent", "afterheat_valve_pulse_period_s")
+PULSE_GAP_ERROR = "Shelly: varmestødets åbning skal være mindst 2 % over den lukkede"
+
+
+class PulseSettingsTests(unittest.TestCase):
+    """Pulses at the valve's seat (1.14.0-beta.11): off by default, administrators only."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        self.state = ControllerState(self.dir / "controller.json")
+
+    def test_defaults_ship_off_and_are_admin_only(self):
+        from controller_dashboard_server import API_ADMIN_ONLY_KEYS
+        self.assertEqual([self.state.data[key] for key in PULSE_KEYS], [False, 11, 16, 120])
+        self.assertTrue(set(PULSE_KEYS) <= set(ControllerState.ADVANCED_KEYS))
+        self.assertTrue(set(PULSE_KEYS) <= ControllerState.VALVE_KEYS)
+        self.assertTrue(set(PULSE_KEYS) <= API_ADMIN_ONLY_KEYS)
+        self.assertFalse(set(PULSE_KEYS) & USER_CONFIG_KEYS)
+        for key in PULSE_KEYS:
+            self.assertIn(key, ControllerState.ADVANCED_LABELS)
+
+    def test_errors_in_plain_danish(self):
+        cases = [
+            ({"afterheat_valve_pulse_enabled": "ja"}, "afterheat_valve_pulse_enabled skal være boolean"),
+            ({"afterheat_valve_pulse_low_percent": 0}, "Shelly: lukket under varmestød (%) skal være 1..30"),
+            ({"afterheat_valve_pulse_low_percent": 11.5}, "Shelly: lukket under varmestød (%) skal være et heltal"),
+            ({"afterheat_valve_pulse_high_percent": 41}, "Shelly: åben under varmestød (%) skal være 2..40"),
+            ({"afterheat_valve_pulse_period_s": 30}, "Shelly: varmestød hvert (sekunder) skal være 60..300"),
+            ({"afterheat_valve_pulse_low_percent": 15}, PULSE_GAP_ERROR),
+            ({"afterheat_valve_pulse_low_percent": 12, "afterheat_valve_pulse_high_percent": 13}, PULSE_GAP_ERROR),
+        ]
+        for patch, text in cases:
+            with self.subTest(patch=patch), self.assertRaises(ControllerError) as caught:
+                self.state.configure(patch)
+            self.assertEqual(str(caught.exception), text)
+        self.assertEqual([self.state.data[key] for key in PULSE_KEYS], [False, 11, 16, 120])
+
+    def test_save_load_and_count_as_a_valve_save(self):
+        self.state.configure({"afterheat_valve_pulse_enabled": True, "afterheat_valve_pulse_low_percent": 12,
+                              "afterheat_valve_pulse_high_percent": 17, "afterheat_valve_pulse_period_s": 90})
+        self.assertEqual(self.state.valve_saves, 1)
+        loaded = ControllerState(self.dir / "controller.json").data
+        self.assertEqual([loaded[key] for key in PULSE_KEYS], [True, 12, 17, 90])
+
+    def test_odd_saved_values_fall_back(self):
+        path = self.dir / "edited.json"
+        path.write_text(json.dumps({"afterheat_valve_pulse_enabled": True, "afterheat_valve_pulse_low_percent": 20,
+                                    "afterheat_valve_pulse_high_percent": 21, "afterheat_valve_pulse_period_s": 9}))
+        data = ControllerState(path).data
+        self.assertEqual([data[key] for key in PULSE_KEYS], [False, 11, 16, 60])
+
+
 class EngineTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

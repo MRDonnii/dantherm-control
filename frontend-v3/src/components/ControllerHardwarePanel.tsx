@@ -16,6 +16,9 @@ const HARDWARE_NUMERIC_KEYS = new Set<string>([
   "afterheat_valve_min_percent",
   "afterheat_valve_max_percent",
   "afterheat_shelly_relay_min_w",
+  "afterheat_valve_pulse_low_percent",
+  "afterheat_valve_pulse_high_percent",
+  "afterheat_valve_pulse_period_s",
   "afterheat_hard_floor_k",
   "frost_lock_outdoor_c",
   "frost_lock_coil_c",
@@ -289,6 +292,35 @@ export function ControllerHardwarePanel({
 
           <label className="switch-row">
             <div>
+              <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Korte varmestød ved lukkepunktet</div>
+              <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                Ventilen kan ikke stå stille lige over lukkepunktet. Når der kun skal lidt varme til, åbner den i stedet helt kort og lukker igen.
+              </div>
+            </div>
+            <input type="checkbox" checked={boolVal("afterheat_valve_pulse_enabled", false)} onChange={e => setField("afterheat_valve_pulse_enabled", e.target.checked)} />
+          </label>
+          {boolVal("afterheat_valve_pulse_enabled", false) && (
+            <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
+              <div className="field">
+                <label htmlFor="tech-pulse-low">Lukket (%)</label>
+                <input id="tech-pulse-low" type="number" min={1} max={30} step={1} value={numInputVal("afterheat_valve_pulse_low_percent", 11)} onChange={e => setNumberField("afterheat_valve_pulse_low_percent", e.target.value)} />
+                <small>Lidt under det sted, hvor ventilen lukker.</small>
+              </div>
+              <div className="field">
+                <label htmlFor="tech-pulse-high">Åben under varmestød (%)</label>
+                <input id="tech-pulse-high" type="number" min={2} max={40} step={1} value={numInputVal("afterheat_valve_pulse_high_percent", 16)} onChange={e => setNumberField("afterheat_valve_pulse_high_percent", e.target.value)} />
+                <small>Sikkert over det sted, hvor ventilen åbner. Mindst 2 % over lukket.</small>
+              </div>
+              <div className="field">
+                <label htmlFor="tech-pulse-period">Varmestød hvert (sek.)</label>
+                <input id="tech-pulse-period" type="number" min={60} max={300} step={1} value={numInputVal("afterheat_valve_pulse_period_s", 120)} onChange={e => setNumberField("afterheat_valve_pulse_period_s", e.target.value)} />
+                <small>60 til 300 sekunder.</small>
+              </div>
+            </div>
+          )}
+
+          <label className="switch-row">
+            <div>
               <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Bluetooth som reserve</div>
               <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
                 Bruger Bluetooth, hvis WiFi ikke svarer. Kræver Shellyens Bluetooth-adresse.
@@ -310,6 +342,9 @@ export function ControllerHardwarePanel({
           <div className="kv-list">
             <div className="kv-row"><span>Ventilåbning nu</span><strong className="tabular">{fmtValve(controller.afterheat_valve_percent)}</strong></div>
             <div className="kv-row"><span>Bedt om</span><strong className="tabular">{shellyOn || controller.afterheat_valve_active === true ? fmtValve(controller.afterheat_valve_command) : "—"}</strong></div>
+            {controller.afterheat_valve_pulse_active === true && (
+              <div className="kv-row"><span>Svarer til fast åbning</span><strong className="tabular">{fmtValve(controller.afterheat_valve_equivalent_percent)}</strong></div>
+            )}
             <div className="kv-row"><span>Hvad sker der</span><strong style={{ maxWidth: "68%", textAlign: "right" }}>{str(controller.afterheat_valve_reason, "—")}</strong></div>
             <div className="kv-row"><span>Shellyen svarer</span><strong>{controller.afterheat_shelly_online === true ? "Ja" : controller.afterheat_shelly_online === false ? "Nej" : "—"}</strong></div>
             <div className="kv-row"><span>Forbindelse</span><strong>{shellyChannel === "wifi" ? "WiFi" : shellyChannel === "bluetooth" ? "Bluetooth" : "—"}</strong></div>

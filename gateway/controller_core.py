@@ -850,7 +850,7 @@ class ControllerState:
                  "afterheat_room_weighted", "night_cool_enabled", "fireplace_cold_guard_enabled",
                  "top_level_limit_enabled", "dry_release_steps_enabled", "vacation_afterheat_enabled",
                  "cooling_afterheat_hold_enabled", "dry_dynamic_enabled",
-                 "dry_co2_soft_enabled", "afterheat_shelly_ble")
+                 "dry_co2_soft_enabled", "afterheat_shelly_ble", "afterheat_valve_pulse_enabled")
     TIME_KEYS = (("night_cool_start", "Natkøling start", "23:00"), ("night_cool_end", "Natkøling slut", "07:00"))
 
     def _sanitize_advanced(self) -> None:
@@ -949,6 +949,10 @@ class ControllerState:
         if float(d["afterheat_valve_max_percent"]) < float(d["afterheat_valve_min_percent"]) + 5:
             d["afterheat_valve_min_percent"] = self.DEFAULTS["afterheat_valve_min_percent"]
             d["afterheat_valve_max_percent"] = self.DEFAULTS["afterheat_valve_max_percent"]
+        if int(d["afterheat_valve_pulse_high_percent"]) < int(d["afterheat_valve_pulse_low_percent"]) + 2:
+            d["afterheat_valve_pulse_enabled"] = False
+            d["afterheat_valve_pulse_low_percent"] = self.DEFAULTS["afterheat_valve_pulse_low_percent"]
+            d["afterheat_valve_pulse_high_percent"] = self.DEFAULTS["afterheat_valve_pulse_high_percent"]
 
     ADVANCED_FLOATS = (
         ("house_area_m2", 20.0, 1000.0), ("ceiling_height_m", 1.8, 6.0),
@@ -996,6 +1000,8 @@ class ControllerState:
         ("afterheat_pi_min_dwell_ticks", *PI_MIN_DWELL_TICKS_RANGE),
         ("night_cool_level", 1, None),
         ("afterheat_shelly_watchdog_s", 30, 300), ("afterheat_shelly_renew_s", 5, 60),
+        ("afterheat_valve_pulse_low_percent", 1, 30), ("afterheat_valve_pulse_high_percent", 2, 40),
+        ("afterheat_valve_pulse_period_s", 60, 300),
     )
 
     @staticmethod
@@ -1604,6 +1610,8 @@ class ControllerState:
         "afterheat_actuator", "afterheat_shelly_host", "afterheat_shelly_watchdog_s", "afterheat_shelly_renew_s",
         "afterheat_valve_min_percent", "afterheat_valve_max_percent", "afterheat_shelly_relay_min_w",
         "afterheat_shelly_ble", "afterheat_shelly_ble_mac",
+        "afterheat_valve_pulse_enabled", "afterheat_valve_pulse_low_percent", "afterheat_valve_pulse_high_percent",
+        "afterheat_valve_pulse_period_s",
         "afterheat_room_integral_minutes", "afterheat_room_max_step", "afterheat_room_weighted",
         "afterheat_room_band_k", "afterheat_room_offset_k",
         "night_cool_enabled", "top_level_limit_enabled", "night_cool_start", "night_cool_end", "night_cool_forecast_c", "night_cool_today_c",
@@ -1662,6 +1670,10 @@ class ControllerState:
         "afterheat_valve_min_percent": "Shelly: mindste åbning (%)",
         "afterheat_valve_max_percent": "Shelly: største åbning (%)",
         "afterheat_shelly_relay_min_w": "Shelly: relæet trækker mindst (W)",
+        "afterheat_valve_pulse_enabled": "Shelly: korte varmestød ved lukkepunktet",
+        "afterheat_valve_pulse_low_percent": "Shelly: lukket under varmestød (%)",
+        "afterheat_valve_pulse_high_percent": "Shelly: åben under varmestød (%)",
+        "afterheat_valve_pulse_period_s": "Shelly: varmestød hvert (sekunder)",
     }
     # The valve settings: saving any of them also lifts a "Slået fra til næste gem" (afterheat_valve).
     VALVE_KEYS = frozenset(VALVE_SETTING_DEFAULTS)
@@ -1749,6 +1761,8 @@ class ControllerState:
             raise ControllerError("Shelly: \"Forny hvert\" må højst være en tredjedel af sikkerhedstiden")
         if float(d["afterheat_valve_max_percent"]) < float(d["afterheat_valve_min_percent"]) + 5:
             raise ControllerError("Shelly: største åbning skal være mindst 5 % over mindste åbning")
+        if int(d["afterheat_valve_pulse_high_percent"]) < int(d["afterheat_valve_pulse_low_percent"]) + 2:
+            raise ControllerError("Shelly: varmestødets åbning skal være mindst 2 % over den lukkede")
         if d["afterheat_shelly_ble"] is True and not d["afterheat_shelly_ble_mac"]:
             raise ControllerError("Bluetooth-reserven kræver Shellyens Bluetooth-adresse")
 
@@ -3295,6 +3309,8 @@ class ControllerEngine:
             # The Shelly drives: its opening against the limits it may use (the frost minimum included).
             percent, low, high = (valve.get(key) for key in (
                 "afterheat_valve_percent", "afterheat_valve_low_percent", "afterheat_valve_high_percent"))
+            if valve.get("afterheat_valve_pulse_active") is True:
+                percent = valve.get("afterheat_valve_equivalent_percent")  # pulses: judge the equivalent opening
             if not all(_is_number(value) for value in (percent, low, high)):
                 return None
             if float(percent) >= float(high) - 0.5 and float(error) < -SATURATION_MARGIN_K:

@@ -147,6 +147,10 @@ These settings are changed in the WebUI (technician/administrator) or with an `a
 | `afterheat_shelly_relay_min_w` | `0.8` | 0..20 W; relay coil power below this means the relay did not pull (0 = no check) |
 | `afterheat_shelly_ble` | `false` | Bluetooth as reserve when WiFi fails (needs a MAC) |
 | `afterheat_shelly_ble_mac` | `""` | `"AA:BB:CC:DD:EE:FF"` |
+| `afterheat_valve_pulse_enabled` | `false` | Short pulses at the valve's seat: between `low` and `high` the valve gets `high` for a share of each period and `low` the rest, instead of a small steady opening it cannot hold |
+| `afterheat_valve_pulse_low_percent` | `11` | 1..30 whole %; surely closed (a little under the closing point) |
+| `afterheat_valve_pulse_high_percent` | `16` | 2..40 whole %, at least low + 2; surely open (about 1.5 % over the opening point) |
+| `afterheat_valve_pulse_period_s` | `120` | 60..300 s |
 
 ```json
 {"afterheat_actuator":"shelly","afterheat_shelly_host":"192.168.1.50"}
@@ -175,6 +179,12 @@ State fields in `GET /api/controller/state`:
 | `afterheat_shelly_power_w` / `afterheat_shelly_temperature` | Relay coil power (W) and the Shelly's temperature (°C) |
 | `afterheat_shelly_channel` | `"wifi"`, `"bluetooth"` or `null`: the channel of the last good call |
 | `afterheat_shelly_ble_state` | Plain Danish state of the Bluetooth reserve |
+| `afterheat_valve_pulse_active` | `true` while the valve pulses at its seat; `null` while HAC1 drives |
+| `afterheat_valve_pulse_duty` | The share of this period at `high` (0-100 %) while pulsing, else `null` |
+| `afterheat_valve_pulse_low_percent` / `afterheat_valve_pulse_high_percent` | The pulse levels in force (`low` after any lowering); `null` with pulses off |
+| `afterheat_valve_pulse_low_lowered` | 0-3: how many % `low` lowered itself because the air stayed warm there (the valve did not close); `null` with pulses off |
+| `afterheat_valve_equivalent_percent` | The control law's continuous opening (%) while the Shelly drives; while pulsing the steady opening the pulses stand for |
+| `afterheat_valve_air_glitches` | Short downward dips of the air sensor held by the dip filter since the takeover; `null` with pulses off |
 | `afterheat_shelly_resolution` | The opening's step on the Shelly (%): `0.1` (firmware 1.x), or `1` once the Shelly has refused decimals (firmware 2.x takes whole percent only; the valve then moves in whole percent, a new one only when the wish is 0.65 % away); `null` without a Shelly address |
 
 ## Master rule

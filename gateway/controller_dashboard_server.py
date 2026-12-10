@@ -49,6 +49,8 @@ API_ADMIN_ONLY_KEYS = frozenset({
     "afterheat_actuator", "afterheat_shelly_host", "afterheat_shelly_ble", "afterheat_shelly_ble_mac",
     "afterheat_shelly_watchdog_s", "afterheat_shelly_renew_s", "afterheat_shelly_relay_min_w",
     "afterheat_valve_min_percent", "afterheat_valve_max_percent",
+    "afterheat_valve_pulse_enabled", "afterheat_valve_pulse_low_percent", "afterheat_valve_pulse_high_percent",
+    "afterheat_valve_pulse_period_s",
 })
 
 # Sign-in from Kontrolrum is an extra. If the module cannot be loaded the WebUI
@@ -224,6 +226,10 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         "afterheat_valve_high_percent", "afterheat_valve_reason", "afterheat_valve_handback_reason",
         "afterheat_valve_handback_at", "afterheat_valve_retry_seconds", "afterheat_valve_shadow_setpoint",
         "afterheat_valve_start_source",
+        # Pulses at the seat (1.14.0-beta.11).
+        "afterheat_valve_pulse_active", "afterheat_valve_pulse_duty", "afterheat_valve_pulse_low_percent",
+        "afterheat_valve_pulse_high_percent", "afterheat_valve_pulse_low_lowered",
+        "afterheat_valve_equivalent_percent", "afterheat_valve_air_glitches",
         "afterheat_valve_relay_ok", "afterheat_shelly_online", "afterheat_shelly_output",
         "afterheat_shelly_brightness", "afterheat_shelly_temperature", "afterheat_shelly_power_w",
         "afterheat_shelly_error", "afterheat_shelly_last_ok_seconds", "afterheat_shelly_channel",

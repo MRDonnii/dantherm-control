@@ -1,4 +1,4 @@
-"""The afterheat valve driven steplessly by the Pi through a Shelly 0-10 V dimmer (1.14.0-beta.8, beta.10).
+"""The afterheat valve driven steplessly by the Pi through a Shelly 0-10 V dimmer (1.14.0-beta.8 .. beta.11).
 
 A changeover relay on the Shelly's switched output decides who drives the valve: Shelly off,
 HAC1's own 0-10 V; Shelly on, the Shelly's. This module is pure logic (no I/O):
@@ -10,6 +10,11 @@ HAC1's own 0-10 V; Shelly on, the Shelly's. This module is pure logic (no I/O):
   With a Shelly firmware that takes whole percent only (the driver reports ``resolution`` 1) the
   output is whole percent, rounded half up, with 0.65 % hysteresis (1.14.0-beta.10): the output in
   force is then exactly what the Shelly has, so the predictor sees the real opening.
+  Optionally (``pulse``, 1.14.0-beta.11, off by default) the valve pulses at its seat: between a
+  surely closed and a surely open whole percent, for the share of each period that gives the PI's
+  continuous opening (the valve sticks at its seat and has play, so a steady small opening cannot
+  be held). A dip filter holds the air sensor's short downward glitches, and `low` lowers itself
+  when the valve did not close there.
 * ``ValveSupervisor``: when the Shelly may drive and when it hands back to HAC1 (the table in
   the design: settings, Køl, master, stale values, frost, a Shelly that does not answer or obey,
   a relay that does not pull, a fault in the law). It also keeps HAC1's setpoint next to the
@@ -65,6 +70,23 @@ AIR_MAX_C = 30.0              # ... and from here close every update
 AIR_TARGET_MAX_C = 28.0       # the law never aims higher than this
 CEILING_STEP_PERCENT = 1.0
 
+# ------------------------------------------------- pulses at the seat (1.14.0-beta.11)
+# The valve sticks at its seat and has about 2 % play: a steady opening just above the seat cannot be
+# held (live 2026-12-09: a 10-14 min cycle, air 20.5-23.5 °C), and whole percent (firmware 2.x) is far
+# too coarse for it anyway. In the zone between `low` (surely closed) and `high` (surely open) the PI's
+# continuous opening u becomes short pulses: `high` for (u - low) / (high - low) of each period, `low`
+# the rest. The coil's lags smooth the pulses to a ripple of about +-0.3 K.
+PULSE_MIN_ON_S = 5.0          # a shorter pulse is carried to the next period
+PULSE_MIN_OFF_S = 10.0        # a shorter pause becomes continuous `high`
+GLITCH_DROP_K = 0.3           # a fall larger than this in one look ...
+GLITCH_HOLD_S = 15.0          # ... is held at the last good air this long (rises pass at once)
+PULSE_LOW_CHECK_S = 600.0     # at `low` this long with the air clearly warm: the valve did not close
+PULSE_LOW_WARM_K = 0.5        # warm = smoothed air > r + this ...
+PULSE_LOW_OVER_BEFORE_K = 2.5  # ... and > air before the coil + this (more than the leak alone)
+PULSE_LOW_MAX_DROP = 3        # lower `low` by 1 % at a time, at most this much below the setting
+PULSE_LOW_NOTE_S = 600.0      # the "lowered" reason is shown at most this long
+PULSE_DEFAULTS = {"low": 11, "high": 16, "period_s": 120}
+
 # ------------------------------------------------------------ the takeover
 # HAC1's level alone is a poor start: while it drives it saw-tooths between whole levels (12 % shows
 # as 0, 10 or 20), and while it cannot see its own effect it drifts (live 2026-12-09: level 4, so the
@@ -104,7 +126,13 @@ SETTING_DEFAULTS = {
     "afterheat_shelly_relay_min_w": 0.8,
     "afterheat_shelly_ble": False,
     "afterheat_shelly_ble_mac": "",
+    "afterheat_valve_pulse_enabled": False,
+    "afterheat_valve_pulse_low_percent": PULSE_DEFAULTS["low"],
+    "afterheat_valve_pulse_high_percent": PULSE_DEFAULTS["high"],
+    "afterheat_valve_pulse_period_s": PULSE_DEFAULTS["period_s"],
 }
+PULSE_KEYS = ("afterheat_valve_pulse_enabled", "afterheat_valve_pulse_low_percent",
+              "afterheat_valve_pulse_high_percent", "afterheat_valve_pulse_period_s")
 SETTING_KEYS = tuple(SETTING_DEFAULTS)
 
 ERROR_WORDS = {"overtemp": "for varm", "overpower": "for høj effekt", "overvoltage": "for høj spænding",
@@ -127,6 +155,14 @@ class ValveSettings:
     ble: bool = False
     ble_mac: str = ""
     coil_c: float = 8.0
+    pulse: bool = False
+    pulse_low: int = PULSE_DEFAULTS["low"]
+    pulse_high: int = PULSE_DEFAULTS["high"]
+    pulse_period_s: int = PULSE_DEFAULTS["period_s"]
+
+    @property
+    def pulse_key(self) -> tuple[bool, int, int, int]:
+        return self.pulse, self.pulse_low, self.pulse_high, self.pulse_period_s
 
     @classmethod
     def from_config(cls, data: dict) -> "ValveSettings":
@@ -143,6 +179,10 @@ class ValveSettings:
         high = clamp(number("afterheat_valve_max_percent", 100.0), 20.0, 100.0)
         if high < low + 5:
             low, high = 1.0, 100.0
+        pulse_low = int(clamp(round(number("afterheat_valve_pulse_low_percent", PULSE_DEFAULTS["low"])), 1, 30))
+        pulse_high = int(clamp(round(number("afterheat_valve_pulse_high_percent", PULSE_DEFAULTS["high"])), 2, 40))
+        period = int(clamp(round(number("afterheat_valve_pulse_period_s", PULSE_DEFAULTS["period_s"])), 60, 300))
+        pulse = data.get("afterheat_valve_pulse_enabled") is True and pulse_high >= pulse_low + 2
         return cls(
             actuator=actuator if actuator in ACTUATORS else ACTUATOR_DEFAULT,
             host=host.strip() if isinstance(host, str) else "",
@@ -152,7 +192,8 @@ class ValveSettings:
             relay_min_w=clamp(number("afterheat_shelly_relay_min_w", 0.8), 0.0, 20.0),
             ble=data.get("afterheat_shelly_ble") is True and isinstance(mac, str) and bool(mac),
             ble_mac=mac if isinstance(mac, str) else "",
-            coil_c=number("frost_lock_coil_c", 8.0))
+            coil_c=number("frost_lock_coil_c", 8.0),
+            pulse=pulse, pulse_low=pulse_low, pulse_high=pulse_high, pulse_period_s=period)
 
 
 # ------------------------------------------------------------------ helpers
@@ -262,6 +303,10 @@ class ValveLaw:
     def __init__(self, learn: bool = False, model: CoilModel | None = None) -> None:
         self.learn = learn
         self.model = model if model is not None else CoilModel()
+        # How far the pulse's `low` was lowered because the valve did not close there (kept over a
+        # reset; cleared by forget_pulse_low when the pulse settings change).
+        self.pulse_low_drop = 0
+        self.low_note: tuple[float, str, str] | None = None  # (since, override, text) of the last lowering
         self.reset()
 
     def reset(self) -> None:
@@ -277,6 +322,21 @@ class ValveLaw:
         self.kp: float | None = None
         self.limits = (OUTPUT_MIN_PERCENT, 100.0)
         self.start_source: str | None = None  # where this run started (START_SOURCES)
+        self.goal: float | None = None       # the air target of the last update (°C) ...
+        self.r: float | None = None          # ... and what the law aims at (goal + warm bias)
+        # Pulses at the seat (``pulse=True``).
+        self.pulsing = False
+        self.p_start: float | None = None    # start of the current period
+        self.p_on = 0.0                      # on-time of the current period (s)
+        self.p_acc = 0.0                     # sigma-delta carry (s)
+        self.p_duty = 0.0                    # the duty of the current period (0..1)
+        self.b_law: float | None = None      # the PI's own output on its grid
+        self.y_good: float | None = None     # the dip filter: the last air it accepted ...
+        self.dip_since: float | None = None  # ... and since when a dip is held
+        self.low_since: float | None = None  # at `low` with the air clearly warm since
+        self.glitches = 0                    # dips held since the takeover
+        self.pulse_low_eff: float | None = None
+        self.pulse_high: float | None = None
         self.result: dict[str, object] = {"output_percent": None, "wanted_percent": None, "override": "none",
                                           "why": ""}
 
@@ -310,13 +370,157 @@ class ValveLaw:
                min_percent: float = OUTPUT_MIN_PERCENT, max_percent: float = 100.0, coil_warm: bool = False,
                frost_guard: bool = False, no_raise: bool = False, model: CoilModel | None = None,
                trend: float | None = None, hac1_mean: float | None = None,
-               step: float = OUTPUT_STEP) -> dict[str, object]:
+               step: float = OUTPUT_STEP, pulse: bool = False, pulse_low: float = PULSE_DEFAULTS["low"],
+               pulse_high: float = PULSE_DEFAULTS["high"],
+               pulse_period_s: float = PULSE_DEFAULTS["period_s"]) -> dict[str, object]:
         """One look at the coil; ``output`` is the opening in force (%). The result holds the one to send.
 
         ``hac1_mean`` (the first update only): HAC1's mean opening while it drove the valve lately, a
         better start than its level now when the model is not trusted (see ``_start_opening``).
         ``step``: the Shelly's resolution, OUTPUT_STEP (0.1 %) or WHOLE_STEP (whole percent only).
+        ``pulse``: pulses at the seat between ``pulse_low`` and ``pulse_high`` (whole %) every
+        ``pulse_period_s`` (``_pulsed``); False is the law exactly as before.
         """
+        args = dict(now=now, air=air, output=output, target=target, fan=fan, water=water, air_in=air_in,
+                    frost_lock=frost_lock, frost_floor=frost_floor, gain=gain, integral_minutes=integral_minutes,
+                    warm_bias_k=warm_bias_k, soft_floor_k=soft_floor_k, hard_floor_k=hard_floor_k,
+                    min_percent=min_percent, max_percent=max_percent, coil_warm=coil_warm,
+                    frost_guard=frost_guard, no_raise=no_raise, model=model, trend=trend, hac1_mean=hac1_mean,
+                    step=step)
+        if not pulse:
+            if self.pulsing:
+                self._pulse_stop()
+            self.pulse_low_eff = self.pulse_high = None
+            return self._law(**args)
+        return self._pulsed(args, float(pulse_low), float(pulse_high), float(pulse_period_s))
+
+    # ------------------------------------------------------ pulses at the seat
+    def forget_pulse_low(self) -> None:
+        """Forget that `low` was lowered (the owner changed the pulse settings)."""
+        self.pulse_low_drop = 0
+        self.low_since = None
+        self.low_note = None
+
+    def _pulse_stop(self) -> None:
+        self.pulsing = False
+        self.p_start = None
+        self.p_acc = 0.0
+        self.p_on = 0.0
+
+    def _dip_filter(self, now: float, y: float, frost_lock: bool) -> float:
+        """A fall of more than GLITCH_DROP_K in one look is held at the last good air for up to
+        GLITCH_HOLD_S (the T2AH's short downward glitches); rises pass at once. Off under the frost lock."""
+        if (not frost_lock and self.y_good is not None and y < self.y_good - GLITCH_DROP_K):
+            if self.dip_since is None:
+                self.dip_since = now
+                self.glitches += 1
+            if now - self.dip_since < GLITCH_HOLD_S:
+                return self.y_good
+        self.dip_since = None
+        self.y_good = y
+        return y
+
+    def _pulsed(self, args: dict, low: float, high: float, period: float) -> dict[str, object]:
+        """The law with pulses at the seat (1.14.0-beta.11): the PI runs as always on the continuous
+        opening u; while u is between `low` and `high` and nothing else rules (frost, the ceiling, the
+        summer lock, a minimum above `low`) the valve gets `high` for the duty (u - low) / (high - low)
+        of each period and `low` the rest."""
+        now = float(args["now"])
+        y = float(args["air"])
+        if math.isfinite(y):
+            y = args["air"] = self._dip_filter(now, y, bool(args["frost_lock"]))
+        low_eff = max(OUTPUT_MIN_PERCENT, low - self.pulse_low_drop)
+        self.pulse_low_eff, self.pulse_high = low_eff, high
+        min_percent = float(args["min_percent"])
+        cold_coil = bool(args["frost_lock"]) and not args["coil_warm"]
+        u_lo_raw = max(clamp(min_percent, OUTPUT_MIN_PERCENT, 30.0), FROST_MIN_PERCENT if cold_coil else 0.0,
+                       FROST_GUARD_PERCENT if args["frost_guard"] else 0.0)
+        # Below `low` the valve is closed anyway: the floor keeps the PI out of that dead band. Not
+        # under the summer lock or the air ceiling: those may close the valve further than `low`
+        # (and must never open it, as a floor above the opening in force would).
+        if not args["no_raise"] and not (math.isfinite(y) and y >= AIR_STEER_DOWN_C):
+            args["min_percent"] = max(min_percent, low_eff)
+        # The PI sees its own state: the continuous opening and its own output, not the pulses.
+        if self.started:
+            if self.pulsing and self.u is not None:
+                args["output"] = self.u
+            if self.b_law is not None:
+                self.b = self.b_law
+        result = dict(self._law(**args))
+        self.b_law = self.b
+        override = result.get("override")
+        zone = (self.started and self.u is not None and override in ("none", "low", "cold")
+                and not args["no_raise"] and y < AIR_STEER_DOWN_C
+                and u_lo_raw <= low_eff + 1e-9 and high <= clamp(float(args["max_percent"]), 20.0, 100.0) + 1e-9
+                and self.u < high and (self.pulsing or self.u > low_eff + 1e-6))
+        if not zone:
+            self._pulse_stop()
+            result.update(pulse_active=False, pulse_duty=None)
+        else:
+            if not self.pulsing or self.p_start is None or now - self.p_start >= period - 1e-9:
+                self.p_start = now if not self.pulsing or self.p_start is None else self.p_start + period
+                if now - self.p_start >= period:  # a gap: start the clock afresh
+                    self.p_start = now
+                self.p_duty = clamp((self.u - low_eff) / (high - low_eff), 0.0, 1.0)
+                self.p_acc = min(self.p_acc + self.p_duty * period, period)
+                on = self.p_acc if self.p_acc >= PULSE_MIN_ON_S else 0.0
+                if on > 0 and period - on < PULSE_MIN_OFF_S:
+                    on = period
+                self.p_on = on
+                self.p_acc = max(-period, self.p_acc - on)
+            self.pulsing = True
+            out = high if now - self.p_start < self.p_on else low_eff
+            self.b = out
+            where = f"luft {danish(y)} °C, mål {danish(self.goal)} °C"
+            every = (f"hvert {period / 60:g}. minut" if period % 60 == 0 and period > 60 else
+                     "hvert minut" if period == 60 else f"hvert {period:.0f}. sekund")
+            why = (f"Korte varmestød: {high:g} % i {self.p_on:.0f} sek. {every} · {where}" if self.p_on > 0
+                   else f"Holder ventilen lukket ({low_eff:g} %) · {where}")
+            result.update(output_percent=out, override="pulse", why=why, pulse_active=True,
+                          pulse_duty=round(100.0 * self.p_duty, 1))
+        self._check_low(now, float(result["output_percent"]), low, low_eff, args["air_in"], str(result["override"]),
+                        result)
+        result.update(pulse_low_percent=self.pulse_low_eff, pulse_high_percent=high,
+                      pulse_low_lowered=self.pulse_low_drop, continuous_percent=(
+                          round(self.u, 2) if self.u is not None else result.get("continuous_percent")))
+        return result
+
+    def _check_low(self, now: float, sent: float, low: float, low_eff: float, air_in: object, override: str,
+                   result: dict) -> None:
+        """The valve sits at `low` for PULSE_LOW_CHECK_S and the air stays clearly warm (more than the
+        leak can give): the valve does not close there, so `low` goes 1 % down (at most PULSE_LOW_MAX_DROP)."""
+        before = num(air_in)
+        at_low = self.started and abs(sent - low_eff) < 1e-6
+        warm = (before is not None and self.y_f is not None and self.r is not None
+                and self.y_f > self.r + PULSE_LOW_WARM_K and self.y_f > before + PULSE_LOW_OVER_BEFORE_K)
+        if at_low and warm:
+            if self.low_since is None:
+                self.low_since = now
+            elif now - self.low_since >= PULSE_LOW_CHECK_S - 1e-9 and self.pulse_low_drop < PULSE_LOW_MAX_DROP:
+                self.pulse_low_drop += 1
+                self.low_since = now
+                new = max(OUTPUT_MIN_PERCENT, low - self.pulse_low_drop)
+                text = f"Ventilen lukkede ikke helt ved {low_eff:g} %: lukker nu ved {new:g} %"
+                self.low_note = (now, override, text)
+                self.pulse_low_eff = new
+                LOG.warning("Afterheat valve: the air stays warm at %.0f %%; the pulses now close at %.0f %%",
+                            low_eff, new)
+        else:
+            self.low_since = None
+        if self.low_note is not None:
+            since, seen, text = self.low_note
+            if seen != override or now - since > PULSE_LOW_NOTE_S:
+                self.low_note = None
+            else:
+                result["why"] = text
+
+    def _law(self, *, now: float, air: float, output: float | None, target: float, fan: float | None,
+             water: float | None, air_in: float | None, frost_lock: bool, frost_floor: float, gain: float,
+             integral_minutes: float, warm_bias_k: float, soft_floor_k: float, hard_floor_k: float,
+             min_percent: float, max_percent: float, coil_warm: bool, frost_guard: bool, no_raise: bool,
+             model: CoilModel | None, trend: float | None, hac1_mean: float | None,
+             step: float) -> dict[str, object]:
+        """The PI law (unchanged by the pulses): see ``update``."""
         del trend  # same keywords as DirectValveController.update
         model = model if model is not None else self.model
         y = float(air)
@@ -338,6 +542,7 @@ class ValveLaw:
             goal = max(goal, math.ceil(float(frost_floor)) + FROST_TARGET_MARGIN_K)
         goal = min(goal, AIR_TARGET_MAX_C)
         r = goal + clamp(float(warm_bias_k), 0.0, 1.0)
+        self.goal, self.r = goal, r
         u_lo = max(clamp(float(min_percent), OUTPUT_MIN_PERCENT, 30.0),
                    FROST_MIN_PERCENT if cold_coil else 0.0, FROST_GUARD_PERCENT if frost_guard else 0.0)
         u_hi = max(u_lo, clamp(float(max_percent), 20.0, 100.0))
@@ -546,6 +751,7 @@ class ValveSupervisor:
         self.watchdog_s = SETTING_DEFAULTS["afterheat_shelly_watchdog_s"]
         self.renew_s = SETTING_DEFAULTS["afterheat_shelly_renew_s"]
         self.settings = ValveSettings()
+        self.pulse_key: tuple[bool, int, int, int] | None = None  # the pulse settings last seen
         # (wall time, old state, new state, reason) for the change log; drained by the runtime.
         self.events: list[tuple[float, str, str, str]] = []
         self.last_result: dict[str, object] = {}
@@ -700,6 +906,9 @@ class ValveSupervisor:
         wall = inp.now
         link = dict(link or {})
         s = self.settings = ValveSettings.from_config(cfg)
+        if self.pulse_key is not None and s.pulse_key != self.pulse_key:
+            self.law.forget_pulse_low()  # new pulse settings: start again from the owner's `low`
+        self.pulse_key = s.pulse_key
         tolerance = tolerance or {}
         self._note_hac1(inp, link, clock)  # who drove since the last look (before any change of state)
         if self.saves_seen is None:
@@ -751,7 +960,10 @@ class ValveSupervisor:
             self.command = float(result["output_percent"])
             min_level = AfterheatPilot.frost_min_level(inp)
             level = int(inp.level) if AfterheatPilot._fresh(inp.level, inp.level_age) else None
-            self.shadow = shadow_setpoint(level, self.command, raw, float(inp.target), inp.frost_lock,
+            # HAC1 is kept next to the equivalent opening, not the pulses.
+            opening = self.equivalent_percent() if self.law.pulsing else None
+            self.shadow = shadow_setpoint(level, self.command if opening is None else opening, raw,
+                                          float(inp.target), inp.frost_lock,
                                           float(inp.frost_floor), min_level, self.shadow)
             self.reason = str(result.get("why") or "Pi'en styrer ventilen")
         else:
@@ -779,7 +991,8 @@ class ValveSupervisor:
             hard_floor_k=float(tolerance.get("hard_floor_k", HARD_FLOOR_DEFAULT_K)),
             min_percent=s.min_percent, max_percent=s.max_percent, coil_warm=coil_warm,
             frost_guard=frost is not None and frost <= s.coil_c + FROST_GUARD_K, no_raise=no_raise, model=model,
-            hac1_mean=self.start_mean if starting else None, step=step)
+            hac1_mean=self.start_mean if starting else None, step=step, pulse=s.pulse, pulse_low=s.pulse_low,
+            pulse_high=s.pulse_high, pulse_period_s=s.pulse_period_s)
         output = num(result.get("output_percent"))
         if output is None or not OUTPUT_MIN_PERCENT <= output <= 100.0:
             raise ValueError(f"ugyldig åbning {result.get('output_percent')!r}")
@@ -805,8 +1018,16 @@ class ValveSupervisor:
             return None
         return max(0, int(math.ceil(max(until) - clock)))
 
+    def equivalent_percent(self) -> float | None:
+        """The law's continuous opening u (%), one decimal, while the Shelly drives."""
+        return round(float(self.law.u), 1) if self.driving and self.law.u is not None else None
+
     def model_percent(self, link: dict | None) -> float | None:
-        """The opening to teach the coil model while the Shelly drives it (None: HAC1's level)."""
+        """The opening to teach the coil model while the Shelly drives it (None: HAC1's level). While
+        the valve pulses at its seat this is the equivalent opening u, as the law's predictor sees it
+        (at both ends u is the real opening: `low` closed, `high` all the time)."""
+        if self.driving and self.law.pulsing and self.law.u is not None:
+            return self.equivalent_percent()
         return shelly_percent(dict(link or {}), self.driving, self.command)
 
     def _status(self, link: dict, inp: PilotInputs | None, clock: float | None) -> dict[str, object]:
@@ -817,6 +1038,8 @@ class ValveSupervisor:
         limits = result.get("limits") if isinstance(result.get("limits"), tuple) else (None, None)
         has_host = bool(link.get("host"))
         last_ok = num(link.get("last_ok_age"))
+        pulse = self.driving and s.pulse
+        duty = num(result.get("pulse_duty")) if pulse else None
         return {
             "afterheat_actuator": s.actuator,
             "afterheat_valve_state": self.state,
@@ -834,6 +1057,15 @@ class ValveSupervisor:
             "afterheat_valve_shadow_setpoint": self.shadow if self.driving else None,
             # Where this takeover started: "model", "hac1_avg" or "hac1_level" (START_SOURCES).
             "afterheat_valve_start_source": self.law.start_source if self.driving else None,
+            # Pulses at the seat (1.14.0-beta.11): on/off, the duty (%) of this period, the levels in
+            # force (`low` after any lowering), how often `low` was lowered, the equivalent opening u.
+            "afterheat_valve_pulse_active": (result.get("pulse_active") is True) if self.driving else None,
+            "afterheat_valve_pulse_duty": duty if pulse and result.get("pulse_active") is True else None,
+            "afterheat_valve_pulse_low_percent": (num(result.get("pulse_low_percent")) if pulse else None),
+            "afterheat_valve_pulse_high_percent": (num(result.get("pulse_high_percent")) if pulse else None),
+            "afterheat_valve_pulse_low_lowered": self.law.pulse_low_drop if pulse else None,
+            "afterheat_valve_equivalent_percent": self.equivalent_percent(),
+            "afterheat_valve_air_glitches": self.law.glitches if pulse else None,
             "afterheat_valve_relay_ok": link.get("relay_ok") if has_host else None,
             "afterheat_shelly_online": link.get("online") if has_host else None,
             "afterheat_shelly_output": link.get("output") if has_host else None,
@@ -856,6 +1088,7 @@ class ValveSupervisor:
         return events
 
 
-__all__ = ["ACTUATORS", "ACTUATOR_DEFAULT", "SETTING_DEFAULTS", "SETTING_KEYS", "ValveLaw", "ValveSettings",
+__all__ = ["ACTUATORS", "ACTUATOR_DEFAULT", "PULSE_KEYS", "SETTING_DEFAULTS", "SETTING_KEYS", "ValveLaw",
+           "ValveSettings",
            "ValveSupervisor", "error_text", "hac1_percent", "next_output", "output_step", "shadow_setpoint",
            "shelly_percent"]

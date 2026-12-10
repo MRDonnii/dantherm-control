@@ -1,4 +1,4 @@
-"""The Shelly valve's control law, supervisor and HAC1 shadow setpoint (gateway/afterheat_valve.py, 1.14.0-beta.8)."""
+"""The Shelly valve's control law, supervisor and HAC1 shadow setpoint (gateway/afterheat_valve.py, beta.8..11)."""
 import math
 import sys
 import unittest
@@ -12,10 +12,12 @@ sys.path[:0] = [str(ROOT / "gateway"), str(ROOT / "tests")]
 from afterheat_actuators import AlgorithmPilot  # noqa: E402
 from afterheat_control import CoilModel, interp, inverse  # noqa: E402
 from afterheat_pilot import AfterheatPilot, PilotInputs, hac1_action  # noqa: E402
-from afterheat_sim import RLV2_VALVES, DirectValvePlant, quality, run_direct  # noqa: E402
-from afterheat_valve import (FAULT_COOLDOWN_S, FROST_HOLD_S, FROST_WATCHDOG_MAX_S, SLEW_PERCENT_PER_MIN,  # noqa: E402
-                             UPDATE_S, ValveLaw, ValveSupervisor, _pct, next_output, shadow_setpoint,
-                             shelly_percent)
+from afterheat_sim import (RLV2_VALVES, DirectValvePlant, SeatValvePlant, quality, run_direct,  # noqa: E402
+                           run_seat, seat_model)
+from afterheat_valve import (FAULT_COOLDOWN_S, FROST_HOLD_S, FROST_WATCHDOG_MAX_S, GLITCH_HOLD_S,  # noqa: E402
+                             PULSE_LOW_CHECK_S, PULSE_LOW_MAX_DROP, SLEW_PERCENT_PER_MIN, UPDATE_S, ValveLaw,
+                             ValveSupervisor, _pct, next_output, shadow_setpoint, shelly_percent)
+from shelly_valve import round_whole  # noqa: E402
 
 HOST = "192.168.1.50"
 CFG = {"afterheat_actuator": "shelly", "afterheat_shelly_host": HOST, "frost_lock_coil_c": 8.0}
@@ -773,6 +775,307 @@ class ValveOpeningTests(unittest.TestCase):
         self.assertIsNone(shelly_percent({"is_on": False, "brightness": 14.6}, True, 14.6))
         self.assertIsNone(shelly_percent({"is_on": True, "relay_ok": False, "sent": 14.6}, True, 14.6))
         self.assertIsNone(shelly_percent({"is_on": None}, False, None))
+
+
+# ------------------------------------------------------------------ pulses at the seat (1.14.0-beta.11)
+LIVE_SETTINGS = dict(gain=1.0, integral_minutes=2.0, soft_floor_k=0.4, hard_floor_k=0.6)
+PULSE = dict(pulse=True, pulse_low=11, pulse_high=16, pulse_period_s=120)
+
+
+def fixed_pi(law, holder, override="none"):
+    """Replace the PI by a stub: the continuous opening is ``holder["u"]`` (never under the floor the
+    pulses give it), its own output that on the grid; ``holder["air"]`` collects the air it was given."""
+    holder.setdefault("air", [])
+
+    def _law(**kw):
+        holder["air"].append(kw["air"])
+        law.started = True
+        law.u = max(float(holder["u"]), float(kw["min_percent"]))
+        law.b = float(round_whole(law.u))
+        law.goal, law.r, law.y_f = 22.0, 22.0 + float(kw["warm_bias_k"]), float(kw["air"])
+        return {"output_percent": law.b, "wanted_percent": law.u, "override": holder.get("override", override),
+                "why": "PI", "continuous_percent": law.u, "limits": (1.0, 100.0)}
+    law._law = _law
+    return law
+
+
+def looks(law, seconds, *, start=0.0, air=22.0, every=1.0, **kw):
+    """One look every ``every`` s for ``seconds``; returns the results."""
+    out, t = [], start
+    kw = {"target": 22.0, "air_in": 19.7, "warm_bias_k": 0.15, **PULSE, **kw}
+    while t < start + seconds - 1e-9:
+        out.append(law.update(now=t, air=air(t) if callable(air) else air, output=law.b, **kw))
+        t += every
+    return out
+
+
+class PulseTests(unittest.TestCase):
+    def mixed_run(self, law, step, **extra):
+        """A scripted run: warm, cold, a glitch, a fan step and a slow drift, a look every second."""
+        out, b = [], 20.0
+        for i in range(1800):
+            air = 22.0 + 1.5 * math.sin(i / 200.0) - (0.7 if i % 400 < 8 else 0.0) - (2.5 if 900 <= i < 960 else 0.0)
+            result = law.update(now=1000.0 + i, air=air, output=b, target=22.0, fan=26.0 if i < 700 else 50.0,
+                                water=46.0, air_in=19.7, step=step, warm_bias_k=0.1, **extra)
+            b = result["output_percent"]
+            out.append(dict(result))
+        return out
+
+    def test_off_is_the_law_exactly_as_before(self):
+        for step in (0.1, 1.0):
+            with self.subTest(step=step):
+                plain = self.mixed_run(ValveLaw(model=seat_model()), step)
+                law = ValveLaw(model=seat_model())
+                off = self.mixed_run(law, step, pulse=False, pulse_low=11, pulse_high=16, pulse_period_s=120)
+                self.assertEqual(plain, off)
+                # No floor, no dip filter, no pulses.
+                self.assertLess(min(r["output_percent"] for r in off), 11.0)
+                self.assertEqual((law.glitches, law.y_good, law.pulsing), (0, None, False))
+                self.assertNotIn("pulse", {r["override"] for r in off})
+
+    def test_duty_gives_high_for_its_share_of_each_period(self):
+        law = fixed_pi(ValveLaw(), {"u": 13.5})  # (13.5 - 11) / (16 - 11) = 50 %
+        results = looks(law, 1200)
+        outputs = [r["output_percent"] for r in results]
+        self.assertEqual(set(outputs), {11.0, 16.0})
+        self.assertEqual(sum(1 for o in outputs if o == 16.0), 600)  # 60 s of every 120 s
+        self.assertEqual(results[-1]["pulse_duty"], 50.0)
+        self.assertEqual(results[-1]["override"], "pulse")
+        self.assertTrue(results[-1]["pulse_active"])
+
+    def test_short_pulses_are_carried_and_short_pauses_are_filled(self):
+        law = fixed_pi(ValveLaw(), {"u": 11.2})  # 4 % of 120 s = 4.8 s: under 5 s, carried
+        outputs = [r["output_percent"] for r in looks(law, 2400)][1:]
+        runs, n = [], 0
+        for o in outputs + [11.0]:
+            if o == 16.0:
+                n += 1
+            elif n:
+                runs.append(n)
+                n = 0
+        self.assertTrue(runs and min(runs) >= 5, runs)  # no pulse shorter than 5 s
+        self.assertAlmostEqual(sum(runs), 0.04 * len(outputs), delta=12)  # the duty is kept on average
+        law = fixed_pi(ValveLaw(), {"u": 15.7})  # 94 %: 7 s off is too short -> a whole period at 16 ...
+        outputs = [r["output_percent"] for r in looks(law, 2400)]
+        self.assertEqual(outputs[:120], [16.0] * 120)
+        pauses, n = [], 0
+        for o in outputs:
+            if o == 11.0:
+                n += 1
+            elif n:
+                pauses.append(n)
+                n = 0
+        self.assertTrue(pauses and min(pauses) >= 10, pauses)  # ... and never a pause under 10 s
+        self.assertAlmostEqual(outputs.count(16.0) / len(outputs), 0.94, delta=0.01)  # the duty on average
+
+    def test_pulses_are_whole_percent_in_the_closed_loop(self):
+        for step in (1.0, 0.1):
+            with self.subTest(step=step):
+                law = ValveLaw(model=seat_model())
+                rows = run_seat(law, SeatValvePlant(), minutes=40, step=step, warm_bias_k=0.15, **PULSE,
+                                **LIVE_SETTINGS)
+                sent = [o for t, _air, o in rows if t >= 600]
+                self.assertIn(16.0, sent)
+                self.assertIn(11.0, sent)
+                self.assertTrue(all(float(o).is_integer() and round_whole(o) == o for o in sent))
+
+    def test_pulsing_stops_where_the_normal_law_rules(self):
+        cases = (({"u": 16.5}, {}), ({"u": 13.5, "override": "frost"}, {}),
+                 ({"u": 20.0}, {"frost_guard": True}), ({"u": 13.5}, {"min_percent": 12.0}),
+                 ({"u": 13.5}, {"no_raise": True}), ({"u": 13.5}, {"air": 29.2}))
+        for holder, kw in cases:
+            with self.subTest(holder=holder, kw=kw):
+                law = fixed_pi(ValveLaw(), {"u": 13.5})
+                looks(law, 30)
+                self.assertTrue(law.pulsing)
+                law = fixed_pi(law, dict(holder))
+                result = looks(law, 5, start=30.0, **kw)[-1]
+                self.assertFalse(law.pulsing)
+                self.assertFalse(result["pulse_active"])
+                self.assertEqual(result["output_percent"], law.b_law)
+                self.assertNotEqual(result["override"], "pulse")
+        # The real law: the frost guard (20 %) and the ceiling.
+        law = ValveLaw(model=seat_model())
+        results = looks(law, 120, air=21.0, frost_guard=True, step=1.0, **LIVE_SETTINGS)
+        self.assertFalse(any(r["override"] == "pulse" for r in results))
+        self.assertGreaterEqual(min(r["output_percent"] for r in results), 20.0)
+        law = ValveLaw(model=seat_model())
+        results = looks(law, 120, air=29.5, step=1.0, **LIVE_SETTINGS)
+        self.assertFalse(any(r["override"] == "pulse" for r in results))
+
+    def test_floor_never_holds_the_valve_open_under_the_ceiling_or_the_summer_lock(self):
+        # Above 30 °C the ceiling closes 1 % per update: the pulse floor must not stop it at `low`.
+        law = ValveLaw(model=seat_model())
+        looks(law, 300, air=30.5, step=1.0, **LIVE_SETTINGS)
+        self.assertLess(law.b, 11.0)
+        # A takeover under the summer lock from a nearly closed HAC1 never opens to `low`.
+        law = ValveLaw(model=seat_model())
+        first = law.update(now=0.0, air=24.0, output=3.0, target=22.0, air_in=23.0, no_raise=True, step=1.0,
+                           **LIVE_SETTINGS, **PULSE)
+        self.assertLessEqual(first["output_percent"], 3.0)
+        results = looks(law, 120, start=1.0, air=24.0, air_in=23.0, no_raise=True, step=1.0, **LIVE_SETTINGS)
+        self.assertLessEqual(max(r["output_percent"] for r in results), 3.0)
+
+    def test_floor_keeps_the_pi_out_of_the_dead_band(self):
+        for kw in ({}, {"frost_lock": True, "frost_floor": 18.0}):
+            with self.subTest(**kw):
+                law = ValveLaw(model=seat_model())
+                # Warm (the air before the coil as warm, so `low` does not lower itself): closes as far as it may.
+                looks(law, 1200, air=25.0, air_in=23.0, step=1.0, **LIVE_SETTINGS, **kw)
+                self.assertGreaterEqual(law.u, 11.0)
+                self.assertEqual(law.b, 11.0)
+        law = ValveLaw(model=seat_model())  # the frost minimum still holds with a lower `low`
+        looks(law, 1200, air=25.0, air_in=23.0, step=1.0, frost_lock=True, **LIVE_SETTINGS,
+              **{**PULSE, "pulse_low": 5})
+        self.assertGreaterEqual(law.u, 10.0)
+
+    def test_the_predictor_sees_the_continuous_opening(self):
+        law = ValveLaw(model=seat_model())
+        plant = SeatValvePlant()
+        checked, b, measured = 0, None, plant.air
+        for i in range(2400):
+            before_u, before_pulsing, before_update = law.u, law.pulsing, law.last_update
+            result = law.update(now=1000.0 + i, air=measured, output=20.0 if b is None else law.b, target=22.0,
+                                fan=26.0, water=46.0, air_in=19.7, coil_warm=True, step=1.0, warm_bias_k=0.15,
+                                **PULSE, **LIVE_SETTINGS)
+            b = result["output_percent"]
+            measured = plant.step(b)
+            if before_pulsing and law.last_update != before_update:
+                self.assertEqual(law.history[-1][1], before_u)
+                checked += 1
+        self.assertGreater(checked, 100)
+        self.assertTrue(any(v not in (11.0, 16.0) for _, v in law.history))
+
+    def test_dip_filter(self):
+        holder = {"u": 13.5}
+        law = fixed_pi(ValveLaw(), holder)
+        looks(law, 10, air=22.0)
+        holder["air"].clear()
+        looks(law, 1, start=10.0, air=21.3)  # one look 0.7 K down: held
+        looks(law, 5, start=11.0, air=22.0)
+        self.assertEqual(holder["air"][0], 22.0)
+        self.assertEqual(law.glitches, 1)
+        holder["air"].clear()
+        looks(law, 20, start=20.0, air=21.3)  # a real fall: accepted after 15 s
+        self.assertEqual(holder["air"][:int(GLITCH_HOLD_S)], [22.0] * int(GLITCH_HOLD_S))
+        self.assertEqual(holder["air"][int(GLITCH_HOLD_S):], [21.3] * (20 - int(GLITCH_HOLD_S)))
+        holder["air"].clear()
+        looks(law, 1, start=40.0, air=23.0)  # rises pass at once
+        self.assertEqual(holder["air"], [23.0])
+        holder["air"].clear()
+        looks(law, 1, start=41.0, air=22.2, frost_lock=True)  # off under the frost lock
+        self.assertEqual(holder["air"], [22.2])
+        # It looks at every look, also between the PI's updates (every 4 s).
+        law = ValveLaw(model=seat_model())
+        looks(law, 1, air=22.0, step=1.0, **LIVE_SETTINGS)
+        looks(law, 1, start=1.0, air=21.3, step=1.0, **LIVE_SETTINGS)
+        self.assertEqual((law.dip_since, law.glitches), (1.0, 1))
+
+    def test_low_lowers_itself_when_the_valve_does_not_close(self):
+        holder = {"u": 5.0}  # wants closed: the floor holds it at `low`
+        law = fixed_pi(ValveLaw(), holder)
+        results = looks(law, PULSE_LOW_CHECK_S + 8, every=4.0, air=23.0)
+        self.assertEqual(law.pulse_low_drop, 1)
+        self.assertEqual(results[-1]["pulse_low_percent"], 10.0)
+        self.assertEqual(results[-1]["why"], "Ventilen lukkede ikke helt ved 11 %: lukker nu ved 10 %")
+        looks(law, 4 * PULSE_LOW_CHECK_S, start=PULSE_LOW_CHECK_S + 8, every=4.0, air=23.0)
+        self.assertEqual(law.pulse_low_drop, PULSE_LOW_MAX_DROP)
+        self.assertEqual(law.b, 8.0)
+        law.reset()
+        self.assertEqual(law.pulse_low_drop, PULSE_LOW_MAX_DROP)  # kept over a takeover
+        law.forget_pulse_low()
+        self.assertEqual(law.pulse_low_drop, 0)
+        # A break resets the timer; not warm enough over the target or over the air before the coil.
+        for air, air_in, broken in ((23.0, 19.7, True), (22.6, 19.7, False), (23.0, 20.6, False)):
+            with self.subTest(air=air, air_in=air_in, broken=broken):
+                law = fixed_pi(ValveLaw(), {"u": 5.0})
+                if broken:
+                    looks(law, 500, every=4.0, air=air, air_in=air_in)
+                    looks(law, 4, start=500.0, every=4.0, air=air, air_in=21.0)  # not more than the leak
+                    looks(law, 400, start=504.0, every=4.0, air=air, air_in=air_in)
+                else:
+                    looks(law, 2 * PULSE_LOW_CHECK_S, every=4.0, air=air, air_in=air_in)
+                self.assertEqual(law.pulse_low_drop, 0)
+
+    def test_seat_plant_limit_cycle_is_gone(self):
+        # The live trouble (2026-12-09, fan 26 %): play 0.73 %, seat 12.73 %, a steep lift, a glitch now
+        # and then. Today's law cycles 10-14 min through about 2.3 K; the pulses hold +-0.3 K, a little warm.
+        for step in (1.0, 0.1):
+            with self.subTest(step=step):
+                stats = {}
+                for pulse in (False, True):
+                    rows = run_seat(ValveLaw(model=seat_model()), SeatValvePlant(glitch_every_s=600), minutes=60,
+                                    step=step, warm_bias_k=0.15 if pulse else 0.0, **LIVE_SETTINGS,
+                                    **{**PULSE, "pulse": pulse})
+                    air = [a for t, a, _ in rows if t >= 900]
+                    mean = sum(air) / len(air)
+                    stats[pulse] = dict(
+                        mean=mean, sd=math.sqrt(sum((a - mean) ** 2 for a in air) / len(air)),
+                        span=max(air) - min(air), within=sum(abs(a - 22.0) <= 0.3 for a in air) / len(air),
+                        below=sum(a < 22.0 for a in air) / len(air))
+                old, new = stats[False], stats[True]
+                self.assertGreater(old["sd"], 0.5, old)  # the cycle is there without pulses
+                self.assertLess(new["sd"], 0.35, new)
+                self.assertGreater(new["within"], 0.6, new)
+                self.assertLess(new["span"], old["span"] / 2, (old, new))
+                self.assertTrue(22.0 <= new["mean"] <= 22.35, new)  # aimed a little warm
+                self.assertLess(new["below"], 0.25, new)
+
+
+class PulseSupervisorTests(unittest.TestCase):
+    CFG = {**CFG, "afterheat_valve_pulse_enabled": True}
+
+    def setUp(self):
+        self.sup = ValveSupervisor()
+        self.model = CoilModel()
+        self.t = 10_000.0
+        self.holder = {"u": 13.5}
+        fixed_pi(self.sup.law, self.holder)
+
+    def step(self, cfg=None, link=None, **kw):
+        self.t += 1.0
+        link = online(self.sup) if link is None else link
+        return self.sup.update(inputs(self.t, **kw), cfg or self.CFG, link, self.model)
+
+    def test_status_and_the_model_see_the_equivalent_opening(self):
+        self.assertIsNone(self.sup.status["afterheat_valve_pulse_active"])  # not driving: None
+        self.assertIsNone(self.sup.status["afterheat_valve_equivalent_percent"])
+        status = self.step(link=online())
+        for _ in range(20):
+            status = self.step()
+        self.assertEqual(self.sup.state, "shelly")
+        self.assertTrue(status["afterheat_valve_pulse_active"])
+        self.assertEqual(status["afterheat_valve_pulse_duty"], 50.0)
+        self.assertEqual((status["afterheat_valve_pulse_low_percent"], status["afterheat_valve_pulse_high_percent"]),
+                         (11.0, 16.0))
+        self.assertEqual(status["afterheat_valve_pulse_low_lowered"], 0)
+        self.assertEqual(status["afterheat_valve_equivalent_percent"], 13.5)
+        self.assertEqual(status["afterheat_valve_air_glitches"], 0)
+        self.assertIn(status["afterheat_valve_command"], (11.0, 16.0))
+        self.assertEqual(self.sup.model_percent(online(self.sup)), 13.5)  # not 11 or 16
+        self.assertTrue(status["afterheat_valve_reason"].startswith("Korte varmestød: 16 % i 60 sek. hvert 2. minut"))
+        # Off: the same keys, nothing about pulses.
+        status = self.step(cfg=CFG)
+        self.assertFalse(status["afterheat_valve_pulse_active"])
+        self.assertIsNone(status["afterheat_valve_pulse_duty"])
+        self.assertIsNone(status["afterheat_valve_pulse_low_lowered"])
+
+    def test_new_pulse_settings_forget_a_lowered_low(self):
+        self.step(link=online())
+        self.step()
+        self.sup.law.pulse_low_drop = 2
+        self.step()
+        self.assertEqual(self.sup.law.pulse_low_drop, 2)
+        self.step(cfg={**self.CFG, "afterheat_valve_pulse_period_s": 90})
+        self.assertEqual(self.sup.law.pulse_low_drop, 0)
+
+    def test_settings(self):
+        from afterheat_valve import ValveSettings
+        s = ValveSettings.from_config(self.CFG)
+        self.assertEqual(s.pulse_key, (True, 11, 16, 120))
+        self.assertFalse(ValveSettings.from_config({**self.CFG, "afterheat_valve_pulse_high_percent": 12}).pulse)
+        self.assertFalse(ValveSettings.from_config({**self.CFG, "afterheat_valve_pulse_enabled": "ja"}).pulse)
+        self.assertFalse(ValveSettings.from_config(CFG).pulse)
 
 
 if __name__ == "__main__":

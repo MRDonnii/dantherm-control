@@ -306,6 +306,89 @@ def run_direct(controller, plant: DirectValvePlant, *, target: float, minutes: f
     return rows
 
 
+class SeatValvePlant:
+    """The afterheat coil with the real valve's trouble at its seat (fitted to the live evening 2026-12-09,
+    compact and deterministic): the actuator has play (+-``backlash`` %) and a finite speed, the plug sticks
+    in the seat until the position passes ``seat`` + ``breakaway``, the flow opens quickly above the seat,
+    the valve leaks a little when closed, and the heat reaches the air after a dead time and two lags.
+    ``glitch_every_s``: the air sensor dips ``glitch_k`` for ``glitch_s`` now and then (as the live T2AH)."""
+
+    def __init__(self, *, backlash=0.73, speed=1.95, seat=12.73, breakaway=0.09, leak_k=0.135, k_lift=0.32,
+                 xs=8.96, e_max=0.2565, c0=1.565, dead=24.0, tau_up=38.9, tau_down=79.9, tau2=72.8,
+                 fan=26.0, before=19.7, water=46.0, start=12.0, glitch_every_s=0.0, glitch_k=0.7, glitch_s=10.0):
+        self.backlash, self.speed, self.seat, self.breakaway = backlash, speed, seat, breakaway
+        self.leak_k, self.k_lift, self.xs, self.e_max, self.c0 = leak_k, k_lift, xs, e_max, c0
+        self.dead, self.tau_up, self.tau_down, self.tau2 = dead, tau_up, tau_down, tau2
+        self.fan, self.before, self.water = fan, before, water
+        self.glitch_every_s, self.glitch_k, self.glitch_s = glitch_every_s, glitch_k, glitch_s
+        self.t = 0.0
+        self.position = start - backlash  # settled from below: seated
+        self.seated = True
+        self.flows = deque([(0.0, 0.0)])
+        self.fast = self.rise = self._rise(0.0)
+        self.air = before + c0 + self.rise
+        self.cracks = 0
+
+    def _rise(self, flow: float) -> float:
+        heat = max(0.0, self.water - self.before) * self.e_max * (1.0 - math.exp(-flow / self.e_max))
+        return heat + self.leak_k * (26.0 / max(5.0, self.fan)) ** 1.53
+
+    def step(self, command: float, dt: float = 1.0) -> float:
+        """Move on ``dt`` seconds with the Shelly at ``command`` %; returns the measured air (°C)."""
+        self.t += dt
+        if command > self.position + self.backlash:
+            goal = command - self.backlash
+        elif command < self.position - self.backlash:
+            goal = command + self.backlash
+        else:
+            goal = self.position
+        self.position += max(-self.speed * dt, min(self.speed * dt, goal - self.position))
+        if self.seated and self.position > self.seat + self.breakaway:
+            self.seated = False
+            self.cracks += 1
+        elif not self.seated and self.position <= self.seat:
+            self.seated = True
+        lift = 0.0 if self.seated else self.position - self.seat
+        self.flows.append((self.t, self.k_lift * self.xs * (1.0 - math.exp(-lift / self.xs))))
+        while len(self.flows) > 1 and self.flows[1][0] <= self.t - self.dead:
+            self.flows.popleft()
+        target = self._rise(self.flows[0][1])
+        tau = self.tau_up if target > self.fast else self.tau_down
+        self.fast += (target - self.fast) * (1.0 - math.exp(-dt / tau))
+        self.rise += (self.fast - self.rise) * (1.0 - math.exp(-dt / self.tau2))
+        self.air = self.before + self.c0 + self.rise
+        glitch = (self.glitch_every_s > 0 and self.t % self.glitch_every_s < self.glitch_s)
+        return self.air - (self.glitch_k if glitch else 0.0)
+
+
+def seat_model() -> "CoilModel":
+    """The coil model the live Pi had learnt on 2026-12-09 (trusted: a takeover starts from it)."""
+    from afterheat_control import CoilModel
+    model = CoilModel()
+    model.lift = [0.0, 1.21, 10.57, 11.4, 11.4, 11.4, 11.4, 11.4, 11.4, 11.4, 11.4]
+    model.tau_up, model.tau_down, model.dead, model.fan_exp = 117.0, 282.0, 55.0, 0.0
+    model.learned_s = 411 * 60.0
+    model.check_errors = deque((0.0, 1.39) for _ in range(6))
+    return model
+
+
+def run_seat(law, plant: SeatValvePlant, *, minutes: float = 60.0, target: float = 22.0, step: float = 1.0,
+             start_level: float = 20.0, **settings) -> list[tuple[float, float, float]]:
+    """Close the loop of a ValveLaw on a SeatValvePlant as the supervisor does: a look every second,
+    the opening in force fed back. Rows (t s, true air, opening sent)."""
+    rows, sent, measured = [], None, plant.air
+    t = 0.0
+    while t <= minutes * 60.0:
+        result = law.update(now=1000.0 + t, air=measured, output=start_level if sent is None else law.b,
+                            target=target, fan=plant.fan, water=plant.water, air_in=plant.before, coil_warm=True,
+                            step=step, **settings)
+        sent = float(result["output_percent"])
+        measured = plant.step(sent)
+        rows.append((t, plant.air, sent))
+        t += 1.0
+    return rows
+
+
 def quality(rows, target: float, *, skip_minutes: float = 15.0) -> dict[str, float]:
     """Mean error, mean absolute error, lowest air, share under target - 0.5 K, output changes an hour."""
     kept = [r for r in rows if r["t"] >= skip_minutes * 60]
