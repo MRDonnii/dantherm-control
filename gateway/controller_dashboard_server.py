@@ -192,6 +192,24 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         except Exception:  # noqa: BLE001 - an optional history value never breaks the snapshot
             merged["afterheat_before_temperature"] = None
             merged["afterheat_after_onewire_temperature"] = None
+        # Heat recovery as shown everywhere (1.14.0-beta.38): the supply side, (T2 - T1) / (T3 - T1), with the
+        # same sensors as the live value, so the History graph shows the number the overview shows.
+        try:
+            runtime = self.controller_runtime
+            onewire = getattr(runtime, "onewire", None)
+            air = runtime.recovery_air() if hasattr(runtime, "recovery_air") else {}
+            t1 = air.get("recovery_outdoor_temperature")
+            t2 = onewire.by_role("t2") if onewire is not None else None
+            t3 = merged.get("extract_temp")
+            if t2 is not None:
+                t2 += self.t2_offset_k()
+            if (all(isinstance(v, (int, float)) for v in (t1, t2, t3)) and t3 - t1 >= 3
+                    and not merged.get("bypass_active")):
+                share = (t2 - t1) / (t3 - t1) * 100
+                if -5 <= share <= 110:
+                    merged["heat_recovery_efficiency"] = round(min(100.0, max(0.0, share)), 1)
+        except Exception:  # noqa: BLE001 - keep the unit's value
+            pass
         # The air after the coil as shown everywhere (1.14.0-beta.18): own 1-Wire when chosen, else T2AH.
         try:
             display = getattr(self.controller_runtime, "supply_air_display", None)

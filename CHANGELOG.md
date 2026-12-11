@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.14.0-beta.38
+- **Samme varmegenvinding overalt:** Grafen under Historik og i genvindingens popup viser nu det samme tal som overblikket, altså hvor meget den friske luft varmes op (indblæsningssiden). Før viste grafen afkastsiden, som lå omkring 90 %. Ældre punkter i grafen er stadig afkastsiden.
+
 ## 1.14.0-beta.37
 - **Varmegenvindingens median og reference følger den varme, der kommer ind i huset:** "Varmegenvinding 7 dages median", "30 dages reference" og tendensen regnes nu på indblæsningssiden (hvor meget den friske luft varmes op) i stedet for afkastsiden. Afkastsiden blev pustet op af utætheder og en føler i kold luft. De gamle dage starter forfra, så medianen er tom de første timer og tendensen først kan advare efter to uger.
 - **Ingen målinger under frostsikring:** Mens anlæggets frostsikring skruer ned for indblæsningen, ser genvindingen bedre ud, end den er. De minutter tæller ikke med.
