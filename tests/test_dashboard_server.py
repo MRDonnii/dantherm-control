@@ -152,8 +152,8 @@ class DashboardTests(unittest.TestCase):
             try:
                 server.auth.path=Path(tmp)/"auth.json"; server.auth.save("admin","long-test-password",False)
                 index = urllib.request.urlopen(f"http://127.0.0.1:{port}/").read()
-                self.assertIn(b"HCH5 Control", index)
-                self.assertIn(b"/assets/v2-", index)
+                self.assertIn(b"Dantherm Control", index)
+                self.assertIn(b"/assets/v3-", index)
                 self.assertIn(b"/assets/favicon.svg", index)
                 icon = urllib.request.urlopen(f"http://127.0.0.1:{port}/assets/favicon.svg")
                 self.assertEqual(icon.headers.get_content_type(), "image/svg+xml")
@@ -180,7 +180,7 @@ class DashboardTests(unittest.TestCase):
                 self.assertEqual(urllib.request.urlopen(f"http://127.0.0.1:{port}/assets/brand-mark.svg").headers.get_content_type(), "image/svg+xml")
                 opener=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
                 request=urllib.request.Request(f"http://127.0.0.1:{port}/api/auth/login",data=json.dumps({"username":"admin","password":"long-test-password"}).encode(),headers={"Content-Type":"application/json"},method="POST")
-                self.assertEqual(opener.open(request).status,200); self.assertIn(b"HCH5 Control",opener.open(f"http://127.0.0.1:{port}/").read())
+                self.assertEqual(opener.open(request).status,200); self.assertIn(b"Dantherm Control",opener.open(f"http://127.0.0.1:{port}/").read())
             finally: server.stop()
     def test_webui_v2_airflow_and_navigation_contract(self):
         overview = (ROOT / "frontend-v2/src/pages/OverviewPage.tsx").read_text()

@@ -138,7 +138,7 @@ class WebUIConnectionTests(unittest.TestCase):
             self.assertTrue(json.loads(gzip.decompress(response.read()))["enabled"])
             plain = opener.open(f"http://127.0.0.1:{port}/api/controller/state")
             self.assertIsNone(plain.headers["Content-Encoding"])
-            bundle = next((ROOT / "gateway/webui").glob("v2-*.js")).name
+            bundle = next((ROOT / "gateway/webui").glob("v3-*.js")).name
             asset = opener.open(f"http://127.0.0.1:{port}/assets/{bundle}")
             self.assertIn("immutable", asset.headers["Cache-Control"])
             self.assertEqual(opener.open(f"http://127.0.0.1:{port}/").headers["Cache-Control"], "no-store")
