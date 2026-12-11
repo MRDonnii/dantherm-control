@@ -600,8 +600,20 @@ const T3_LEARNING: Record<string, string> = {
   fan_change: "Blæserne har skiftet trin, venter på rolig drift",
   settling: "Venter på rolig drift (15 min)",
   unsteady: "Temperaturen ændrer sig, venter",
-  learning: "Lærer",
-  ready: "Forslag klar",
+  learning: "Måler",
+  ready: "Klar",
+};
+
+/** Hvorfor kanalføleren ikke bruges lige nu (extract_air_status, 1.14.0-beta.32). */
+const EXTRACT_AIR_STATUS: Record<string, string> = {
+  ok: "Kanalføleren",
+  not_configured: "Anlæggets T3 (ingen kanalføler)",
+  missing: "Anlæggets T3 – kanalføleren svarer ikke",
+  stale: "Anlæggets T3 – kanalføleren har ikke målt i over et minut",
+  range: "Anlæggets T3 – kanalføleren måler noget, der ikke kan passe",
+  disagree: "Anlæggets T3 – kanalføleren er mere end 5 grader fra T3",
+  returning: "Anlæggets T3 – kanalføleren måler igen og tages i brug om lidt",
+  error: "Anlæggets T3 – valget af føler fejlede",
 };
 
 export interface ExtractDuctInfo {
@@ -611,21 +623,28 @@ export interface ExtractDuctInfo {
   statusText: string;
   usedSource: "onewire" | "t3" | null;
   usedText: string;
+  /** Kanalføleren skulle bruges, men Pi'en bruger anlæggets T3 (vises som advarsel). */
+  fallback: boolean;
   t3Raw: number | null;
-  offset: number | null;
-  suggested: number | null;
+  /** Typisk forskel kanalføler − anlæggets T3 (median ved rolig drift). Kun til oplysning. */
+  difference: number | null;
   samples: number;
   samplesNeeded: number;
   learningText: string;
 }
 
-/** Den egne føler i udsugningskanalen og forslaget til T3-rettelsen. Forslaget bruges aldrig af sig selv. */
+/**
+ * Den egne føler i udsugningskanalen. Siden 1.14.0-beta.32 er den udsugningstemperaturen overalt,
+ * når den måler rigtigt; ellers bruges anlæggets egen T3. Ingen af dem rettes.
+ */
 export function extractDuctInfo(c: Dict): ExtractDuctInfo {
   const sensors = Array.isArray(c.onewire_sensors) ? c.onewire_sensors : [];
   const assigned = sensors.some(s => typeof s === "object" && s !== null && (s as Dict).role === "extract_duct");
   const status = str(c.extract_duct_onewire_status, "none");
   const source = str(c.extract_air_temperature_source);
   const usedSource = source === "onewire_extract_duct" ? "onewire" : source === "t3" ? "t3" : null;
+  const airStatus = str(c.extract_air_status, usedSource === "onewire" ? "ok" : "not_configured");
+  const fallback = c.extract_air_fallback === true || (airStatus !== "ok" && airStatus !== "not_configured");
   const samples = num(c.duct_t3_offset_samples) ?? 0;
   const samplesNeeded = num(c.duct_t3_offset_samples_needed) ?? 120;
   const learning = str(c.duct_t3_offset_learning, "no_sensor");
@@ -636,10 +655,10 @@ export function extractDuctInfo(c: Dict): ExtractDuctInfo {
     status,
     statusText: EXTRACT_DUCT_STATUS[status] ?? status,
     usedSource,
-    usedText: usedSource === "onewire" ? "Kanalføleren" : usedSource === "t3" ? "Anlæggets T3 med rettelse" : "—",
+    usedText: usedSource === "onewire" ? "Kanalføleren" : EXTRACT_AIR_STATUS[airStatus] ?? "Anlæggets T3",
+    fallback,
     t3Raw: num(c.extract_temp_raw),
-    offset: num(c.duct_t3_offset_k),
-    suggested: num(c.duct_t3_offset_suggested_k),
+    difference: num(c.extract_duct_t3_difference_k) ?? num(c.duct_t3_offset_suggested_k),
     samples,
     samplesNeeded,
     learningText: learning === "learning" ? `${learningBase}: ${samples} af ${samplesNeeded} målinger` : learningBase,

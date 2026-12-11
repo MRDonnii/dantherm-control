@@ -130,30 +130,71 @@ def _night(timestamp: float) -> str:
     return datetime.fromtimestamp(timestamp - 12 * 3600).astimezone().strftime("%Y-%m-%d")
 
 
+def t3_source(window: dict) -> str:
+    """Which sensor a window's T3 came from; windows from before 1.14.0-beta.32 are the unit's T3."""
+    source = window.get("t3_source")
+    return source if isinstance(source, str) and source else "t3"
+
+
+def _mature(windows: list[dict]) -> bool:
+    nights = len({_night(float(window["t"])) for window in windows})
+    return len(windows) >= CONFIDENT_WINDOWS and nights >= CONFIDENT_NIGHTS
+
+
+def _basis(recent: list[dict]) -> tuple[list[dict], str, dict[str, object] | None]:
+    """The windows the duct ratio is judged from, their T3 source and the windows still waiting.
+
+    The extract duct sensor reads T3 a little warmer than the unit's own T3
+    (1.14.0-beta.32), so windows from the two are never mixed: two camps would
+    widen the spread and drop the confidence. The duct sensor's windows are
+    used once they alone have CONFIDENT_WINDOWS over CONFIDENT_NIGHTS; until
+    then the unit's T3 windows carry on as before, so a change of sensor
+    neither jumps the ratio nor makes it uncertain, and a short fall back to
+    T3 later does not throw the duct sensor's basis away.
+    """
+    duct = [window for window in recent if t3_source(window) == "onewire_extract_duct"]
+    unit = [window for window in recent if t3_source(window) != "onewire_extract_duct"]
+    if duct and (_mature(duct) or len(duct) > len(unit)):
+        return duct, "onewire_extract_duct", None
+    pending = None
+    if duct:
+        pending = {"t3_source": "onewire_extract_duct", "count": len(duct),
+                   "nights": len({_night(float(window["t"])) for window in duct}),
+                   "needed": CONFIDENT_WINDOWS, "nights_needed": CONFIDENT_NIGHTS}
+    return unit, "t3", pending
+
+
 def summarize(windows: list[dict], now: float) -> dict[str, object]:
-    """Duct ratio from the recent windows: weighted median, spread and confidence."""
+    """Duct ratio from the recent windows: weighted median, spread and confidence.
+
+    ``windows`` in the result keeps every recent window (all T3 sources); the
+    figures come from the basis (see _basis), named in ``t3_source``.
+    """
     recent = [
         window for window in windows
         if isinstance(window, dict) and now - float(window.get("t", 0)) <= MAX_AGE_SECONDS
     ][-WINDOWS_KEPT:]
     if not recent:
-        return {"windows": [], "ratio": None, "spread": None, "count": 0, "nights": 0, "confidence": "none"}
-    values = [float(window["duct_ratio"]) for window in recent]
+        return {"windows": [], "ratio": None, "spread": None, "count": 0, "nights": 0, "confidence": "none",
+                "t3_source": None, "pending": None}
+    basis, source, pending = _basis(recent)
+    values = [float(window["duct_ratio"]) for window in basis]
     # Larger temperature differences measure better.
-    weights = [min(float(window["delta_t"]), 20.0) ** 2 for window in recent]
+    weights = [min(float(window["delta_t"]), 20.0) ** 2 for window in basis]
     ratio = _weighted_median(values, weights)
     # Mean absolute deviation: unlike the median of deviations it also sees
     # two camps of windows that disagree.
     spread = sum(weight * abs(value - ratio) for value, weight in zip(values, weights)) / sum(weights)
-    nights = len({_night(float(window["t"])) for window in recent})
-    if len(recent) >= CONFIDENT_WINDOWS and nights >= CONFIDENT_NIGHTS and spread <= CONFIDENT_SPREAD:
+    nights = len({_night(float(window["t"])) for window in basis})
+    if len(basis) >= CONFIDENT_WINDOWS and nights >= CONFIDENT_NIGHTS and spread <= CONFIDENT_SPREAD:
         confidence = "ok"
-    elif len(recent) >= 3:
+    elif len(basis) >= 3:
         confidence = "low"
     else:
         confidence = "none"
     return {"windows": recent, "ratio": round(ratio, 4), "spread": round(spread, 4),
-            "count": len(recent), "nights": nights, "confidence": confidence}
+            "count": len(basis), "nights": nights, "confidence": confidence,
+            "t3_source": source, "pending": pending}
 
 
 def adopt(in_use: float | None, estimate: float) -> float:
@@ -218,6 +259,10 @@ class HeatBalanceLearner:
             return None
         if pair != self.pair:
             self.pair, self.pair_since, self.window = pair, now, None
+        source = str(sample.get("t3_source") or "t3")
+        if self.window is not None and self.window.get("t3_source") != source:
+            # T3 changed sensor (duct sensor <-> unit's T3) within the window: start it again.
+            self.window = None
         settled = now - (self.pair_since if self.pair_since is not None else now)
         delta_t = values["t3"] - values["t1"]
         if settled < SETTLE_SECONDS:
@@ -226,7 +271,7 @@ class HeatBalanceLearner:
             return None
         window = self.window
         if window is None:
-            window = self.window = {"start": now, "count": 0, "sums": {}, "min": {}, "max": {},
+            window = self.window = {"start": now, "count": 0, "sums": {}, "min": {}, "max": {}, "t3_source": source,
                                     "power_sum": 0.0, "power_count": 0, "rh_sum": 0.0, "rh_count": 0}
         window["count"] = int(window["count"]) + 1
         extras = {"supply_rpm": supply_rpm, "extract_rpm": extract_rpm,
@@ -261,6 +306,7 @@ class HeatBalanceLearner:
         mean = {key: total / count for key, total in window["sums"].items()}
         delta_t = mean["t3"] - mean["t1"]
         verdict: dict[str, object] = {"t": round(now), "accepted": False, "delta_t": round(delta_t, 2),
+                                      "t3_source": str(window.get("t3_source") or "t3"),
                                       "supply_percent": self.pair[0] if self.pair else None,
                                       "extract_percent": self.pair[1] if self.pair else None}
         if count < MIN_WINDOW_SAMPLES:
@@ -312,5 +358,6 @@ def _number(value: object) -> float | None:
 
 def window_record(verdict: dict[str, object]) -> dict[str, object]:
     """The part of an accepted window that is kept."""
-    keys = ("t", "duct_ratio", "airflow_ratio", "delta_t", "supply_percent", "extract_percent", "uncertainty", "power")
+    keys = ("t", "duct_ratio", "airflow_ratio", "delta_t", "supply_percent", "extract_percent", "uncertainty", "power",
+            "t3_source")
     return {key: verdict.get(key) for key in keys}

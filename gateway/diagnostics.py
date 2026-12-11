@@ -50,6 +50,8 @@ ALARM_DELAYS = {
     "bypass_not_closing": 1200,
     "afterheat_no_lift": 1800,
     "sensor_missing": 300,
+    # 1.14.0-beta.32: the own extract duct sensor is not used (the Pi uses the unit's T3).
+    "extract_duct_fallback": 300,
     "bus_unhealthy": 120,
     "filter_clogging": 3600,
     "balance_overpressure": 3600,
@@ -90,6 +92,7 @@ ALARM_TEXT = {
     "bypass_not_closing": "Bypass ser ikke ud til at lukke: indblæsningen følger udeluften",
     "afterheat_no_lift": "Eftervarmen kalder, men luften bliver ikke varmere: ventil, pumpe eller luft i fladen",
     "sensor_missing": "En 1-Wire-føler med en rolle svarer ikke",
+    "extract_duct_fallback": "Føleren i udsugningskanalen bruges ikke lige nu, så Pi'en bruger anlæggets egen T3",
     "bus_unhealthy": "Ingen sund RS485-forbindelse til anlægget",
     "filter_clogging": "Ventilatorernes strøm ved samme gear afviger fra rene filtre: filter eller rist stopper til",
     "balance_overpressure": "Overtryk i huset: indblæsningen giver mere luft end udsugningen, så fugtig luft kan presses ud i konstruktionen. Slå luftbalancen til",
@@ -122,6 +125,7 @@ ALARM_SEVERITY = {
     "bypass_not_closing": "warning",
     "afterheat_no_lift": "warning",
     "sensor_missing": "warning",
+    "extract_duct_fallback": "warning",
     "bus_unhealthy": "critical",
     "filter_clogging": "info",
     "balance_overpressure": "info",
@@ -208,6 +212,15 @@ FROZEN_SECONDS = 4 * 3600.0
 PI_DISK_PERCENT = 90.0
 # Heat recovery: the 7-day median this many points under the 30-day median.
 RECOVERY_TREND_POINTS = 4.0
+# Why the own extract duct sensor is not used (extract_air_status, extract_duct_sensor.ExtractAirChooser).
+EXTRACT_AIR_STATUS_TEXT = {
+    "missing": "føleren svarer ikke",
+    "stale": "føleren har ikke målt i over et minut",
+    "range": "føleren måler en urimelig temperatur",
+    "disagree": "føleren er mere end 5 grader fra anlæggets T3",
+    "returning": "føleren måler igen og tages i brug om lidt",
+    "error": "valget af føler fejlede",
+}
 RECOVERY_TREND_MIN_SAMPLES = 60
 RECOVERY_KEEP_DAYS = 31
 # A coil that is cold for this long gives the T2 sensor error (T2AH minus T2).
@@ -666,7 +679,9 @@ class Diagnostics:
         frozen: list[str] = []
         for name, label, value in (
                 ("co2", "CO₂ (anlæg)", _num(s.get("unit_co2"))),
-                ("t1", "T1", t1), ("t3", "T3", t3), ("t4", "T4", t4), ("t2ah", "T2AH", t2ah)):
+                # T3 here is the unit's own sensor, also while the duct sensor stands in for it.
+                ("t1", "T1", t1), ("t3", "T3", _num(s.get("extract_temperature_raw")) if s.get("extract_temperature_raw")
+                                   is not None else t3), ("t4", "T4", t4), ("t2ah", "T2AH", t2ah)):
             if self._watch_frozen(name, value, now):
                 frozen.append(label)
         if online:
@@ -682,6 +697,12 @@ class Diagnostics:
                     if self._watch_frozen(f"{name}:{kind}", value, now):
                         frozen.append(f"{label} i {name}")
         conditions["sensor_frozen"] = bool(frozen)
+        # 1.14.0-beta.32: the own extract duct sensor is the extract temperature; falling back to T3 is never silent.
+        air_status = s.get("extract_air_status")
+        fallback = isinstance(air_status, str) and air_status not in ("ok", "not_configured")
+        conditions["extract_duct_fallback"] = fallback
+        if fallback:
+            detail["extract_duct_fallback"] = EXTRACT_AIR_STATUS_TEXT.get(air_status, air_status)
         if frozen:
             detail["sensor_frozen"] = ", ".join(frozen[:5])
         # The Pi itself.
@@ -725,7 +746,8 @@ class Diagnostics:
         bypass = s.get("actual_bypass") is True
         supply_recovery = _num(s.get("supply_recovery_percent"))
         extract_recovery = None
-        # The air entering the unit: the own extract duct sensor when healthy (1.14.0-beta.31), else T3.
+        # The air entering the unit. Since 1.14.0-beta.32 extract_temperature already is the duct sensor while it is
+        # healthy (else the unit's raw T3); extract_recovery_temperature is the same value, kept for older feeds.
         t3_in = _num(s.get("extract_recovery_temperature"))
         t3_in = t3 if t3_in is None else t3_in
         if t1 is not None and t3_in is not None and t4 is not None and t3_in - t1 >= 3 and not bypass:

@@ -2,16 +2,22 @@
 """The own extract duct sensor (1-Wire role "extract_duct", 1.14.0-beta.31).
 
 A DS18B20 in the extract duct just before the unit measures the air the unit
-takes in, without the error of the unit's own T3 (which reads too low). While
-it is healthy it stands in for the corrected T3 in the duct loss (rooms minus
-the air reaching the unit) and in the extract-side recovery. Its value is the
-raw driver reading: no correction is ever added to a 1-Wire sensor.
+takes in, without the error of the unit's own T3 (which reads too low).
 
-It also learns what the T3 correction (duct_t3_offset_k) should be: the
-median of "duct sensor minus raw T3", sampled once a minute while the unit
+Since 1.14.0-beta.32 it IS the extract temperature while it is healthy: the
+gateway puts its reading in place of T3 where T3 enters (Gateway.publish), so
+control, learning, diagnostics, history, MQTT, the API and the WebUI all use
+it. When it is missing, too old, implausible or far from T3 everything falls
+back to the unit's raw T3, visibly (extract_air_status + a diagnostics alarm).
+After a fault it must read well for RETURN_AFTER_S before it is used again, so
+a sensor on the edge does not flip the basis back and forth. No correction is
+ever added to either value: the unit's raw T3 stays available as
+extract_temp_raw.
+
+The median of "duct sensor minus raw T3", sampled once a minute while the unit
 runs calmly (no bypass, standby, frost, fireplace or fan change, both readings
-steady). The result is only offered (duct_t3_offset_suggested_k); the user
-decides whether to use it. Nothing here changes a setting.
+steady), is still learned and shown as information (how far T3 is off). It was
+offered as the T3 correction in beta.31; T3 is no longer corrected.
 """
 from __future__ import annotations
 
@@ -38,6 +44,7 @@ SAMPLES_MAX = 720         # 12 hours of calm running
 SAMPLES_MIN = 120         # 2 hours before a suggestion is offered
 OFFSET_RANGE_K = (-3.0, 3.0)  # the range duct_t3_offset_k accepts
 SAVE_EVERY_S = 900.0
+RETURN_AFTER_S = 120.0    # after a fault the sensor must read well this long before it is used again
 
 
 def sensor_status(value: float | None, age: float | None, t3_raw: float | None = None) -> str:
@@ -59,8 +66,44 @@ def _number(value: object) -> float | None:
     return float(value)
 
 
+class ExtractAirChooser:
+    """Whether the duct sensor is the extract temperature right now (1.14.0-beta.32).
+
+    ``choose`` returns (the duct value to use or None, status). Status is
+    ok, not_configured (no sensor has the role: plain T3, nothing to warn
+    about), missing, stale, range, disagree or returning (healthy again but
+    waiting RETURN_AFTER_S after a fault). Anything but ok and not_configured
+    means the Pi is falling back to the unit's raw T3.
+    """
+
+    def __init__(self) -> None:
+        self.in_use = False
+        self.fault_at: float | None = None
+        self.status = "not_configured"
+
+    def choose(self, now: float, *, configured: bool, value: float | None, age: float | None,
+               t3_raw: float | None) -> tuple[float | None, str]:
+        if not configured:
+            self.in_use, self.fault_at, self.status = False, None, "not_configured"
+            return None, self.status
+        status = sensor_status(value, age, t3_raw)
+        if status == "none":
+            status = "missing"
+        if status != "ok":
+            # Only a fault after the sensor was used (or while it waits to return) starts the wait.
+            if self.in_use or self.fault_at is not None:
+                self.fault_at = now
+            self.in_use = False
+        elif self.fault_at is not None and now - self.fault_at < RETURN_AFTER_S:
+            status = "returning"
+        else:
+            self.in_use = True
+        self.status = status
+        return (round(float(value), 2) if self.in_use and value is not None else None), status
+
+
 class T3OffsetLearner:
-    """Learns duct sensor − raw T3 during calm running; only a suggestion."""
+    """Learns duct sensor − raw T3 during calm running; information only (T3 is never corrected)."""
 
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path else None
@@ -185,7 +228,9 @@ class T3OffsetLearner:
             "duct_t3_offset_samples": len(self.samples),
             "duct_t3_offset_samples_needed": SAMPLES_MIN,
             "duct_t3_offset_learning": self.state,
+            # 1.14.0-beta.32: the same median, named for what it now is: how far the unit's T3 is off.
+            "extract_duct_t3_difference_k": self.suggestion(),
         }
 
 
-__all__ = ["ROLE", "STALE_S", "T3OffsetLearner", "sensor_status"]
+__all__ = ["ROLE", "RETURN_AFTER_S", "STALE_S", "ExtractAirChooser", "T3OffsetLearner", "sensor_status"]

@@ -1335,24 +1335,43 @@ class Gateway:
             return f"{value:.2f}"
         return str(value)
 
-    def _t3_offset(self) -> float:
-        """The user's T3 correction (duct_t3_offset_k), 0 until the controller exists."""
-        try:
-            offset = float(self.controller.config.data.get("duct_t3_offset_k") or 0.0)
-        except (AttributeError, TypeError, ValueError):
-            return 0.0
-        return offset if math.isfinite(offset) and -3.0 <= offset <= 3.0 else 0.0
+    def _extract_air(self, raw: object) -> object:
+        """The extract temperature the Pi uses and sends for this raw T3 sample (1.14.0-beta.32).
+
+        The own 1-Wire sensor in the extract duct (role "extract_duct") while
+        it is healthy, else the unit's raw T3. Neither gets a correction.
+        ``extract_air_source`` ("onewire_extract_duct"/"t3") and
+        ``extract_air_status`` (see extract_duct_sensor.ExtractAirChooser) say
+        which, so a fall back to T3 is never silent.
+        """
+        if not isinstance(raw, (int, float)) or isinstance(raw, bool) or not math.isfinite(raw):
+            return raw
+        duct, status = None, "not_configured"
+        choose = getattr(getattr(self, "controller", None), "extract_air_for", None)
+        if choose is not None:
+            try:
+                duct, status = choose(float(raw))
+            except Exception as error:  # noqa: BLE001 - a broken choice must never lose T3
+                LOG.debug("Extract air choice unavailable: %s", error)
+                duct, status = None, "error"
+        self.state["extract_air_source"] = "onewire_extract_duct" if duct is not None else "t3"
+        self.state["extract_air_status"] = status
+        # 0/1 for the history, so a change of basis can be seen there.
+        self.state["extract_air_from_duct"] = 1.0 if duct is not None else 0.0
+        return duct if duct is not None else raw
 
     def publish(self, key: str, value: object, *, source: str | None = None):
-        # T3 (extract air) reads too low on the unit. The correction is added
-        # here, once, where every T3 sample enters, so control, MQTT/HA, the
-        # API, history and the WebUI all see the corrected value. The unit's
-        # own value is kept as extract_temp_raw / extract_temperature_raw;
-        # that raw value is what the Pi writes back to HAC1 (register 182).
+        # The extract temperature (T3) is chosen here, once, where every T3
+        # sample enters, so control, learning, MQTT/HA, the API, history and
+        # the WebUI all see the same value: the own extract duct sensor while
+        # it is healthy, else the unit's raw T3 (1.14.0-beta.32; until beta.31
+        # the user's duct_t3_offset_k was added here, it no longer is). The
+        # unit's own value is always kept as extract_temp_raw /
+        # extract_temperature_raw; that raw value is what the Pi writes back
+        # to HAC1 (register 182).
         if key in T3_KEYS:
             self.state[f"{key}_raw"] = value
-            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-                value = round(float(value) + self._t3_offset(), 2)
+            value = self._extract_air(value)
         # Stamp every received sample, including unchanged values. Status/ACK
         # traffic must never refresh a different measurement's lifetime.
         if key in CONTROL_SENSOR_TIMESTAMPS:
@@ -1986,9 +2005,11 @@ class Gateway:
             value = float(self.state[key])
             raw = self.state.get(f"{key}_raw")
             if key in T3_KEYS and isinstance(raw, (int, float)) and not isinstance(raw, bool):
-                # HAC1 gets the unit's own T3, never the corrected one: HAC1's
-                # register 182 is read back as T3, so a corrected word would be
-                # corrected again on every round trip.
+                # HAC1 gets the unit's own T3, never the extract duct sensor
+                # (1.14.0-beta.32) or a corrected value: HAC1's register 182 is
+                # read back as T3, so anything else would replace the unit's raw
+                # T3 (extract_temp_raw) and the duct sensor would be compared
+                # with itself.
                 value = float(raw)
             if key == "outdoor_temp" and frost_lock:
                 # HAC1 locks the afterheat out at 15 C outdoor. While it freezes a

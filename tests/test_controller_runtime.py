@@ -286,8 +286,8 @@ class ExtractDuctLossTests(unittest.TestCase):
 
 class ExtractDuctLossCorrectionTests(unittest.TestCase):
     def test_corrections_apply_to_the_duct_loss_only(self):
-        # Since 1.14.0-beta.16 the gateway adds duct_t3_offset_k where T3 comes
-        # in (20.0 raw + 0.7); the duct loss must not add it a second time.
+        # The duct loss takes the extract temperature as the gateway gives it
+        # (since 1.14.0-beta.32 never corrected); duct_t3_offset_k is ignored.
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         runtime = ControllerRuntime(gateway_state={"extract_temp": 20.7}, hardware=HardwareAdapter(),

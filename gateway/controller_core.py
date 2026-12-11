@@ -1088,6 +1088,9 @@ class ControllerState:
                 cleaned[key] = 0
         cleaned["confidence"] = value.get("confidence") if value.get("confidence") in ("none", "low", "ok") else "none"
         cleaned["last"] = value.get("last") if isinstance(value.get("last"), dict) else None
+        # 1.14.0-beta.32: which T3 the figures come from (duct sensor or the unit's), and the windows of a new one.
+        cleaned["t3_source"] = value.get("t3_source") if isinstance(value.get("t3_source"), str) else None
+        cleaned["pending"] = value.get("pending") if isinstance(value.get("pending"), dict) else None
         return cleaned
 
     def _clean_airflow(self, value: object) -> dict[str, dict[str, int]]:

@@ -1,4 +1,4 @@
-"""Own extract duct sensor: role, fallback and the T3 correction suggestion (Claude AI, 2026-12-11)."""
+"""Own extract duct sensor: role, fallback and how far T3 is off (Claude AI, 2026-12-11; beta.32 as the extract temperature)."""
 import sys
 import tempfile
 import time
@@ -12,7 +12,7 @@ import extract_duct_sensor as eds
 from controller_core import ControllerError, HardwareAdapter
 from controller_runtime import ControllerRuntime
 from diagnostics import Diagnostics
-from extract_duct_sensor import T3OffsetLearner, sensor_status
+from extract_duct_sensor import ExtractAirChooser, T3OffsetLearner, sensor_status
 from onewire_extras import ROLES, UNIQUE_ROLES, clean_roles
 
 DUCT_ID = "28-0000000000aa"
@@ -32,6 +32,14 @@ def make_runtime(test, state, **config):
 def with_duct_sensor(runtime, value, age=5.0):
     runtime.configure({"onewire_roles": {DUCT_ID: {"role": "extract_duct", "name": ""}}}, apply=False)
     runtime.onewire.readings = {DUCT_ID: (value, time.monotonic() - age)}
+
+
+def feed_t3(runtime, raw):
+    """What the gateway does with a raw T3 sample (Gateway.publish, 1.14.0-beta.32)."""
+    duct, status = runtime.extract_air_for(raw)
+    runtime.gateway_state.update({
+        "extract_temp": duct if duct is not None else raw, "extract_temp_raw": raw,
+        "extract_air_source": "onewire_extract_duct" if duct is not None else "t3", "extract_air_status": status})
 
 
 def calm(learner, start, minutes, duct=21.1, t3=20.3, fans=(50, 45), step=60.0):
@@ -60,11 +68,11 @@ class RoleTests(unittest.TestCase):
 
 
 class FallbackTests(unittest.TestCase):
-    STATE = {"extract_temp": 21.0, "extract_temp_raw": 20.3}
+    STATE = {"extract_temp": 20.3, "extract_temp_raw": 20.3}
 
     def loss_runtime(self):
         runtime = make_runtime(self, dict(self.STATE), duct_extract_source="room:Udsugningsrum",
-                               duct_rooms_offset_k=-0.6, duct_t3_offset_k=0.7)
+                               duct_rooms_offset_k=-0.6)
         runtime.room_inputs({"source": "home_assistant", "valid_for_s": 180, "rooms": {
             "Udsugningsrum": {"temperature": 21.9, "control": False}}})
         return runtime
@@ -73,8 +81,10 @@ class FallbackTests(unittest.TestCase):
         runtime = self.loss_runtime()
         snapshot = runtime.snapshot()
         self.assertEqual(snapshot["extract_rooms_temperature"], 21.3)
-        self.assertEqual(snapshot["extract_duct_loss_k"], 0.3)  # rooms 21.3 − corrected T3 21.0
+        self.assertEqual(snapshot["extract_duct_loss_k"], 1.0)  # rooms 21.3 − raw T3 20.3, nothing added
         self.assertEqual(snapshot["extract_air_temperature_source"], "t3")
+        self.assertEqual(snapshot["extract_air_status"], "not_configured")
+        self.assertFalse(snapshot["extract_air_fallback"])
         self.assertIsNone(snapshot["extract_duct_onewire_temperature"])
         self.assertEqual(snapshot["extract_duct_onewire_status"], "none")
         self.assertIsNone(snapshot["duct_t3_offset_suggested_k"])
@@ -82,23 +92,29 @@ class FallbackTests(unittest.TestCase):
     def test_healthy_sensor_is_used_raw_without_any_correction(self):
         runtime = self.loss_runtime()
         with_duct_sensor(runtime, 21.1)
+        feed_t3(runtime, 20.3)
         snapshot = runtime.snapshot()
-        self.assertEqual(snapshot["extract_duct_onewire_temperature"], 21.1)  # no duct_t3_offset_k added
+        self.assertEqual(snapshot["extract_duct_onewire_temperature"], 21.1)
         self.assertEqual(snapshot["extract_air_temperature"], 21.1)
         self.assertEqual(snapshot["extract_air_temperature_source"], "onewire_extract_duct")
         self.assertEqual(snapshot["extract_duct_loss_k"], 0.2)  # rooms 21.3 − duct 21.1
         self.assertEqual(snapshot["extract_duct_onewire_status"], "ok")
-        self.assertEqual(runtime.config.data["duct_t3_offset_k"], 0.7)
+        self.assertEqual(snapshot["extract_air_status"], "ok")
+        self.assertEqual(snapshot["extract_temp_raw"], 20.3)
 
     def test_stale_or_implausible_sensor_falls_back_to_t3(self):
         runtime = self.loss_runtime()
         with_duct_sensor(runtime, 21.1, age=eds.STALE_S + 30)
+        feed_t3(runtime, 20.3)
         snapshot = runtime.snapshot()
         self.assertEqual(snapshot["extract_air_temperature_source"], "t3")
-        self.assertEqual(snapshot["extract_duct_loss_k"], 0.3)
+        self.assertEqual(snapshot["extract_air_status"], "stale")
+        self.assertTrue(snapshot["extract_air_fallback"])
+        self.assertEqual(snapshot["extract_duct_loss_k"], 1.0)
         self.assertEqual(snapshot["extract_duct_onewire_status"], "stale")
         self.assertIsNone(snapshot["extract_duct_onewire_temperature"])
         with_duct_sensor(runtime, 31.0)  # 10 K from T3: not in the extract duct
+        feed_t3(runtime, 20.3)
         snapshot = runtime.snapshot()
         self.assertEqual(snapshot["extract_duct_onewire_status"], "disagree")
         self.assertEqual(snapshot["extract_air_temperature_source"], "t3")
@@ -111,6 +127,59 @@ class FallbackTests(unittest.TestCase):
         self.assertEqual(same["extract_recovery_percent"], 80.0)
         duct = Diagnostics().update({**base, "extract_recovery_temperature": 21.1}, now=1000.0)
         self.assertEqual(duct["extract_recovery_percent"], 80.1)
+
+
+class ChooserTests(unittest.TestCase):
+    def test_not_configured_is_plain_t3_without_a_warning(self):
+        chooser = ExtractAirChooser()
+        self.assertEqual(chooser.choose(0.0, configured=False, value=None, age=None, t3_raw=20.0),
+                         (None, "not_configured"))
+
+    def test_used_at_once_when_healthy_from_the_start(self):
+        chooser = ExtractAirChooser()
+        # Not read yet after a start: missing, but no wait once it reads.
+        self.assertEqual(chooser.choose(0.0, configured=True, value=None, age=None, t3_raw=20.0), (None, "missing"))
+        self.assertEqual(chooser.choose(15.0, configured=True, value=20.84, age=1.0, t3_raw=20.0), (20.84, "ok"))
+
+    def test_fault_then_wait_then_back(self):
+        chooser = ExtractAirChooser()
+        chooser.choose(0.0, configured=True, value=20.8, age=1.0, t3_raw=20.0)
+        for status, kwargs in (("stale", {"value": 20.8, "age": eds.STALE_S + 1}),
+                               ("range", {"value": 60.0, "age": 1.0}),
+                               ("disagree", {"value": 26.0, "age": 1.0}),
+                               ("missing", {"value": None, "age": None})):
+            self.assertEqual(chooser.choose(10.0, configured=True, t3_raw=20.0, **kwargs), (None, status))
+        self.assertEqual(chooser.choose(20.0, configured=True, value=20.8, age=1.0, t3_raw=20.0), (None, "returning"))
+        # A new fault while waiting starts the wait again.
+        chooser.choose(100.0, configured=True, value=None, age=None, t3_raw=20.0)
+        self.assertEqual(chooser.choose(10.0 + eds.RETURN_AFTER_S + 5, configured=True, value=20.8, age=1.0,
+                                        t3_raw=20.0), (None, "returning"))
+        self.assertEqual(chooser.choose(100.0 + eds.RETURN_AFTER_S, configured=True, value=20.8, age=1.0,
+                                        t3_raw=20.0), (20.8, "ok"))
+
+
+class FallbackAlarmTests(unittest.TestCase):
+    BASE = {"outdoor_temperature": 1.0, "extract_temperature": 21.0, "exhaust_temperature": 5.0}
+
+    def codes(self, diagnostics, feed, now):
+        return {alarm["code"] for alarm in diagnostics.update(dict(feed), now=now)["diagnostics_alarms"]}
+
+    def test_fallback_raises_a_warning_after_its_delay(self):
+        diagnostics = Diagnostics()
+        feed = {**self.BASE, "extract_air_status": "stale"}
+        self.assertNotIn("extract_duct_fallback", self.codes(diagnostics, feed, 1000.0))
+        result = diagnostics.update(dict(feed), now=1000.0 + 301)
+        alarm = next(a for a in result["diagnostics_alarms"] if a["code"] == "extract_duct_fallback")
+        self.assertEqual(alarm["severity"], "warning")
+        self.assertIn("anlæggets egen T3", alarm["text"])
+        self.assertIn("ikke målt", alarm["text"])
+
+    def test_no_warning_when_in_use_or_never_fitted(self):
+        for status in ("ok", "not_configured", None):
+            diagnostics = Diagnostics()
+            feed = {**self.BASE, "extract_air_status": status}
+            diagnostics.update(dict(feed), now=1000.0)
+            self.assertNotIn("extract_duct_fallback", self.codes(diagnostics, feed, 2000.0))
 
 
 class LearnerTests(unittest.TestCase):
@@ -173,19 +242,16 @@ class LearnerTests(unittest.TestCase):
 
 
 class UseSuggestionTests(unittest.TestCase):
-    def test_suggestion_is_only_applied_when_asked(self):
-        runtime = make_runtime(self, {"extract_temp": 21.0, "extract_temp_raw": 20.3}, duct_t3_offset_k=0.7)
-        with self.assertRaises(ControllerError):
-            runtime.configure({"duct_t3_offset_use_suggestion": True}, apply=False)
+    def test_difference_is_shown_but_never_applied(self):
+        runtime = make_runtime(self, {"extract_temp": 21.0, "extract_temp_raw": 20.3}, duct_t3_offset_k=0.0)
         runtime.t3_offset_learner.samples = [0.8] * eds.SAMPLES_MIN
         snapshot = runtime.snapshot()
-        self.assertEqual(snapshot["duct_t3_offset_suggested_k"], 0.8)
-        self.assertEqual(snapshot["duct_t3_offset_k"], 0.7)  # learning never changes the setting
-        with self.assertRaises(ControllerError):
-            runtime.configure({"duct_t3_offset_use_suggestion": "ja"}, apply=False)
-        snapshot = runtime.configure({"duct_t3_offset_use_suggestion": True}, apply=False)
-        self.assertEqual(snapshot["duct_t3_offset_k"], 0.8)
-        self.assertNotIn("duct_t3_offset_use_suggestion", runtime.config.data)
+        self.assertEqual(snapshot["extract_duct_t3_difference_k"], 0.8)
+        self.assertEqual(snapshot["duct_t3_offset_suggested_k"], 0.8)  # old name kept for older clients
+        self.assertEqual(snapshot["duct_t3_offset_k"], 0.0)
+        with self.assertRaises(ControllerError):  # "Brug forslag" is gone: T3 is never corrected
+            runtime.configure({"duct_t3_offset_use_suggestion": True}, apply=False)
+        self.assertEqual(runtime.config.data["duct_t3_offset_k"], 0.0)
 
     def test_runtime_learning_follows_the_tick_inputs(self):
         state = {"extract_temp": 21.0, "extract_temp_raw": 20.3, "fan_extract_percent": 50,

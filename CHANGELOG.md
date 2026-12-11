@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.14.0-beta.32
+- **Kanalføleren er nu udsugningstemperaturen overalt:** Når føleren i udsugningskanalen måler rigtigt, bruger og sender Pi'en den i stedet for anlæggets egen T3. Det gælder styringen (rumtemperatur til frikøling, natkøling og eftervarme, når der ikke er rum fra Home Assistant, sommerlåsen på eftervarmen og fugten inde), luftbalancen, genvindingen, kanaltabet, diagnosen, historikken, MQTT, API'et og WebUI'et. Udeluften (T1), afkastet (T4) og frostsikringen i eftervarmefladen er som før. T2 før eftervarmen kom i forvejen fra 1-Wire-føleren med rollen T2.
+  - **Ingen rettelser:** Hverken kanalføleren eller T3 får lagt noget til. T3-rettelsen bruges ikke længere, og knappen "Brug forslag" er fjernet. Forskellen mellem kanalføleren og T3 vises stadig, kun til oplysning.
+  - **Anlæggets egen T3 kan stadig ses:** Den gemmes som rå værdi (`extract_temp_raw`), også i historikken, og vises ved siden af kanalføleren.
+  - **Tilbagefald synes:** Svarer kanalføleren ikke, er målingen for gammel, urimelig eller mere end 5 grader fra T3, bruger Pi'en anlæggets egen T3. Det står under Teknik → 1-Wire-følere og i Indeklima, og diagnosen giver en advarsel efter 5 minutter. Når føleren måler igen, venter Pi'en 2 minutter, før den bruges igen, så den ikke skifter frem og tilbage.
+  - **Luftbalancen springer ikke:** Målinger lavet med kanalføleren blandes ikke med målinger lavet med T3. De gamle bruges, indtil kanalføleren selv har 8 gode målinger over 2 nætter, så luftbalancen hverken hopper eller bliver usikker ved skiftet.
+  - **Eftervarmen (HAC 1) får stadig anlæggets egen T3,** fordi Pi'en læser den værdi tilbage som T3.
+- Nye felter: `extract_air_status`, `extract_air_fallback`, `extract_air_source`, `extract_air_from_duct` og `extract_duct_t3_difference_k`; ny alarm `extract_duct_fallback`. Home Assistant skal vise `extract_air_temperature`, når `extract_air_temperature_source` er `onewire_extract_duct` (se [docs/CONTROLLER_API.md](docs/CONTROLLER_API.md#the-extract-temperature-1140-beta32)).
+
 ## 1.14.0-beta.31
 - **Ny føler i udsugningskanalen:** En 1-Wire-føler (DS18B20) kan nu få rollen "Udsugningskanal". Den sidder i udsugningskanalen lige før anlægget og måler den luft, anlægget suger ind, uden den fejl anlæggets egen T3 har. Rollen vælges under Teknik → Controller & Hardware → 1-Wire-følere, hvor alle følere nu kan få deres rolle. Kun én føler kan have rollen.
   - **Bruges i kanaltab og genvinding:** Når føleren måler fornuftigt (ny måling, rimelig værdi og højst 5 grader fra T3), bruges den i stedet for T3 med rettelse, når kanaltabet og genvindingen regnes ud. Kanaltabet er så rummene minus kanalføleren. Måler den ikke, er alt som før.

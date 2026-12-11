@@ -201,6 +201,10 @@ class OneWireExtras:
                 return (None, None) if value is None else (float(value), max(0.0, now - read_at))
         return None, None
 
+    def has_role(self, role: str) -> bool:
+        """True when a sensor was given this role in the WebUI, whether or not it answers."""
+        return any(isinstance(entry, dict) and entry.get("role") == role for entry in (self._roles() or {}).values())
+
     def by_role(self, role: str, now: float | None = None) -> float | None:
         for sensor in self.sensors(now):
             if sensor["role"] == role and sensor["temperature"] is not None:

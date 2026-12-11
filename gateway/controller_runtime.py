@@ -22,7 +22,7 @@ from advanced_control import absolute_humidity, dry_air_stats, fan_curve, fit_fa
 from air_balance import HeatBalanceLearner, adopt, balance_from_temperatures, summarize, window_record
 from onewire_extras import OneWireExtras
 import extract_duct_sensor
-from extract_duct_sensor import T3OffsetLearner
+from extract_duct_sensor import ExtractAirChooser, T3OffsetLearner
 from afterheat_air_source import AIR_RANGE_C, ONEWIRE_STALE_S, AirChoice, AirSourceSelector, suggest_after_coil
 from afterheat_pilot import STALE_S as PILOT_STALE_S
 from afterheat_water import DISTRICT_FRESH_S, WATER_SIGNAL_FIELDS
@@ -202,8 +202,10 @@ class ControllerRuntime:
         # Heat balance of the exchanger: learns the duct ratio for the air balance.
         learned = self.config.data.get("balance_learned") or {}
         self.balance_learner = HeatBalanceLearner(learned.get("idle_power_w"))
-        # The own extract duct sensor learns the T3 correction; only offered, never applied by itself.
+        # The own extract duct sensor learns how far T3 is off; information only, T3 is never corrected.
         self.t3_offset_learner = T3OffsetLearner(self.config.path.parent / "t3_offset_learning.json")
+        # Whether the duct sensor is the extract temperature right now (1.14.0-beta.32, see extract_air_for).
+        self.extract_air_chooser = ExtractAirChooser()
 
     @staticmethod
     def _first(state: dict[str, object], *keys: str):
@@ -316,7 +318,8 @@ class ControllerRuntime:
         room_temperature, room_source = self._afterheat_room_temperature(room, extract_temp)
         self.afterheat_room_source_used = room_source if room_temperature is not None else None
         # Free cooling and the afterheat use the same room temperature: by
-        # default the HA room average, else the extract air (T3).
+        # default the HA room average, else the extract air (the own duct
+        # sensor when healthy, else the unit's T3; 1.14.0-beta.32).
         self.engine.update_measurements(
             # The unit's RH sensor reads 9-14 % where the rooms have 30 %: below 20 % it is not a room value.
             rh=self._safe_number(self._first(state, "humidity", "relative_humidity"), UNIT_RH_MIN_PLAUSIBLE, 100),
@@ -625,7 +628,7 @@ class ControllerRuntime:
         return names
 
     def _t3_raw(self) -> float | None:
-        """The unit's own T3 without the user's correction (duct_t3_offset_k)."""
+        """The unit's own T3 as it reads it (since 1.14.0-beta.32 never corrected)."""
         return self._safe_number(self._first(self._local_state(), "extract_temp_raw", "extract_temperature_raw"), -30, 60)
 
     def extract_duct_reading(self, now: float | None = None) -> tuple[float | None, float | None, str]:
@@ -638,25 +641,48 @@ class ControllerRuntime:
         value, age = self.onewire.reading(extract_duct_sensor.ROLE, mono)
         return value, age, extract_duct_sensor.sensor_status(value, age, self._t3_raw())
 
-    def extract_air_measured(self) -> tuple[float | None, str | None]:
-        """The extract air reaching the unit: the own duct sensor when healthy, else T3 with its correction.
+    def extract_air_for(self, t3_raw: float | None, now: float | None = None) -> tuple[float | None, str]:
+        """The extract temperature the Pi uses and sends in place of this raw T3 sample (1.14.0-beta.32).
 
-        Returns (value, source): "onewire_extract_duct" or "t3".
+        Called by the gateway for every T3 sample (Gateway.publish). Returns
+        (the duct sensor's raw reading, status) while the sensor is healthy,
+        else (None, status): the gateway then keeps the unit's raw T3. Status:
+        see extract_duct_sensor.ExtractAirChooser. No correction is added.
         """
-        value, _, status = self.extract_duct_reading()
-        if status == "ok" and value is not None:
-            return round(float(value), 2), "onewire_extract_duct"
+        mono = time.monotonic() if now is None else now
+        value, age = self.onewire.reading(extract_duct_sensor.ROLE, mono)
+        return self.extract_air_chooser.choose(
+            mono, configured=self.onewire.has_role(extract_duct_sensor.ROLE), value=value, age=age, t3_raw=t3_raw)
+
+    def extract_air_source(self) -> str:
+        """Where the extract temperature in the state comes from: "onewire_extract_duct" or "t3"."""
+        source = self.gateway_state.get("extract_air_source")
+        return source if source in ("onewire_extract_duct", "t3") else "t3"
+
+    def extract_air_measured(self) -> tuple[float | None, str | None]:
+        """The extract air reaching the unit and its source ("onewire_extract_duct" or "t3").
+
+        Since 1.14.0-beta.32 the gateway has already put the duct sensor in
+        place of T3 where T3 enters, so this is simply the extract temperature.
+        """
         t3 = self._safe_number(self._first(self._local_state(), "extract_temp", "extract_temperature"), -30, 60)
-        return (t3, "t3") if t3 is not None else (None, None)
+        return (t3, self.extract_air_source()) if t3 is not None else (None, None)
 
     def _extract_duct_status(self) -> dict[str, object]:
-        """The own extract duct sensor and the T3 correction it suggests (1.14.0-beta.31)."""
+        """The own extract duct sensor, whether it is in use, and how far T3 is off (1.14.0-beta.31/32)."""
         value, age, status = self.extract_duct_reading()
         fresh = value is not None and age is not None and age <= extract_duct_sensor.STALE_S
+        air_status = self.gateway_state.get("extract_air_status")
+        if not isinstance(air_status, str):
+            air_status = "not_configured" if not self.onewire.has_role(extract_duct_sensor.ROLE) else "missing"
         return {
             "extract_duct_onewire_temperature": round(float(value), 2) if fresh else None,
             "extract_duct_onewire_age_seconds": round(age, 1) if age is not None else None,
             "extract_duct_onewire_status": status,
+            # ok: the duct sensor is the extract temperature; not_configured: no sensor, plain T3;
+            # anything else: the Pi has fallen back to the unit's raw T3 (diagnostics alarm extract_duct_fallback).
+            "extract_air_status": air_status,
+            "extract_air_fallback": air_status not in ("ok", "not_configured"),
             **self.t3_offset_learner.status(),
         }
 
@@ -683,34 +709,25 @@ class ControllerRuntime:
         )
 
     def _t3_suggestion_actions(self, patch: dict[str, object]) -> dict[str, object]:
-        """"Brug forslag": duct_t3_offset_use_suggestion=true becomes duct_t3_offset_k = the suggestion."""
+        """"Brug forslag" (beta.31) is gone: since 1.14.0-beta.32 T3 is never corrected."""
         if not isinstance(patch, dict) or "duct_t3_offset_use_suggestion" not in patch:
             return patch
         patch = dict(patch)
-        wanted = patch.pop("duct_t3_offset_use_suggestion")
-        if wanted is False:
+        if patch.pop("duct_t3_offset_use_suggestion") is False:
             return patch
-        if wanted is not True:
-            raise ControllerError("duct_t3_offset_use_suggestion skal være true")
-        if "duct_t3_offset_k" in patch:
-            raise ControllerError("Brug forslag og duct_t3_offset_k kan ikke sendes sammen")
-        suggestion = self.t3_offset_learner.suggestion()
-        if suggestion is None:
-            raise ControllerError("Der er intet forslag til T3-korrektionen endnu")
-        patch["duct_t3_offset_k"] = round(suggestion, 2)
-        return patch
+        raise ControllerError("T3 rettes ikke længere: kanalføleren bruges som udsugningstemperatur, og ellers anlæggets egen T3")
 
     def _extract_duct_loss(self) -> dict[str, float | None]:
         """How much the extract air cools on its way from the rooms to the unit.
 
         The rooms are an HA room chosen in duct_extract_source (the average of
-        the rooms with an extract valve). The air at the unit is the own extract
-        duct sensor when it is healthy (1.14.0-beta.31), else T3. The share is
-        the loss divided by the difference between the rooms and the loft, so it
-        does not change with the weather: a leak or a poorly insulated duct
-        shows as a steady share. duct_rooms_offset_k corrects the room sensors,
-        here only. T3 already carries duct_t3_offset_k: the gateway adds it
-        where T3 comes in. The duct sensor gets no correction.
+        the rooms with an extract valve). The air at the unit is the extract
+        temperature: the own extract duct sensor when it is healthy, else the
+        unit's raw T3 (the gateway chooses where T3 comes in, 1.14.0-beta.32).
+        The share is the loss divided by the difference between the rooms and
+        the loft, so it does not change with the weather: a leak or a poorly
+        insulated duct shows as a steady share. duct_rooms_offset_k corrects
+        the room sensors, here only. Neither extract value is corrected.
         """
         rooms = self._source_value(self._measuring_source("duct_extract_source"), "temperature")
         t3, source = self.extract_air_measured()
@@ -1944,6 +1961,8 @@ class ControllerRuntime:
             "t1": self._safe_number(self._first(state, "outdoor_temp", "outdoor_temperature"), -50, 60),
             "t2": self.onewire.by_role("t2"),
             "t3": self._safe_number(self._first(state, "extract_temp", "extract_temperature"), -30, 60),
+            # Which sensor T3 is (1.14.0-beta.32): windows from the duct sensor and from the unit's T3 are never mixed.
+            "t3_source": self.extract_air_source(),
             "t4": self._safe_number(self._first(state, "exhaust_temp", "exhaust_temperature"), -50, 60),
             # The condensation check needs the humidity of the extract air, i.e. of the rooms: the unit's
             # own RH sensor reads about 10 % where the rooms have 30 %, which hid every condensation.
@@ -2032,7 +2051,8 @@ class ControllerRuntime:
         result.update(self._smart_input_snapshot())
         result["co2_raw"] = self.gateway_state.get("co2_raw")
         result["co2_measured"] = self.gateway_state.get("co2")
-        # T3 is corrected where it comes in (duct_t3_offset_k); the unit's own value for diagnostics.
+        # Since 1.14.0-beta.32 extract_temp is the own duct sensor while it is healthy; the unit's own T3
+        # stays available as raw data for comparison.
         result["extract_temp_raw"] = self._local_state().get("extract_temp_raw")
         writes_allowed = self.master.writes_allowed()
         # T2 before the afterheat coil is only a real measurement from a 1-Wire
@@ -2599,9 +2619,11 @@ class ControllerRuntime:
             state = self._local_state()
             feed.update({
                 "outdoor_temperature": self._safe_number(self._first(state, "outdoor_temp", "outdoor_temperature"), -50, 60),
+                # The extract temperature: the own duct sensor when healthy, else the unit's raw T3 (1.14.0-beta.32).
                 "extract_temperature": self._safe_number(self._first(state, "extract_temp", "extract_temperature"), -30, 60),
-                # The extract-side recovery uses the own duct sensor when it is healthy (1.14.0-beta.31).
                 "extract_recovery_temperature": self.extract_air_measured()[0],
+                # The unit's own T3, for the check that the unit's sensors do not stand still.
+                "extract_temperature_raw": self._t3_raw(),
                 "exhaust_temperature": self._safe_number(self._first(state, "exhaust_temp", "exhaust_temperature"), -50, 60),
                 "filter_life_percent": state.get("filter_life_percent"),
                 "filter_hours_since_change": state.get("filter_hours_since_change"),

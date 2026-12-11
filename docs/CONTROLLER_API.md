@@ -229,19 +229,40 @@ With `hw_afterheat: no` the controller writes nothing to the HAC1 and runs no af
 
 Since 1.14.0-beta.31 a DS18B20 in the extract duct just before the unit can have the 1-Wire role `extract_duct` ("Udsugningskanal"), set in `onewire_roles` like the other roles (only one sensor may have it). Its value is the driver's raw reading: no correction is ever added to a 1-Wire sensor.
 
-While it is healthy (read within 60 s, 0..45 °C and within 5 K of the unit's raw T3) it replaces the corrected T3 as the air reaching the unit in the duct loss (`extract_duct_loss_k` = extract rooms − duct sensor) and in the extract-side recovery (`extract_recovery_percent`). Otherwise both work exactly as before (T3 with `duct_t3_offset_k`).
+### The extract temperature (1.14.0-beta.32)
+
+Since 1.14.0-beta.32 the duct sensor **is** the extract temperature while it is healthy (read within 60 s, 0..45 °C and within 5 K of the unit's raw T3). The gateway chooses where every T3 sample enters, so everything the Pi uses and sends gets the same value: `extract_temp` / `extract_temperature` in `/state.json`, MQTT and the history, the control engine (room-temperature fallback for free cooling, night cooling and the afterheat, the afterheat summer lock, indoor absolute humidity), the heat balance, the supply-side and extract-side recovery, the duct loss, the T2 estimate, the unit's extract RH (`relative_humidity`) and the diagnostics. When it is not healthy everything falls back to the unit's raw T3, visibly (see `extract_air_status` and the alarm `extract_duct_fallback`). After a fault the sensor must read well for 120 s before it is used again, so a sensor on the edge does not flip back and forth.
+
+**Nothing is corrected.** `duct_t3_offset_k` is no longer added to T3 (it is still accepted and stored, but ignored), and the duct sensor never gets an offset. The unit's own T3 stays available as raw data:
+
+| Field | Where | Meaning |
+| --- | --- | --- |
+| `extract_temp` / `extract_temperature` | `/state.json`, MQTT, history | The extract temperature: the duct sensor while healthy, else the unit's raw T3 |
+| `extract_temp_raw` / `extract_temperature_raw` | `/state.json`; `extract_temp_raw` also in `/api/controller/state` and the history | The unit's own T3, never corrected |
+| `extract_air_source` | `/state.json` | `onewire_extract_duct` or `t3` |
+| `extract_air_status` | `/state.json`, `/api/controller/state` | `ok` (duct sensor in use), `not_configured` (no sensor has the role: plain T3, no warning), or why the Pi falls back to T3: `missing`, `stale`, `range`, `disagree`, `returning` (healthy again, waiting 120 s), `error` |
+| `extract_air_fallback` | `/api/controller/state` | `true` when a duct sensor is fitted but the Pi uses T3 (`extract_air_status` not `ok`/`not_configured`) |
+| `extract_air_from_duct` | `/state.json`, history | 1 while the duct sensor is used, 0 otherwise |
+| `extract_air_temperature` / `extract_air_temperature_source` | `/api/controller/state` | The extract temperature and its source (`onewire_extract_duct` or `t3`). **Home Assistant** should show `extract_air_temperature` as the extract temperature while `extract_air_temperature_source` is `onewire_extract_duct` (like `actual_supply_air_temperature` for the supply air), and otherwise the bus value without any offset; the raw RS485 stream (TCP mirror) only carries the unit's T3 |
+
+The diagnostics alarm `extract_duct_fallback` (warning, after 5 minutes) says that the duct sensor is not used and why. The check that the unit's sensors do not stand still watches the unit's raw T3.
+
+HAC1 (register 182, written by the Pi as bus master) still gets the unit's raw T3: the Pi reads that register back as T3, so anything else would replace `extract_temp_raw`, and the duct sensor would be compared with itself. The unit itself is never given a T3.
+
+The heat balance keeps windows measured with the duct sensor apart from windows measured with the unit's T3 (`t3_source` per window, and `balance_learned.t3_source` / `balance_learned.pending`): the unit's T3 windows carry on until the duct sensor's own windows are confident (8 windows over 2 nights), so the change of sensor neither jumps the duct ratio nor makes it uncertain. A window in which the sensor changes is started again.
+
+### Sensor status and how far T3 is off
 
 | Field | Meaning |
 | --- | --- |
 | `extract_duct_onewire_temperature` | The duct sensor in °C, raw; `null` without a sensor or a reading older than 60 s |
 | `extract_duct_onewire_age_seconds` | Age of its last reading |
 | `extract_duct_onewire_status` | `ok`, `none` (no sensor with the role or no reading), `stale`, `range`, `disagree` (more than 5 K from the raw T3) |
-| `extract_air_temperature` / `extract_air_temperature_source` | The air at the unit used for the duct loss and recovery, and its source: `onewire_extract_duct` or `t3` |
-| `duct_t3_offset_suggested_k` | Suggested T3 correction: the median of (duct sensor − raw T3), sampled once a minute during calm running (no bypass, standby, unit frost protection, fireplace or fan change for 15 minutes, both readings within 0.4 K over 10 minutes). `null` until 120 samples (2 hours) or outside −3..3 K |
+| `extract_duct_t3_difference_k` | How far the unit's T3 is off: the median of (duct sensor − raw T3), sampled once a minute during calm running (no bypass, standby, unit frost protection, fireplace or fan change for 15 minutes, both readings within 0.4 K over 10 minutes). `null` until 120 samples (2 hours) or outside −3..3 K. Information only. `duct_t3_offset_suggested_k` is the same value under its beta.31 name |
 | `duct_t3_offset_samples` / `duct_t3_offset_samples_needed` | Samples so far (the last 720 are kept, also over restarts) and how many are needed |
 | `duct_t3_offset_learning` | `no_sensor`, `no_t3`, `standby`, `bypass`, `frost`, `fireplace`, `fan_change`, `settling`, `unsteady`, `learning`, `ready` |
 
-The suggestion is never applied by itself. `POST /api/controller/config` with `{"duct_t3_offset_use_suggestion": true}` sets `duct_t3_offset_k` to the suggestion (same permission as `duct_t3_offset_k`); without a suggestion it answers 400. It cannot be sent together with `duct_t3_offset_k`.
+The beta.31 action `{"duct_t3_offset_use_suggestion": true}` now answers 400, because T3 is no longer corrected (`false` is accepted and does nothing).
 
 ## Master rule
 

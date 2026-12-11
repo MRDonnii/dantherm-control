@@ -268,6 +268,43 @@ class HeatBalanceTests(unittest.TestCase):
         noisy = [{"t": night + i * 43200, "duct_ratio": 1.0 + (i % 2) * 0.3, "delta_t": 10.0} for i in range(10)]
         self.assertNotEqual(summarize(noisy, night + 10 * 43200)["confidence"], "ok")
 
+    def test_duct_sensor_windows_take_over_only_when_they_alone_are_confident(self):
+        # 1.14.0-beta.32: T3 becomes the duct sensor (a little warmer). The two are never mixed,
+        # and the old basis carries on until the new one has enough windows over two nights.
+        night = 22 * 3600.0
+        old = [{"t": night + i * 900, "duct_ratio": 1.15, "delta_t": 10.0} for i in range(6)]
+        old += [{"t": night + 86400 + i * 900, "duct_ratio": 1.15, "delta_t": 10.0} for i in range(6)]
+        start = night + 2 * 86400
+        new = [{"t": start + i * 900, "duct_ratio": 1.10, "delta_t": 10.0, "t3_source": "onewire_extract_duct"}
+               for i in range(9)]
+        summary = summarize(old + new, start + 9 * 900)
+        self.assertEqual(summary["confidence"], "ok")  # no drop to uncertain at the switch
+        self.assertEqual(summary["t3_source"], "t3")
+        self.assertEqual(summary["ratio"], 1.15)
+        self.assertEqual(summary["spread"], 0.0)  # the camps are not mixed
+        self.assertEqual(summary["pending"]["count"], 9)
+        self.assertEqual(len(summary["windows"]), 21)  # every window is kept
+        new += [{"t": start + 86400 + i * 900, "duct_ratio": 1.10, "delta_t": 10.0,
+                 "t3_source": "onewire_extract_duct"} for i in range(2)]
+        summary = summarize(old + new, start + 86400 + 2 * 900)
+        self.assertEqual(summary["t3_source"], "onewire_extract_duct")
+        self.assertEqual(summary["confidence"], "ok")
+        self.assertEqual(summary["ratio"], 1.10)
+        self.assertIsNone(summary["pending"])
+        # A single fallback window later does not throw the duct basis away.
+        back = [{"t": start + 2 * 86400, "duct_ratio": 1.2, "delta_t": 10.0, "t3_source": "t3"}]
+        self.assertEqual(summarize(old + new + back, start + 2 * 86400)["t3_source"], "onewire_extract_duct")
+
+    def test_a_change_of_t3_sensor_restarts_the_window(self):
+        learner = HeatBalanceLearner()
+        _, now = self.feed(learner, 0.0, 1800 + 600)
+        self.assertEqual(learner.window["t3_source"], "t3")
+        verdicts, now = self.feed(learner, now, 900 - 10, t3_source="onewire_extract_duct")
+        self.assertEqual(verdicts, [])  # the half window from the unit's T3 was dropped
+        verdicts, _ = self.feed(learner, now, 30, t3_source="onewire_extract_duct")
+        self.assertEqual(len(verdicts), 1)
+        self.assertEqual(verdicts[0]["t3_source"], "onewire_extract_duct")
+
     def test_adopt_moves_in_steps_and_ignores_wobble(self):
         self.assertEqual(adopt(None, 1.14), 1.14)
         self.assertEqual(adopt(1.14, 1.15), 1.14)

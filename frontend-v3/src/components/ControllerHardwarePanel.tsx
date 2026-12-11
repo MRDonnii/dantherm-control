@@ -60,7 +60,6 @@ const HARDWARE_NUMERIC_KEYS = new Set<string>([
   "fireplace_auto_on_temp",
   "fireplace_afterrun_minutes",
   "t2_offset_k",
-  "duct_t3_offset_k",
 ]);
 
 const ALGORITHMS: { key: string; label: string; help: string }[] = [
@@ -184,20 +183,6 @@ export function ControllerHardwarePanel({
   const chooseRole = (id: string, role: string) => setField("onewire_roles", withOneWireRole(draftRoles, roleSensors, id, role));
   const duct = extractDuctInfo(controller);
   const ductChosen = duct.assigned || roleSensors.some(s => draftRoleOf(s.id, s.role) === "extract_duct");
-  const [suggestBusy, setSuggestBusy] = useState(false);
-  const [suggestError, setSuggestError] = useState("");
-  const applyT3Suggestion = async () => {
-    setSuggestBusy(true);
-    setSuggestError("");
-    try {
-      const res = await postJson<Dict>("/api/controller/config", { duct_t3_offset_use_suggestion: true }, csrf);
-      onUpdated(res);
-    } catch (err) {
-      setSuggestError(err instanceof Error ? err.message : "Kunne ikke bruge forslaget");
-    } finally {
-      setSuggestBusy(false);
-    }
-  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
@@ -1017,44 +1002,20 @@ export function ControllerHardwarePanel({
             <div style={{ display: "flex", flexDirection: "column", gap: 10, paddingTop: 10, borderTop: "1px solid var(--border-subtle)" }}>
               <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Udsugningskanal</div>
               <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
-                Føleren sidder i udsugningskanalen lige før anlægget. Når den måler, bruges den i stedet for anlæggets T3,
-                når kanaltabet og genvindingen regnes ud. Måler den ikke, bruges T3 med rettelsen som før.
+                Føleren sidder i udsugningskanalen lige før anlægget. Når den måler rigtigt, er den udsugningstemperaturen
+                alle steder: styring, beregninger, historik og Home Assistant. Måler den ikke, bruger Pi&apos;en anlæggets
+                egen T3, og det står her og i diagnosen. Ingen af dem rettes.
               </div>
+              {duct.fallback && (
+                <div role="status" style={{ fontSize: "0.78rem", color: "var(--accent-amber)", fontWeight: 600 }}>
+                  Kanalføleren bruges ikke lige nu: {duct.usedText}.
+                </div>
+              )}
               <div className="kv-list">
                 <div className="kv-row"><span>Kanalføler</span><strong className="tabular">{duct.value !== null ? fmtTemp(duct.value) : duct.statusText}</strong></div>
-                <div className="kv-row"><span>Anlæggets T3 uden rettelse</span><strong className="tabular">{fmtTemp(duct.t3Raw)}</strong></div>
-                <div className="kv-row"><span>Kanaltab og genvinding måles med</span><strong>{duct.usedText}</strong></div>
-                <div className="kv-row"><span>Forslag til T3-rettelse</span><strong className="tabular" style={{ maxWidth: "62%", textAlign: "right" }}>{duct.suggested !== null ? fmtSignedK(duct.suggested) : duct.learningText}</strong></div>
-              </div>
-              <div className="field">
-                <label htmlFor="tech-t3-offset">T3-rettelse (K)</label>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  <input
-                    id="tech-t3-offset"
-                    type="number"
-                    min={-3}
-                    max={3}
-                    step={0.05}
-                    style={{ flex: "1 1 90px", minWidth: 0 }}
-                    value={numInputVal("duct_t3_offset_k", 0)}
-                    onChange={e => setNumberField("duct_t3_offset_k", e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    style={{ padding: "6px 10px", fontSize: "0.76rem", whiteSpace: "nowrap" }}
-                    disabled={duct.suggested === null || suggestBusy || hasUnsaved}
-                    onClick={() => void applyT3Suggestion()}
-                    title={hasUnsaved ? "Gem eller fortryd dine ændringer først" : "Sæt T3-rettelsen til forslaget"}
-                  >
-                    {duct.suggested !== null ? `Brug forslag ${fmtSignedK(duct.suggested)}` : "Brug forslag"}
-                  </button>
-                </div>
-                <small>
-                  Lægges til anlæggets T3 alle steder. Forslaget er forskellen mellem kanalføleren og T3, målt mens anlægget
-                  kører roligt. Det bruges kun, når du trykker på knappen.
-                </small>
-                {suggestError && <small style={{ color: "var(--accent-red)" }}>{suggestError}</small>}
+                <div className="kv-row"><span>Anlæggets T3</span><strong className="tabular">{fmtTemp(duct.t3Raw)}</strong></div>
+                <div className="kv-row"><span>Udsugning måles nu med</span><strong style={{ maxWidth: "62%", textAlign: "right" }}>{duct.usedText}</strong></div>
+                <div className="kv-row"><span>Kanalføler − T3, typisk</span><strong className="tabular" style={{ maxWidth: "62%", textAlign: "right" }}>{duct.difference !== null ? fmtSignedK(duct.difference) : duct.learningText}</strong></div>
               </div>
             </div>
           )}
