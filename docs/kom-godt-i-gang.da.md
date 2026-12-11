@@ -65,6 +65,8 @@ Kommandoen installerer seneste stabile version. Tilføj `--beta` for seneste bet
 
 Åbn `http://PI-IP:8080/`. Første gang opretter du selv ejerkontoen – der findes ingen standardadgangskode.
 
+Ny bruger? Følg [Første opsætning](foerste-opsaetning.da.md) trin for trin (med video): kun de indstillinger, der er vigtige første gang.
+
 <img src="images/1.3.2/first-user-setup.png" alt="Opret første bruger" width="300">
 
 Kontrollér derefter på **Overblik**:
