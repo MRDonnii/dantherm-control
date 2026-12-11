@@ -552,7 +552,7 @@ class SupervisorCrackTestTests(unittest.TestCase):
         cases = [
             (dict(before_heater=5.0), "Frostsikring: varmefladen blev for kold"),
             (dict(frost_sensor=11.0), "Frostføleren blev kølig"),
-            (dict(t2ah=18.8, t2ah_raw=18.8, before_heater=17.0), "Frostsikring: luften efter fladen blev for kold"),
+            (dict(t2ah=13.5, t2ah_raw=13.5, before_heater=17.0), "Frostsikring: luften efter fladen blev for kold"),
             (dict(unit_frost=True), "Anlæggets frostsikring skruer ned for tilluften: så passer målingen ikke"),
         ]
         for kw, reason in cases:
@@ -574,9 +574,17 @@ class SupervisorCrackTestTests(unittest.TestCase):
         # Air already close to the frost floor: not started.
         self.sup = ValveSupervisor()
         self.drive()
-        status = self.step(crack_test="start", t2ah=18.9, t2ah_raw=18.9, **frost)
+        status = self.step(crack_test="start", t2ah=13.9, t2ah_raw=13.9, before_heater=17.0, **frost)
         self.assertEqual(status["afterheat_valve_crack_test"]["status"], REFUSED)
-        self.assertIn("frostgrænsen", status["afterheat_valve_crack_test"]["reason"])
+        self.assertIn("for kold", status["afterheat_valve_crack_test"]["reason"])
+        # Winter air just behind the exchanger (about 18-19 °C with the valve closed) must not stop it
+        # (1.14.0-beta.26: the old floor + 1 K rule stopped every winter measurement).
+        self.sup = ValveSupervisor()
+        self.drive()
+        self.step(crack_test="start", **frost)
+        for _ in range(10):
+            status = self.step(t2ah=18.6, t2ah_raw=18.6, before_heater=17.0, **frost)
+        self.assertTrue(self.sup.crack_test.running, status["afterheat_valve_crack_test"])
 
     def test_no_reopening_after_a_warm_abort(self):
         self.drive()

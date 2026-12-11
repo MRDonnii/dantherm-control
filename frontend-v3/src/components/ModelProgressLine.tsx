@@ -31,6 +31,7 @@ export function ModelProgressLine({ controller, onOpen, full = false }: ModelPro
           alignItems: "baseline",
           gap: "6px",
           minWidth: 0,
+          maxWidth: "100%",
           fontSize: full ? "0.8rem" : "0.74rem",
           lineHeight: 1.3,
         }}
@@ -43,7 +44,17 @@ export function ModelProgressLine({ controller, onOpen, full = false }: ModelPro
             style={{
               color: "var(--text-secondary)",
               minWidth: 0,
-              ...(full ? {} : { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }),
+              // Højst to linjer, der ombrydes. En linje med nowrap gjorde siden bredere end mobilen i Safari
+              // (teksten skubbede panelet ud), 1.14.0-beta.26.
+              ...(full
+                ? {}
+                : {
+                    overflow: "hidden",
+                    display: "-webkit-box",
+                    WebkitBoxOrient: "vertical" as const,
+                    WebkitLineClamp: 2,
+                    overflowWrap: "anywhere" as const,
+                  }),
             }}
           >
             {detail}

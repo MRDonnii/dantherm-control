@@ -82,9 +82,12 @@ FROST_GUARD_PERCENT = 20.0    # while the frost sensor is within FROST_GUARD_K o
 FROST_GUARD_K = 4.0
 FROST_RAISE_MARGIN_K = 0.2    # air under ceil(frost floor) + this: open 2 % more every update
 FROST_RAISE_PERCENT = 2.0
-# The opening-point measurement under the frost lock (1.14.0-beta.24): the colder after-coil reading must stay
-# this far over ceil(frost floor), or it stops (it holds `low`, closed, for up to 5 min first).
-CRACK_FROST_MARGIN_K = 1.0
+# The opening-point measurement under the frost lock: the colder after-coil reading must stay at or above this,
+# or it stops. 1.14.0-beta.24 used ceil(frost floor) + 1 K (19 °C at an 18 °C floor), but with the valve closed the
+# air falls towards T2 (about 18-19 °C behind the exchanger in winter), so the measurement could never finish
+# (1.14.0-beta.26). The coil itself is guarded by the frost sensor and the warm-coil rule above; this only keeps
+# the air well clear of anything near freezing while the valve is held low for a few minutes.
+CRACK_AIR_MIN_C = 14.0
 AIR_STEER_DOWN_C = 29.0       # the air after the coil: from here never open more ...
 AIR_MAX_C = 30.0              # ... and from here close every update
 AIR_TARGET_MAX_C = 28.0       # the law never aims higher than this
@@ -1798,9 +1801,9 @@ class ValveSupervisor:
                     "Ikke mens det fryser og varmefladen er kold")
         if inp.frost_lock and raw is not None:
             cold_air = _air_low(raw, num(inp.air_low))
-            if cold_air < math.ceil(float(inp.frost_floor)) + CRACK_FROST_MARGIN_K:
+            if cold_air < CRACK_AIR_MIN_C:
                 return ("Frostsikring: luften efter fladen blev for kold" if running else
-                        "Ikke mens luften efter fladen er tæt på frostgrænsen")
+                        "Ikke mens luften efter fladen er for kold")
         return None
 
     def _crack_refusal(self, inp: PilotInputs, s: ValveSettings, raw: float | None, frost: float | None) -> str | None:
