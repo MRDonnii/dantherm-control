@@ -486,6 +486,33 @@ export interface AirSourceInfo {
   sensors: { id: string; temperature: number | null; role: string; name: string }[];
 }
 
+/** Eftervarmefladen (1.14.0-beta.33): vand eller el. Frostlåsen virker kun på en vandflade. */
+export interface CoilInfo {
+  /** Brugerens valg i formularen: "auto", "water" eller "electric". */
+  choice: "auto" | "water" | "electric";
+  /** Den flade styringen regner med lige nu (det gemte valg eller det automatisk fundne). */
+  water: boolean;
+  autoLabel: string;
+  help: string;
+}
+
+export function coilInfo(c: Dict, draftChoice?: string): CoilInfo {
+  const raw = draftChoice ?? str(c.afterheat_coil_choice, "auto");
+  const choice = raw === "water" || raw === "electric" ? raw : "auto";
+  const evidence = str(c.hw_water_coil_evidence);
+  const autoWater = str(c.afterheat_coil) === "water";
+  const water = choice === "auto" ? autoWater : choice === "water";
+  const autoLabel = autoWater
+    ? `Automatisk (vandflade${evidence ? `, fundet: ${evidence}` : ""})`
+    : "Automatisk (elflade, intet vand fundet endnu)";
+  const help = choice !== "auto"
+    ? (water ? "Valgt: vandflade. Frostlåsen beskytter den." : "Valgt: elflade. Den kan ikke fryse, så frostlåsen er ikke i brug.")
+    : autoWater
+      ? "Fundet af sig selv. Vælg selv, hvis det er forkert."
+      : "Skifter selv til vandflade, når der findes en HAC 1, vandfølere eller en Shelly-ventil.";
+  return { choice, water, autoLabel, help };
+}
+
 export function airSourceInfo(c: Dict): AirSourceInfo {
   const sensors = (Array.isArray(c.onewire_sensors) ? c.onewire_sensors : [])
     .filter((s): s is Dict => typeof s === "object" && s !== null)

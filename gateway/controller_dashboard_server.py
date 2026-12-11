@@ -45,7 +45,7 @@ LOG = logging.getLogger("passivelink-controller-web")
 # administrator key, or a logged-in user, may change them.
 API_ADMIN_ONLY_KEYS = frozenset({
     "frost_lock_enabled", "frost_lock_outdoor_c", "frost_lock_coil_c", "frost_lock_min_setpoint_c",
-    "onewire_roles", "room_setup", "afterheat_coil",
+    "onewire_roles", "room_setup", "afterheat_coil", "afterheat_coil_choice",
     "afterheat_actuator", "afterheat_shelly_host", "afterheat_shelly_ble", "afterheat_shelly_ble_mac",
     "afterheat_shelly_watchdog_s", "afterheat_shelly_renew_s", "afterheat_shelly_relay_min_w",
     "afterheat_valve_min_percent", "afterheat_valve_max_percent",

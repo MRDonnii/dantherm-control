@@ -5,6 +5,7 @@ import {
   afterCoilCandidates,
   airSourceInfo,
   airSourceLine,
+  coilInfo,
   fmt,
   fmtTemp,
   fmtValve,
@@ -147,6 +148,8 @@ export function ControllerHardwarePanel({
   const frostFloor = num(controller.afterheat_frost_lock_floor) ?? numVal("frost_lock_min_setpoint_c", 18);
   const frostReason = str(controller.afterheat_frost_lock_reason ?? controller.frost_lock_reason);
   const frostEnforced = controller.afterheat_frost_lock_enforced !== false;
+  // Flade-type (1.14.0-beta.33): frostlåsen virker kun på en vandflade.
+  const coil = coilInfo(controller, strVal("afterheat_coil_choice", str(controller.afterheat_coil_choice, "auto")));
 
   const balanceLearned = (controller.balance_learned ?? {}) as Dict;
   const balanceLive = (controller.balance_live ?? {}) as Dict;
@@ -577,24 +580,47 @@ export function ControllerHardwarePanel({
               color: frostActive ? "var(--accent-blue)" : "var(--text-secondary)",
             }}
           >
-            {!frostKnown ? "Status ukendt" : frostActive ? `Aktiv · min. ${fmt(frostFloor, 1, "°C")}` : "Ikke aktiv"}
+            {!coil.water ? "Ikke i brug (elflade)" : !frostKnown ? "Status ukendt" : frostActive ? `Aktiv · min. ${fmt(frostFloor, 1, "°C")}` : "Ikke aktiv"}
           </span>
         }
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <label className="switch-row">
-            <div>
-              <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Frostlås slået til</div>
-              <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
-                Spærrer for slukning og frikøling, når vandfladen er udsat for frost
+          <div className="field">
+            <label htmlFor="tech-coil-type">Eftervarmeflade</label>
+            <select
+              id="tech-coil-type"
+              value={coil.choice}
+              onChange={e => setField("afterheat_coil_choice", e.target.value)}
+            >
+              <option value="auto">{coil.autoLabel}</option>
+              <option value="water">Vandflade (fjernvarme eller radiatorvand)</option>
+              <option value="electric">Elflade</option>
+            </select>
+            <div className="field-help">{coil.help}</div>
+          </div>
+          {coil.water ? (
+            <label className="switch-row">
+              <div>
+                <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Frostlås slået til</div>
+                <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                  Spærrer for slukning og frikøling, når vandfladen er udsat for frost
+                </div>
               </div>
+              <input
+                type="checkbox"
+                checked={boolVal("frost_lock_enabled", true)}
+                onChange={e => setField("frost_lock_enabled", e.target.checked)}
+              />
+            </label>
+          ) : (
+            <div className="coil-note" role="note">
+              <Snowflake size={16} aria-hidden />
+              <span>
+                Frostlåsen er ikke i brug, fordi eftervarmen står som elflade. En elflade kan ikke fryse i stykker.
+                Har anlægget en vandflade, så vælg &quot;Vandflade&quot; ovenfor.
+              </span>
             </div>
-            <input
-              type="checkbox"
-              checked={boolVal("frost_lock_enabled", true)}
-              onChange={e => setField("frost_lock_enabled", e.target.checked)}
-            />
-          </label>
+          )}
 
           <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
             <div className="field">
@@ -640,7 +666,7 @@ export function ControllerHardwarePanel({
           <div className="kv-list" style={{ background: "var(--bg-inset)", padding: "8px 14px", borderRadius: 12, border: "1px solid var(--border-subtle)" }}>
             <div className="kv-row">
               <span>Frostlås nu</span>
-              <strong>{!frostKnown ? "—" : frostActive ? `Aktiv (min. ${fmt(frostFloor, 1, "°C")})` : "Inaktiv"}</strong>
+              <strong>{!coil.water ? "Ikke i brug (elflade)" : !frostKnown ? "—" : frostActive ? `Aktiv (min. ${fmt(frostFloor, 1, "°C")})` : "Inaktiv"}</strong>
             </div>
             <div className="kv-row">
               <span>Årsag</span>

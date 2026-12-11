@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.14.0-beta.33
+- **Frostlåsen virker nu også på nye anlæg med vandflade:** Frostlåsen virker kun, når eftervarmefladen står som vandflade, men standarden var elflade, og Studio v3 havde intet felt til at vælge det. Et nyt anlæg viste derfor "Frostlås slået til", uden at låsen kunne virke.
+  - **Nyt felt "Eftervarmeflade"** øverst i kortet *Frostlås (vandflade)* under Teknik & Styring → Controller & Hardware: *Automatisk*, *Vandflade* eller *Elflade*.
+  - **Automatisk finder vandfladen selv:** Er der set en HAC 1, har en 1-Wire-føler rollen vandets fremløb eller retur, eller er en Shelly-ventil sat op, skifter fladen til vand og gemmes. Automatisk går aldrig selv tilbage til el (en føler, der falder ud, må ikke slå frostlåsen fra). Kortet viser, hvad der blev fundet.
+  - **Et valg bliver ikke overskrevet:** Har man valgt vand eller el, bliver det stående. Et gemt "vand" fra før bevares som valg. Et gemt "el" var kun standarden og bliver til *Automatisk*.
+  - **Ærlig tekst ved elflade:** Står fladen som elflade, vises "Ikke i brug (elflade)" i stedet for en kontakt, der ikke gør noget.
+  - Nyt felt `afterheat_coil_choice` (`auto`, `water`, `electric`) i `/api/controller/config` og `/api/controller/state`; `afterheat_coil` er nu den flade, styringen bruger, og tager også `auto`. Nyt felt `hw_water_coil_evidence`. Kun administratorer kan ændre det.
+- **Kom godt i gang** anbefaler ikke længere automatisk luftbalance (lad den være slået fra, så installatørens balance bruges, som i Første opsætning) og bruger Studio v3's navne på sider og knapper.
+
 ## 1.14.0-beta.32
 - **Kanalføleren er nu udsugningstemperaturen overalt:** Når føleren i udsugningskanalen måler rigtigt, bruger og sender Pi'en den i stedet for anlæggets egen T3. Det gælder styringen (rumtemperatur til frikøling, natkøling og eftervarme, når der ikke er rum fra Home Assistant, sommerlåsen på eftervarmen og fugten inde), luftbalancen, genvindingen, kanaltabet, diagnosen, historikken, MQTT, API'et og WebUI'et. Udeluften (T1), afkastet (T4) og frostsikringen i eftervarmefladen er som før. T2 før eftervarmen kom i forvejen fra 1-Wire-føleren med rollen T2.
   - **Ingen rettelser:** Hverken kanalføleren eller T3 får lagt noget til. T3-rettelsen bruges ikke længere, og knappen "Brug forslag" er fjernet. Forskellen mellem kanalføleren og T3 vises stadig, kun til oplysning.

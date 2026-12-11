@@ -96,6 +96,9 @@ COOL_BOOST_AFTERHEAT_SETPOINT = 10
 # Which indoor humidity the winter dry-air mode looks at.
 WINTER_RH_BASES = ("average", "lowest")
 VALID_AFTERHEAT_COILS = {"electric", "water"}
+# The installer's choice of coil (1.14.0-beta.33). "auto" picks "water" by itself as soon
+# as the installation shows a water coil (HAC 1, water sensors or a Shelly valve).
+AFTERHEAT_COIL_CHOICES = ("auto", "water", "electric")
 # Frost lock: the water afterheat coil sits in a cold attic. While it freezes
 # the afterheat stays on (at least frost_lock_min_setpoint_c) whatever anybody
 # asks for. It releases only when every known value has been above its limit
@@ -344,8 +347,10 @@ class ControllerState:
         "fireplace_duration_minutes": 0,
         "afterheat_setpoint": 20,
         "afterheat_enabled": True,
-        # How the afterheater is drawn (electric element or water coil); no control effect.
+        # The coil in use (electric element or water coil). The frost lock only acts
+        # on a water coil. Set by the installer (afterheat_coil_choice) or by auto.
         "afterheat_coil": "electric",
+        "afterheat_coil_choice": "auto",
         "t3_setpoint": None,
         "t5_setpoint": None,
         "schedule_enabled": False,
@@ -667,6 +672,12 @@ class ControllerState:
         for key in self.DEFAULTS:
             if key in saved:
                 self.data[key] = saved[key]
+        if "afterheat_coil_choice" not in saved:
+            # Before 1.14.0-beta.33 "electric" was only the default and cannot be told
+            # from a choice, so it becomes "auto" (which can only ever pick the water
+            # coil, the safe side). A saved "water" was a choice and is kept as one.
+            self.data["afterheat_coil_choice"] = "water" if saved.get("afterheat_coil") == "water" else "auto"
+            migrated = True
         if not saved.get("afterheat_room_v2"):
             # The room target was never used before 1.12: give it the new defaults.
             if not saved.get("afterheat_room_enabled"):
@@ -708,6 +719,10 @@ class ControllerState:
             self.data["mode"] = "local_auto"
         if self.data.get("afterheat_coil") not in VALID_AFTERHEAT_COILS:
             self.data["afterheat_coil"] = "electric"
+        if self.data.get("afterheat_coil_choice") not in AFTERHEAT_COIL_CHOICES:
+            self.data["afterheat_coil_choice"] = "auto"
+        if self.data["afterheat_coil_choice"] != "auto":
+            self.data["afterheat_coil"] = self.data["afterheat_coil_choice"]
         if self.data.get("fan_step_count") not in STEP_COUNTS:
             self.data["fan_step_count"] = 4
         top = self.max_level()
@@ -1427,7 +1442,7 @@ class ControllerState:
                 "rh_setpoint", "rh_hysteresis", "co2_setpoint", "co2_hysteresis", "co2_offset",
                 "auto_step_rh", "auto_step_co2", "downshift_delay_seconds", "upshift_delay_seconds",
                 "boost_hold_seconds", "ha_timeout_seconds", "bypass", "fireplace",
-                "fireplace_minutes", "afterheat_setpoint", "afterheat_enabled", "afterheat_coil", "t3_setpoint", "t5_setpoint", "profiles", "fan_settings", "fan_step_count", "six_step_source", "schedule_enabled",
+                "fireplace_minutes", "afterheat_setpoint", "afterheat_enabled", "afterheat_coil", "afterheat_coil_choice", "t3_setpoint", "t5_setpoint", "profiles", "fan_settings", "fan_step_count", "six_step_source", "schedule_enabled",
                 "schedule", "night_enabled", "night_start", "night_end", "night_level",
                 "night_air_quality_max_level", "bathroom_rh_setpoint",
                 "bathroom_rh_hysteresis", "bathroom_max_level",
@@ -1496,10 +1511,15 @@ class ControllerState:
                     if not isinstance(patch[key], bool):
                         raise ControllerError(f"{key} skal være boolean")
                     self.data[key] = patch[key]
-            if "afterheat_coil" in patch:
-                if patch["afterheat_coil"] not in VALID_AFTERHEAT_COILS:
-                    raise ControllerError("afterheat_coil skal være electric eller water")
-                self.data["afterheat_coil"] = patch["afterheat_coil"]
+            for coil_key in ("afterheat_coil", "afterheat_coil_choice"):
+                if coil_key not in patch:
+                    continue
+                choice = patch[coil_key]
+                if choice not in AFTERHEAT_COIL_CHOICES:
+                    raise ControllerError("afterheat_coil skal være auto, water eller electric")
+                self.data["afterheat_coil_choice"] = choice
+                if choice != "auto":
+                    self.data["afterheat_coil"] = choice
             for key, label in (("night_start", "Nat start"), ("night_end", "Nat slut")):
                 if key in patch:
                     self.data[key] = _validate_time(patch[key], label)

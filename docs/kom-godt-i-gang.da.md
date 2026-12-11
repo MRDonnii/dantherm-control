@@ -26,7 +26,7 @@ Ikke alle HCH5 har eftervarmens styreboks HAC 1. Uden den er der ingen eftervarm
 
 Har HAC 1 svaret én gang, huskes det. Holder den op med at svare, vises det som en fejl ("HAC 1 svarer ikke længere"), og intet bliver skjult.
 
-Under **Indstillinger → Anlæggets udstyr** kan du se, hvad Pi'en har fundet, og selv vælge *Find selv* (anbefalet), *Ja* eller *Nej*.
+Under **Indstillinger → Komfort & Luft**, kortet *Anlæggets udstyr*, kan du se, hvad Pi'en har fundet, og selv vælge *Find selv* (anbefalet), *Ja* eller *Nej*.
 
 ## 2. Tilslut RS485
 
@@ -69,28 +69,24 @@ Ny bruger? Følg [Første opsætning](foerste-opsaetning.da.md) trin for trin (m
 
 <img src="images/1.3.2/first-user-setup.png" alt="Opret første bruger" width="300">
 
-Kontrollér derefter på **Overblik**:
+Kontrollér derefter:
 
-- **Bus: Sund** og temperaturer, der opdateres;
-- **Master: Raspberry Pi**, når HCP4 er koblet fra.
+- på **Overblik**, at temperaturerne opdateres;
+- under **System & Adgang → Pi, Services & Genstart**, at bussen er sund, og at Pi'en er master, når HCP4 er koblet fra.
 - guiden **Husets indregulering**, som kommer frem af sig selv, indtil husets egne tal for ventilatorerne er gemt (se [vejledningen](hcp4-indregulering.da.md)).
 
 ![Overblik](images/1.3.2/overview-desktop.png)
 
-Gå så til **Indstillinger** og tag disse i rækkefølge:
+Gå så igennem disse i rækkefølge. Følger du [Første opsætning](foerste-opsaetning.da.md), har du allerede de vigtigste på plads:
 
-1. **Hus og luftmængde → Trinstyring** – vælg *4 trin · Dantherm* (standard) eller *6 trin*. Med 4 trin indregulerer du som på Dantherms panel: indblæsning og udsugning på trin 3 (gear 46–92; drejeknapperne bag på HCP 4 står på 46–91, og HCP 4 sender tallet plus 1), gearafstanden ned til trin 2 og 1 (fabrik 25) og maksimum på trin 4. Står luftbalancen på *Manuel*, justerer du balancen med de to gear, og kolonnen *Balance* viser straks resultatet.
-1. **Hus og luftmængde** – boligens størrelse giver grundtrinnet. Slå **Luftbalance** på *Auto*, så udsugningen altid er lidt større end indblæsningen (5 % i m³/h) på alle trin. Har du en T2-føler før eftervarmen, lærer Pi'en selv, hvor meget luft kanalerne giver pr. omdrejning.
-2. **Luftkvalitet** – normaltrin og grænser for fugt og CO₂.
-3. **Nat**, **Frikøling**, **Pejs og brændeovn** efter behov.
-4. **Eftervarme** – eftervarmefladens type (el eller vand), setpunkt og eventuel rumtemperaturfølgning. HAC1 styrer fortsat sin egen ventil og frostbeskyttelse.
-5. **Følere** – giv DS18B20-følerne en rolle: *T2 · før eftervarme*, *Eftervarme · frem/retur*, *Loftrum* eller et eget navn.
+1. **Teknik & Styring → Controller & Hardware**, kortet *Blæsertrin & Luftbalance* – lad *4 trin (Dantherm)* stå (standard), eller vælg *6 trin*. Med 4 trin indregulerer du som på Dantherms panel: indblæsning og udsugning på trin 3 (gear 46–92; drejeknapperne bag på HCP 4 står på 46–91, og HCP 4 sender tallet plus 1), gearafstanden ned til trin 2 og 1 (fabrik 25) og maksimum på trin 4. Guiden ligger under **Indstillinger → Indregulering**.
+   Lad **Automatisk luftbalance** være slået fra, så Pi'en bruger præcis den balance, installatøren har lavet. Slå den kun til, hvis du bevidst vil have, at udsugningen altid er lidt større end indblæsningen, og vent med det, til anlægget har kørt et stykke tid.
+2. **Indstillinger → Komfort & Luft** – *Luftkvalitet & ventilationstrin* (grundtrin og grænser for fugt og CO₂) og *Eftervarme måltemperatur*.
+3. **Ugeplan** – nat og ugeplan. Frikøling og pejs finder du under **Teknik & Styring → Controller & Hardware**, kortet *Frikøling, Pejs & T2-kalibrering*.
+4. **Teknik & Styring → Controller & Hardware**, kortet *Frostlås (vandflade)* – vælg *Eftervarmeflade*. *Automatisk* skifter selv til vandflade, når Pi'en finder en HAC 1, vandfølere eller en Shelly-ventil. Frostlåsen virker kun på en vandflade; ved elflade står der, at den ikke er i brug.
+5. **Teknik & Styring → Controller & Hardware**, kortet *1-Wire-følere* – giv DS18B20-følerne en rolle: *T2 · før eftervarme*, *Eftervarme · frem/retur*, *Loftrum* eller et eget navn.
 
-![Indstillinger: luftkvalitet](images/1.3.2/settings-air-quality.png)
-
-![Indstillinger: følere](images/1.3.2/settings-sensors.png)
-
-Tryk **Gem controller**. Vælg til sidst driftstilstand under **Drift og styring** på overblikket:
+Tryk **Gem ændringer** på hvert kort. Vælg til sidst driftstilstand på **Overblik** i kortet *Styring & Hurtig-tilstande*:
 
 | Tilstand | Hvad sker der |
 | --- | --- |
@@ -110,7 +106,7 @@ Nu har Home Assistant temperaturer, blæsere, CO₂, fugt, bypass, filter og ala
 
 ## 6. Home Assistant: med i styringen
 
-1. Lav en API-nøgle: i WebUI under **Opsætning → Adgang for programmer** (administrator) vælger du **Ny API-nøgle**, kalder den *Home Assistant* og vælger **Læse og styre**. Nøglen vises kun én gang, så kopiér den direkte ind i Home Assistant. Adressen står under **Home Assistant → Forbindelse fra Home Assistant**. Har du mistet nøglen, laver du en ny og sletter den gamle. En nøgle fra før version 1.9.0 er flyttet over som *Home Assistant* og virker uændret.
+1. Lav en API-nøgle: i WebUI under **System & Adgang → Home Assistant & API** (administrator) trykker du **Opret API-nøgle** i kortet *API-nøgler*, kalder den *Home Assistant* og vælger **Læse og styre**. Nøglen vises kun én gang, så kopiér den direkte ind i Home Assistant. Adressen står i kortet *Home Assistant-integration* på samme side. Har du mistet nøglen, laver du en ny og sletter den gamle. En nøgle fra før version 1.9.0 er flyttet over som *Home Assistant* og virker uændret.
 
    Hold nøglen hemmelig. Den gemmes kun i integrationen – aldrig i dashboard-YAML eller Git.
 2. Åbn integrationen → **Konfigurér**. Lad **Forbind til Raspberry Pi-controllerens API** være slået til og gå videre.
@@ -119,11 +115,11 @@ Nu har Home Assistant temperaturer, blæsere, CO₂, fugt, bypass, filter og ala
    - **Dantherms elforbrug i dag**, **Elpris** og **Varmepris** – se trin 8.
 4. Tryk **Gem integrationsindstillinger** i menuen **Controlleropsætning**. Home Assistant sender nu alle sine områder med temperatur-, fugt-, CO₂- og PM2.5-følere til Pi'en.
    Rum og alle ventilationsindstillinger sættes op ét sted, i WebUI'en:
-   - **Opsætning → Rum**: tryk **Tilføj alle rum fra HA**, tjek rumtyperne (garagen bliver *Ikke ventileret*, badeværelser får udtørring), vælg hvor anlæggets egen føler sidder, og tryk **Gem rum**. Rum, der var sat op i integrationen før, flyttes hertil én gang.
-   - **Opsætning → Indstillinger**: trin, grænser, fugt og CO₂, eftervarme, nat og frikøling.
+   - **Indstillinger → Rum & Følere**: tryk **Tilføj alle rum fra HA**, tjek rumtyperne (garagen bliver *Ikke ventileret*, badeværelser får udtørring), vælg hvor anlæggets egen føler sidder, og tryk **Gem rum**. Rum, der var sat op i integrationen før, flyttes hertil én gang.
+   - **Indstillinger**, **Ugeplan** og **Teknik & Styring**: trin, grænser, fugt og CO₂, eftervarme, nat og frikøling.
 5. Sæt driftstilstanden til **Smart Auto**.
 
-Siden **Home Assistant** i WebUI'en viser nu hvert rum, dets værdier og om data er friske:
+Siden **System & Adgang → Home Assistant & API** i WebUI'en viser nu hvert rum, dets værdier og om data er friske:
 
 ![Home Assistant i WebUI](images/1.3.2/home-assistant.png)
 
@@ -143,16 +139,16 @@ Eftervarme og genvundet varme er beregnet ud fra luftens temperaturer og anslåe
 
 ## 9. Opdatering
 
-Åbn **Opdateringer** i WebUI'en. **Stabil** er standard; slå **Brug beta-kanal** til, hvis du vil have nye funktioner før alle andre. **Installer opdatering** tager backup, opdaterer, genstarter og kontrollerer, at alt kører. Integration og kort opdateres i HACS – siden har genveje til begge.
+Åbn **System & Adgang → Opdateringer** i WebUI'en. **Stabil** er standard; vælg **Beta**, hvis du vil have nye funktioner før alle andre. **Installér opdatering** tager backup, opdaterer, genstarter og kontrollerer, at alt kører. Integration og kort opdateres i HACS – siden har genveje til begge.
 
 ![Opdateringer](images/1.3.2/updates-home-assistant.png)
 
 ## Hvis noget ikke virker
 
 - **Ingen data / bus ikke sund:** kontrollér `19200 8E1`, adapterstien og A/B.
-- **Pi'en bliver ikke master:** HCP4 skriver stadig på bussen – se **Teknik → Master-arbitrering**.
-- **Smart inputs "stale":** forkert eller slettet API-nøgle/adresse i integrationen (se *Sidst afvist* under **Adgang for programmer**), eller rum-sensorerne er utilgængelige.
+- **Pi'en bliver ikke master:** HCP4 skriver stadig på bussen – se **System & Adgang → Pi, Services & Genstart**.
+- **Smart inputs "stale":** forkert eller slettet API-nøgle/adresse i integrationen (se kortet *API-nøgler* under **System & Adgang → Home Assistant & API**), eller rum-sensorerne er utilgængelige.
 - **Energifelter viser —:** ingen effekt-/energisensor valgt, eller priserne er ikke i kr/kWh.
-- **Diagnostik → Download rapport** laver én tekstfil med status og logs. Hemmeligheder maskeres, men gennemse filen før du deler den.
+- **Teknik & Styring → Diagnostik & Alarmer → Download fuld diagnoserapport** laver én tekstfil med status og logs. Hemmeligheder maskeres, men gennemse filen før du deler den.
 
 Eksponér aldrig port 8080 eller 4196 direkte på internettet. Brug VPN eller en betroet reverse proxy med HTTPS til fjernadgang.

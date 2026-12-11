@@ -2172,3 +2172,13 @@ button.cutaway-tile:hover {
 .history-chart-grid > :last-child:nth-child(odd) {
   grid-column: 1 / -1;
 }
+
+/* Eftervarmeflade: hjælpetekst og ærlig besked ved elflade (1.14.0-beta.33) */
+.field-help { font-size: 0.74rem; color: var(--text-secondary); margin-top: 4px; line-height: 1.4; }
+.coil-note {
+  display: flex; gap: 10px; align-items: flex-start;
+  padding: 10px 14px; border-radius: 12px;
+  background: var(--bg-inset); border: 1px dashed var(--border-subtle);
+  font-size: 0.8rem; color: var(--text-secondary); line-height: 1.45;
+}
+.coil-note svg { flex: none; margin-top: 2px; color: var(--accent-blue); }

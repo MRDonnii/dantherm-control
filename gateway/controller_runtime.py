@@ -2315,7 +2315,7 @@ class ControllerRuntime:
             self.fireplace_auto_reason = "blocked_until_clear"
         self._evaluate_master()
         # T3/T5 are stored locally and the coil type only changes the drawing.
-        hardware_patch = set(patch) - {"t3_setpoint", "t5_setpoint", "afterheat_coil", fan_commissioning.SAVE_KEY}
+        hardware_patch = set(patch) - {"t3_setpoint", "t5_setpoint", "afterheat_coil", "afterheat_coil_choice", fan_commissioning.SAVE_KEY}
         if fan_commissioning.SAVE_KEY in patch and patch[fan_commissioning.SAVE_KEY].get("source") != "confirmed_current":
             hardware_patch.add("fan_settings")
         if apply and hardware_patch and self.hardware_writes_allowed():

@@ -19,6 +19,12 @@ Auto rule for the HAC 1:
   still found by itself.
 * until then -> "detecting": everything stays as before.
 
+Coil type (1.14.0-beta.33): while ``afterheat_coil_choice`` is "auto" the coil
+becomes "water" as soon as a HAC 1 has been seen, a 1-Wire sensor has the role
+water_flow or water_return, or a Shelly valve is set up. Auto never goes back
+to "electric" by itself (a sensor that drops out must not switch the frost lock
+off); only the installer's own choice does that.
+
 The water side and the valve are hidden only when never configured: 1-Wire
 sensors with a water role (t2, after_coil, water_flow, water_return), the Shelly
 valve (``afterheat_actuator`` "shelly" with an address).
@@ -38,6 +44,8 @@ LOST_SECONDS = 180.0
 # How often the gateway asks a HAC 1 that was not found (one try, not counted).
 PROBE_SECONDS = 600.0
 WATER_ROLES = ("t2", "after_coil", "water_flow", "water_return")
+# 1-Wire roles that only exist on a water coil: they set the coil type to water in auto.
+WATER_COIL_ROLES = ("water_flow", "water_return")
 # Gateway-state key the gateway sets (monotonic time) on every answer from slave 0x40.
 ANSWER_KEY = "hac1_last_answer_monotonic"
 
@@ -87,6 +95,7 @@ class HardwareProfile:
         self._last_update: float | None = None
         self._healthy_since: float | None = None
         self.hac1 = "detecting"
+        self.coil_reason: str | None = None
         self.afterheat = "detecting"
         self.water = "no"
         self.valve = "no"
@@ -151,6 +160,15 @@ class HardwareProfile:
                 water = "fault"
             else:
                 water = "yes"
+            evidence = self._water_coil_evidence(onewire_sensors, shelly)
+            self.coil_reason = evidence
+            if (choice != "no" and evidence and self.data.get("afterheat_coil_choice", "auto") == "auto"
+                    and self.data.get("afterheat_coil") != "water"):
+                self.data["afterheat_coil"] = "water"
+                try:
+                    self.save()
+                except Exception:  # noqa: BLE001 - the value holds in memory and is saved on the next change
+                    pass
             if afterheat == "no":
                 valve = "no"
             elif shelly:
@@ -161,6 +179,17 @@ class HardwareProfile:
                 valve = "no"
             self.hac1, self.afterheat, self.water, self.valve = hac1, afterheat, water, valve
             return self.fields()
+
+    def _water_coil_evidence(self, onewire_sensors: list[dict] | None, shelly: bool) -> str | None:
+        """What shows a water coil, in plain words, or None."""
+        found = []
+        if self.data.get("hac1_ever_seen") is True:
+            found.append("HAC 1")
+        if any(s.get("role") in WATER_COIL_ROLES for s in (onewire_sensors or [])):
+            found.append("vandfølere")
+        if shelly:
+            found.append("Shelly-ventil")
+        return " og ".join(found) if found else None
 
     @property
     def afterheat_present(self) -> bool:
@@ -198,4 +227,5 @@ class HardwareProfile:
             "hw_afterheat_valve": self.valve,
             "hw_afterheat_valve_text": VALVE_TEXT[self.valve],
             "hw_profile_text": summary,
+            "hw_water_coil_evidence": self.coil_reason,
         }

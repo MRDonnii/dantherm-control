@@ -150,7 +150,9 @@ Kun hvis eftervarmen er en vandvarmeflade (fjernvarme eller fyr). Har du ingen e
 
 **Hvor:** Samme side, kortet *Frostlås (vandflade)*.
 
-**Gør sådan:** Lad **Frostlås slået til** være slået til, og lad tallene stå: 3 °C ude eller på loftet, 8 °C ved vandfladen og 18 °C som mindste temperatur.
+**Gør sådan:** Tjek *Eftervarmeflade* øverst i kortet. *Automatisk* skifter selv til vandflade, når Pi'en finder en HAC 1, vandfølere eller en Shelly-ventil; ellers vælger du *Vandflade* selv. Lad så **Frostlås slået til** være slået til, og lad tallene stå: 3 °C ude eller på loftet, 8 °C ved vandfladen og 18 °C som mindste temperatur.
+
+Står fladen som *Elflade*, er frostlåsen ikke i brug, og kortet siger det. En elflade kan ikke fryse i stykker.
 
 Frostlåsen holder eftervarmen tændt, når det fryser udenfor eller på loftet, eller når vandet ved varmefladen bliver koldt. Så kan varmefladen ikke fryse i stykker.
 
