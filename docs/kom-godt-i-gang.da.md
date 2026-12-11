@@ -77,7 +77,7 @@ Kontrollér derefter på **Overblik**:
 
 Gå så til **Indstillinger** og tag disse i rækkefølge:
 
-1. **Hus og luftmængde → Trinstyring** – vælg *4 trin · Dantherm* (standard) eller *6 trin*. Med 4 trin indregulerer du som på Dantherms panel: indblæsning og udsugning på trin 3 (gear 46–91), gearafstanden ned til trin 2 og 1 (fabrik 25) og maksimum på trin 4. Står luftbalancen på *Manuel*, justerer du balancen med de to gear, og kolonnen *Balance* viser straks resultatet.
+1. **Hus og luftmængde → Trinstyring** – vælg *4 trin · Dantherm* (standard) eller *6 trin*. Med 4 trin indregulerer du som på Dantherms panel: indblæsning og udsugning på trin 3 (gear 46–92; drejeknapperne bag på HCP 4 står på 46–91, og HCP 4 sender tallet plus 1), gearafstanden ned til trin 2 og 1 (fabrik 25) og maksimum på trin 4. Står luftbalancen på *Manuel*, justerer du balancen med de to gear, og kolonnen *Balance* viser straks resultatet.
 1. **Hus og luftmængde** – boligens størrelse giver grundtrinnet. Slå **Luftbalance** på *Auto*, så udsugningen altid er lidt større end indblæsningen (5 % i m³/h) på alle trin. Har du en T2-føler før eftervarmen, lærer Pi'en selv, hvor meget luft kanalerne giver pr. omdrejning.
 2. **Luftkvalitet** – normaltrin og grænser for fugt og CO₂.
 3. **Nat**, **Frikøling**, **Pejs og brændeovn** efter behov.

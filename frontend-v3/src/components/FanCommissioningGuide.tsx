@@ -3,17 +3,22 @@ import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Download, X } from 
 import { postJson } from "../api";
 import { num, type Dict } from "../types";
 import {
+  CAPTURE_WAIT_S,
   GUIDE_STEPS,
+  KNOB_GEAR_OFFSET,
+  KNOB_VALUES,
   OFFSET_DEFAULT,
   OFFSET_RANGE,
   NOMINAL_RANGE,
   commissioningInfo,
+  knobToGear,
   ladder,
   manualError,
   masterInfo,
   sixFromCommissioning,
   sourceLabel,
   stepAfter,
+  type CaptureKey,
   type GuidePath,
   type StepPair,
 } from "../fanCommissioning";
@@ -60,7 +65,7 @@ export function StepsView({ steps, nominal, label }: { steps: StepPair[]; nomina
   );
 }
 
-function LadderView({ supply, extract, offset, maxSupply = 100, maxExtract = 100 }: {
+function LadderView({ supply, extract, offset, maxSupply, maxExtract }: {
   supply: number; extract: number; offset: number; maxSupply?: number; maxExtract?: number;
 }) {
   return <StepsView steps={ladder(supply, extract, offset, maxSupply, maxExtract)} nominal={3} label="De fire trin" />;
@@ -69,7 +74,7 @@ function LadderView({ supply, extract, offset, maxSupply = 100, maxExtract = 100
 /** Six steps active: ask whether the six-step table should follow the new values (default no). */
 function RebuildSix({ on, setOn, supply, extract, offset, maxSupply, maxExtract, disabled }: {
   on: boolean; setOn: (v: boolean) => void; supply: number; extract: number; offset: number;
-  maxSupply: number; maxExtract: number; disabled: boolean;
+  maxSupply?: number; maxExtract?: number; disabled: boolean;
 }) {
   return (
     <div className="fc-box">
@@ -88,6 +93,29 @@ function RebuildSix({ on, setOn, supply, extract, offset, maxSupply, maxExtract,
         </>
       )}
     </div>
+  );
+}
+
+/** The knob number a saved gear came from (gear - 1), when it is one of the printed numbers. */
+function knobFromGear(gear: number | null): number | null {
+  if (gear === null) return null;
+  const knob = gear - KNOB_GEAR_OFFSET;
+  return KNOB_VALUES.includes(knob) ? knob : null;
+}
+
+function KnobSelect({ label, hint, value, disabled, onChange }: {
+  label: string; hint: string; value: number | null; disabled: boolean; onChange: (v: number | null) => void;
+}) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <select value={value === null ? "" : String(value)} disabled={disabled}
+        onChange={e => onChange(e.target.value === "" ? null : Number(e.target.value))}>
+        <option value="">Vælg tallet</option>
+        {KNOB_VALUES.map(v => <option key={v} value={v}>{v}</option>)}
+      </select>
+      <small>{hint}</small>
+    </label>
   );
 }
 
@@ -127,6 +155,9 @@ export function FanCommissioningGuide({
   const [showOffsetSteps, setShowOffsetSteps] = useState(false);
   const [rebuildSix, setRebuildSix] = useState(false);
   const sixActive = num(controller.fan_step_count) === 6;
+  const [entry, setEntry] = useState<"knobs" | "gears">("knobs");
+  const [extractKnob, setExtractKnob] = useState<number | null>(info.pending ? null : knobFromGear(current.extract));
+  const [supplyKnob, setSupplyKnob] = useState<number | null>(info.pending ? null : knobFromGear(current.supply));
   const [supplyText, setSupplyText] = useState(info.pending ? "" : String(current.supply));
   const [extractText, setExtractText] = useState(info.pending ? "" : String(current.extract));
   const [offsetText, setOffsetText] = useState(String(info.pending ? OFFSET_DEFAULT : current.offset));
@@ -169,14 +200,25 @@ export function FanCommissioningGuide({
     }
   };
 
-  const capture = (which: "step1" | "step2" | "step3") => void send({ fan_commissioning_capture: which });
+  const capture = (which: CaptureKey) => void send({ fan_commissioning_capture: which });
 
   const top = info.captured.step3;
+  const topFour = info.captured.step4;
   const busOffset = info.derivedOffset ?? OFFSET_DEFAULT;
-  const manualSupply = wholeOrNull(supplyText);
-  const manualExtract = wholeOrNull(extractText);
+  const byKnobs = entry === "knobs";
+  const manualSupply = byKnobs ? knobToGear(supplyKnob) : wholeOrNull(supplyText);
+  const manualExtract = byKnobs ? knobToGear(extractKnob) : wholeOrNull(extractText);
   const manualOffset = wholeOrNull(offsetText) ?? OFFSET_DEFAULT;
-  const manualProblem = manualError(manualSupply, manualExtract, manualOffset);
+  const knobsMissing = byKnobs && (manualSupply === null || manualExtract === null);
+  const manualProblem = knobsMissing ? "Vælg tallet for begge knapper." : manualError(manualSupply, manualExtract, manualOffset);
+  const showManualProblem = byKnobs ? !knobsMissing : Boolean(supplyText || extractText);
+  const busLine = info.bus.supply !== null && info.bus.extract !== null ? (
+    <p className="fc-muted">
+      Sidst sendt fra HCP 4: indblæsning {info.bus.supply}, udsugning {info.bus.extract}
+      {info.bus.stable !== null ? `, uændret i ${Math.round(info.bus.stable)} sekunder` : ""}.
+      {info.bus.waitLeft !== null && info.bus.waitLeft > 0 ? ` Vent ca. ${info.bus.waitLeft} sekunder mere, før du trykker Hent.` : ""}
+    </p>
+  ) : null;
 
   let canNext = true;
   if (step.id === "bus-press") canNext = Boolean(top);
@@ -189,7 +231,7 @@ export function FanCommissioningGuide({
         return (
           <>
             <p>
-              Anlæggets to ventilatorer skal indstilles til netop dit hus. Installatøren gør det på trin 3 med to små
+              Anlæggets to ventilatorer skal indstilles til netop dit hus. Installatøren gør det på trin 3 med to
               drejeknapper bag på HCP 4-panelet. Når HCP 4 er taget af, kender Pi'en ikke de tal og bruger fabrikkens
               (gear 64 på begge ventilatorer). De passer sjældent, så huset kan få for lidt eller for meget luft.
             </p>
@@ -200,7 +242,7 @@ export function FanCommissioningGuide({
             <div className="fc-choices">
               <button type="button" className="fc-choice" onClick={() => go("manual")}>
                 <strong>A. Skriv tallene ind selv</strong>
-                <span>Når du kender tallene fra drejeknapperne bag HCP 4's dæksel eller fra installatørens mærkat.</span>
+                <span>Aflæs de to drejeknapper bag på HCP 4, eller brug tallene fra installatørens mærkat eller rapport.</span>
               </button>
               <button type="button" className="fc-choice" onClick={() => go("bus")}>
                 <strong>B. Sæt HCP 4 til midlertidigt, mens Pi'en kører</strong>
@@ -247,42 +289,41 @@ export function FanCommissioningGuide({
       case "bus-press":
         return (
           <>
-            <Figure svg={pressStep3Svg} label="Tryk på trin 3 på HCP 4" />
-            <ol className="fc-steps">
-              <li>Tryk på trin 3 på HCP 4.</li>
-              <li>Tryk på Hent værdierne inden for et minut.</li>
-            </ol>
+            <Figure svg={pressStep3Svg} label="Tryk på knappen på HCP 4, til lampen for trin 3 lyser" />
+            <p>Tryk på knappen, til lampen for trin 3 lyser, vent {CAPTURE_WAIT_S} sekunder, og tryk Hent.</p>
+            <p className="fc-muted">
+              HCP 4 har én knap, der skifter et trin ad gangen. Den skruer blødt op og ned, så Pi'en tager først tallene,
+              når de har ligget stille lidt.
+            </p>
             <button type="button" className="btn-primary" disabled={busy} onClick={() => capture("step3")}>
-              <Download size={15} /> Hent værdierne
+              <Download size={15} /> Hent
             </button>
-            {info.bus.supply !== null && info.bus.extract !== null && (
-              <p className="fc-muted">
-                Sidst sendt fra HCP 4: indblæsning {info.bus.supply}, udsugning {info.bus.extract}
-                {info.bus.age !== null ? ` for ${Math.round(info.bus.age)} sekunder siden` : ""}.
-              </p>
-            )}
+            {busLine}
             {top && (
               <p className="fc-ok">
                 <CheckCircle2 size={15} /> Trin 3 er hentet: indblæsning {top.supply}, udsugning {top.extract}.
               </p>
             )}
             <button type="button" className="btn-ghost fc-link" onClick={() => setShowOffsetSteps(v => !v)}>
-              Har en HRC 2-fjernbetjening ændret afstanden mellem trinene?
+              Hent også trin 1, 2 og 4 (anbefales, hvis en HRC 2 har ændret afstanden)
             </button>
             {showOffsetSteps && (
               <div className="fc-box">
                 <p>
-                  HCP 4 bruger altid en afstand på 25 mellem trinene. Kun en HRC 2 kan ændre den. Er du i tvivl, så hent
-                  også trin 2: tryk på trin 2 på HCP 4 og derefter på Hent trin 2. Trin 1 kan hentes på samme måde.
+                  Afstanden mellem trinene er 25 fra fabrikken. Kun en HRC 2 kan ændre den, og den står ikke på HCP 4.
+                  Gør det samme for hvert trin: tryk på knappen, til lampen for trinnet lyser, vent {CAPTURE_WAIT_S} sekunder,
+                  og tryk Hent trin 2 (eller 1 eller 4). Guiden regner afstanden ud, og et hentet trin 4 bruges, som det er.
                 </p>
                 <div className="fc-actions">
                   <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => capture("step2")}>Hent trin 2</button>
                   <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => capture("step1")}>Hent trin 1</button>
+                  <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => capture("step4")}>Hent trin 4</button>
                 </div>
-                {(info.captured.step2 || info.captured.step1) && (
+                {(info.captured.step2 || info.captured.step1 || info.captured.step4) && (
                   <p className="fc-muted">
-                    {info.captured.step2 && `Trin 2: ${info.captured.step2.supply} / ${info.captured.step2.extract}. `}
                     {info.captured.step1 && `Trin 1: ${info.captured.step1.supply} / ${info.captured.step1.extract}. `}
+                    {info.captured.step2 && `Trin 2: ${info.captured.step2.supply} / ${info.captured.step2.extract}. `}
+                    {info.captured.step4 && `Trin 4: ${info.captured.step4.supply} / ${info.captured.step4.extract}. `}
                     {info.derivedOffset !== null && `Afstanden mellem trinene er ${info.derivedOffset}.`}
                   </p>
                 )}
@@ -298,16 +339,19 @@ export function FanCommissioningGuide({
           <>
             <p>
               Sådan bliver de fire trin. Trin 3 er hentet fra HCP 4. Afstanden mellem trinene er {busOffset}
-              {info.derivedOffset === null ? " (HCP 4's faste afstand)" : ""}. Trin 4 er fuld fart.
+              {info.derivedOffset === null ? " (fabrikkens afstand)" : ""}.{" "}
+              {topFour
+                ? "Trin 4 er hentet fra HCP 4."
+                : "På trin 4 kører den højeste ventilator fuld fart, og den anden holder samme forskel som på trin 3."}
             </p>
             <LadderView supply={top.supply} extract={top.extract} offset={busOffset}
-              maxSupply={Math.max(top.supply, current.maxSupply)} maxExtract={Math.max(top.extract, current.maxExtract)} />
+              maxSupply={topFour?.supply} maxExtract={topFour?.extract} />
             {info.warnings.map(w => (
               <p key={w} className="fc-warn"><AlertTriangle size={15} /> {w}</p>
             ))}
             {sixActive && (
               <RebuildSix on={rebuildSix} setOn={setRebuildSix} disabled={saved} supply={top.supply} extract={top.extract}
-                offset={busOffset} maxSupply={Math.max(top.supply, current.maxSupply)} maxExtract={Math.max(top.extract, current.maxExtract)} />
+                offset={busOffset} maxSupply={topFour?.supply} maxExtract={topFour?.extract} />
             )}
             {saved ? (
               <p className="fc-ok"><CheckCircle2 size={15} /> Gemt. Pi'en bruger nu husets egne tal.</p>
@@ -348,71 +392,93 @@ export function FanCommissioningGuide({
             </p>
           </>
         );
-      case "manual-find":
-        return (
-          <>
-            <Hcp4RearIllustration />
-            <p>
-              Tallene er stillingen på de to drejeknapper bag dækslet på HCP 4: én for indblæsning og én for udsugning.
-              De bestemmer kun trin 3. Har installatøren sat en mærkat på anlægget eller lavet en indreguleringsrapport,
-              står tallene ofte der.
-            </p>
-            <p className="fc-muted">
-              Hvordan tallene ved knapperne læses, kommer i en senere udgave af guiden. Indtil da skriver du gear-tallet
-              ({NOMINAL_RANGE[0]} til {NOMINAL_RANGE[1]}) for hver ventilator.
-            </p>
-            <button type="button" className="btn-ghost fc-link" onClick={() => go("bus")}>
-              Kan du ikke finde tallene? Sæt HCP 4 til midlertidigt i stedet.
-            </button>
-          </>
-        );
       case "manual-enter":
         return (
           <>
-            <div className="fc-fields">
-              <label className="field">
-                <span>Indblæsning, trin 3 ({NOMINAL_RANGE[0]} til {NOMINAL_RANGE[1]})</span>
-                <input type="number" inputMode="numeric" min={NOMINAL_RANGE[0]} max={NOMINAL_RANGE[1]} step={1}
-                  value={supplyText} disabled={saved} onChange={e => setSupplyText(e.target.value)} />
-              </label>
-              <label className="field">
-                <span>Udsugning, trin 3 ({NOMINAL_RANGE[0]} til {NOMINAL_RANGE[1]})</span>
-                <input type="number" inputMode="numeric" min={NOMINAL_RANGE[0]} max={NOMINAL_RANGE[1]} step={1}
-                  value={extractText} disabled={saved} onChange={e => setExtractText(e.target.value)} />
-              </label>
-              <label className="field">
-                <span>Afstand mellem trinene ({OFFSET_RANGE[0]} til {OFFSET_RANGE[1]})</span>
-                <input type="number" inputMode="numeric" min={OFFSET_RANGE[0]} max={OFFSET_RANGE[1]} step={1}
-                  value={offsetText} disabled={saved} onChange={e => setOffsetText(e.target.value)} />
-                <small>Kun en HRC 2-fjernbetjening kan ændre afstanden. Står der intet andet, så lad den være 25.</small>
-              </label>
+            <p>
+              Drejeknapperne sidder bag på HCP 4 under en mærkat med pile. Venstre knap er udsugning, højre knap er
+              indblæsning. Aflæs tallet, som pilen på hver knap peger på, og vælg det samme tal herunder.
+            </p>
+            <div className="fc-knobs">
+              <Hcp4RearIllustration extract={byKnobs ? extractKnob : null} supply={byKnobs ? supplyKnob : null} />
+              <div className="fc-fields">
+                {byKnobs ? (
+                  <>
+                    <KnobSelect label="Udsugning (venstre knap)" hint="Exhaust / Udblæsning på mærkaten" value={extractKnob}
+                      disabled={saved} onChange={setExtractKnob} />
+                    <KnobSelect label="Indblæsning (højre knap)" hint="Supply på mærkaten" value={supplyKnob}
+                      disabled={saved} onChange={setSupplyKnob} />
+                  </>
+                ) : (
+                  <>
+                    <label className="field">
+                      <span>Udsugning, gear på trin 3 ({NOMINAL_RANGE[0]} til {NOMINAL_RANGE[1]})</span>
+                      <input type="number" inputMode="numeric" min={NOMINAL_RANGE[0]} max={NOMINAL_RANGE[1]} step={1}
+                        value={extractText} disabled={saved} onChange={e => setExtractText(e.target.value)} />
+                    </label>
+                    <label className="field">
+                      <span>Indblæsning, gear på trin 3 ({NOMINAL_RANGE[0]} til {NOMINAL_RANGE[1]})</span>
+                      <input type="number" inputMode="numeric" min={NOMINAL_RANGE[0]} max={NOMINAL_RANGE[1]} step={1}
+                        value={supplyText} disabled={saved} onChange={e => setSupplyText(e.target.value)} />
+                    </label>
+                  </>
+                )}
+                <label className="field">
+                  <span>Afstand mellem trinene ({OFFSET_RANGE[0]} til {OFFSET_RANGE[1]})</span>
+                  <input type="number" inputMode="numeric" min={OFFSET_RANGE[0]} max={OFFSET_RANGE[1]} step={1}
+                    value={offsetText} disabled={saved} onChange={e => setOffsetText(e.target.value)} />
+                  <small>
+                    Står ikke på HCP 4. Fra fabrikken er den 25. Er den ændret med en HRC 2, så hent den fra HCP 4 i stedet.
+                  </small>
+                </label>
+              </div>
             </div>
+            {byKnobs && (
+              <p className="fc-muted">
+                HCP 4 sender tallet ved knappen plus 1 til anlægget, fx bliver 73 til gear 74. Det er målt på ét panel.
+              </p>
+            )}
             {manualProblem ? (
-              (supplyText || extractText) && <p className="fc-warn"><AlertTriangle size={15} /> {manualProblem}</p>
+              showManualProblem && <p className="fc-warn"><AlertTriangle size={15} /> {manualProblem}</p>
             ) : (
-              <LadderView supply={manualSupply as number} extract={manualExtract as number} offset={manualOffset}
-                maxSupply={Math.max(manualSupply as number, current.maxSupply)}
-                maxExtract={Math.max(manualExtract as number, current.maxExtract)} />
+              <>
+                <p className="fc-muted">
+                  Sådan bliver de fire trin. På trin 4 kører den højeste ventilator fuld fart, og den anden holder samme
+                  forskel som på trin 3.
+                </p>
+                <LadderView supply={manualSupply as number} extract={manualExtract as number} offset={manualOffset} />
+              </>
             )}
             {sixActive && !manualProblem && (
               <RebuildSix on={rebuildSix} setOn={setRebuildSix} disabled={saved} supply={manualSupply as number}
-                extract={manualExtract as number} offset={manualOffset}
-                maxSupply={Math.max(manualSupply as number, current.maxSupply)}
-                maxExtract={Math.max(manualExtract as number, current.maxExtract)} />
+                extract={manualExtract as number} offset={manualOffset} />
             )}
             {saved ? (
               <p className="fc-ok"><CheckCircle2 size={15} /> Gemt. Pi'en bruger nu husets egne tal.</p>
             ) : (
               <button type="button" className="btn-primary" disabled={busy || Boolean(manualProblem)}
                 onClick={async () => setSaved(await send({
-                  fan_commissioning_save: {
-                    source: "manual", supply: manualSupply, extract: manualExtract, offset: manualOffset,
-                    rebuild_six: sixActive && rebuildSix,
-                  },
+                  fan_commissioning_save: byKnobs
+                    ? {
+                      source: "manual", input: "knobs", supply_knob: supplyKnob, extract_knob: extractKnob,
+                      offset: manualOffset, rebuild_six: sixActive && rebuildSix,
+                    }
+                    : {
+                      source: "manual", supply: manualSupply, extract: manualExtract, offset: manualOffset,
+                      rebuild_six: sixActive && rebuildSix,
+                    },
                 }))}>
                 Gem
               </button>
             )}
+            {!saved && (
+              <button type="button" className="btn-ghost fc-link" onClick={() => setEntry(byKnobs ? "gears" : "knobs")}>
+                {byKnobs ? "Har du gear-tallene fra en rapport i stedet? Skriv dem her." : "Aflæs drejeknapperne i stedet."}
+              </button>
+            )}
+            <button type="button" className="btn-ghost fc-link" onClick={() => go("bus")}>
+              Kan du ikke se knapperne? Sæt HCP 4 til midlertidigt i stedet.
+            </button>
           </>
         );
       case "manual-done":

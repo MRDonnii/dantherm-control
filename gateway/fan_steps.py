@@ -8,11 +8,15 @@ Installation and service manual, "Setpunkter": the steps are fan gears
 (motor commands 1..100), not measured airflow.
 
 - Step 3 is the nominal airflow the house needs. Each fan is commissioned on
-  its own at step 3, gear 46..91.
+  its own at step 3 with a 16-position switch printed 46..91 behind the HCP 4.
+  Measured on one HCP 4 the panel sends the printed value + 1 (73 -> gear 74),
+  so step 3 on the bus is gear 46..92.
 - Steps 2 and 1 lie one and two offsets ("OFSET") below step 3 on both fans.
   The offset is 25 gear from the factory and 10..30 gear on the HRC 2.
-- Step 4 is maximum speed: gear 100, or on the HRC 2 anything from step 3 up
-  to gear 100. Chosen by hand it runs for four hours and then returns.
+- Step 4 is maximum speed. Measured on one HCP 4: the higher fan goes to gear
+  100 and the other keeps the step-3 difference (step 3 74/86 -> step 4 88/100),
+  so every step has the same supply-extract difference. The HRC 2 can set it
+  anywhere from step 3 up to gear 100. Chosen by hand it runs for four hours.
 - Supply airflow must never be higher than extract airflow.
 """
 from __future__ import annotations
@@ -23,7 +27,7 @@ LEVELS = (1, 2, 3, 4)
 MIN_LEVEL, NOMINAL_LEVEL, MAX_LEVEL = 1, 3, 4
 LEVEL_NAMES = {1: "Lav", 2: "Reduceret", 3: "Nominel", 4: "Maksimum"}
 GEAR_RANGE = (1, 100)
-NOMINAL_RANGE = (46, 91)
+NOMINAL_RANGE = (46, 92)
 OFFSET_RANGE = (10, 30)
 OFFSET_DEFAULT = 25
 # Step 4 chosen by hand returns to step 3 after this long (HCH 5 user manual).

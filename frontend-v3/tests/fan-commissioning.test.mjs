@@ -13,6 +13,10 @@ import {
   snooze,
   stepAfter,
   GUIDE_STEPS,
+  KNOB_VALUES,
+  knobAngle,
+  knobToGear,
+  step4For,
   sameSteps,
   sixFromCommissioning,
   storedSix,
@@ -67,7 +71,8 @@ test("status læses fra controllerens svar", () => {
   const info = commissioningInfo({
     fan_commissioning: {
       status: "pending", captured: { step3: { supply: 73, extract: 85, at: 1 }, step9: { supply: 1, extract: 1 } },
-      derived_offset: 30, warnings: ["x", 3], bus: { supply: 73, extract: 85, supply_age: 4.2, extract_age: 4.4 },
+      derived_offset: 30, warnings: ["x", 3], settle_seconds_left: 6,
+      bus: { supply: 73, extract: 85, supply_age: 4.2, extract_age: 4.4, stable_seconds: 9 },
     },
   });
   assert.equal(info.pending, true);
@@ -75,26 +80,42 @@ test("status læses fra controllerens svar", () => {
   assert.equal(info.captured.step9, undefined);
   assert.equal(info.derivedOffset, 30);
   assert.deepEqual(info.warnings, ["x"]);
-  assert.deepEqual(info.bus, { supply: 73, extract: 85, age: 4.4 });
+  assert.deepEqual(info.bus, { supply: 73, extract: 85, age: 4.4, stable: 9, waitLeft: 6 });
   assert.equal(commissioningInfo(done).pending, false);
   assert.equal(commissioningInfo(done).offset, 30);
 });
 
-test("de fire trin regnes som på HCP 4", () => {
-  assert.deepEqual(ladder(73, 85, 30), [
-    { level: 1, supply: 13, extract: 25 },
-    { level: 2, supply: 43, extract: 55 },
-    { level: 3, supply: 73, extract: 85 },
-    { level: 4, supply: 100, extract: 100 },
+test("de fire trin regnes som på HCP 4 (målt: knapper 85/73, afstand 30)", () => {
+  // Knapperne udsugning 85 og indblæsning 73 giver gear 86 og 74 på bussen.
+  assert.deepEqual(ladder(knobToGear(73), knobToGear(85), 30), [
+    { level: 1, supply: 14, extract: 26 },
+    { level: 2, supply: 44, extract: 56 },
+    { level: 3, supply: 74, extract: 86 },
+    { level: 4, supply: 88, extract: 100 },
   ]);
   assert.equal(ladder(46, 50, 30)[0].supply, 1);
+  assert.deepEqual(ladder(64, 64, 25)[3], { level: 4, supply: 100, extract: 100 });
+  assert.deepEqual(ladder(74, 86, 30, 95, 100)[3], { level: 4, supply: 95, extract: 100 });
+  assert.deepEqual(step4For(86, 74), { supply: 100, extract: 88 });
+});
+
+test("drejeknapperne: 16 tal, HCP 4 sender tallet + 1", () => {
+  assert.equal(KNOB_VALUES.length, 16);
+  assert.deepEqual([KNOB_VALUES[0], KNOB_VALUES[KNOB_VALUES.length - 1]], [46, 91]);
+  assert.equal(knobToGear(73), 74);
+  assert.equal(knobToGear(91), 92);
+  assert.equal(knobToGear(74), null);
+  assert.equal(knobToGear(null), null);
+  // 46 nederst, 58 til venstre, 70 øverst, 82 til højre (med uret).
+  assert.deepEqual([46, 58, 70, 82].map(knobAngle), [180, 270, 0, 90]);
 });
 
 test("indtastede tal kontrolleres", () => {
   assert.equal(manualError(73, 85, 30), null);
   assert.equal(manualError(73, 85, null), null);
   assert.match(manualError(45, 85, 25), /Indblæsning/);
-  assert.match(manualError(73, 92, 25), /Udsugning/);
+  assert.equal(manualError(74, 92, 25), null);
+  assert.match(manualError(73, 93, 25), /Udsugning/);
   assert.match(manualError(73, 85, 31), /Afstanden/);
   assert.match(manualError(73.5, 85, 25), /Indblæsning/);
   assert.match(manualError(null, 85, 25), /Indblæsning/);
@@ -112,13 +133,16 @@ test("trinene i guiden: frem, tilbage og tilbage til start", () => {
   assert.deepEqual(stepAfter("bus", 0, 1), { path: "bus", index: 1 });
   assert.deepEqual(stepAfter("bus", 5, 1), { path: "bus", index: 5 });
   assert.deepEqual(stepAfter("bus", 0, -1), { path: "start", index: 0 });
-  assert.deepEqual(stepAfter("manual", 2, -1), { path: "manual", index: 1 });
+  assert.deepEqual(stepAfter("manual", 1, -1), { path: "manual", index: 0 });
+  assert.equal(GUIDE_STEPS.manual.length, 2);
 });
 
 test("6 trin bygges af indreguleringen som i gatewayen", () => {
   // Samme tal som tests/test_fan_commissioning.py.
-  assert.deepEqual(sixFromCommissioning(73, 85, 30).map(r => [r.extract, r.supply]),
+  assert.deepEqual(sixFromCommissioning(73, 85, 30, 100, 100).map(r => [r.extract, r.supply]),
     [[25, 13], [55, 43], [70, 58], [85, 73], [93, 87], [100, 100]]);
+  // Uden trin 4 givet: som HCP 4 (målt 74/86 -> 88/100), samme tal som gatewayen.
+  assert.deepEqual(sixFromCommissioning(74, 86, 30).slice(4).map(r => [r.extract, r.supply]), [[93, 81], [100, 88]]);
   assert.deepEqual(sixFromCommissioning(64, 64, 25).map(r => r.extract), [14, 39, 52, 64, 82, 100]);
   for (const row of sixFromCommissioning(70, 70, 25, 100, 90)) assert.ok(row.supply <= row.extract);
 });

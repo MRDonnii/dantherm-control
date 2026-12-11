@@ -1,6 +1,7 @@
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -29,6 +30,16 @@ def press(arbitrator, supply, extract, now):
     """The HCP 4 writes 67 before 66 when a step is pressed."""
     arbitrator.observe_frame(fc06(1, 67, supply), now=now)
     arbitrator.observe_frame(fc06(1, 66, extract), now=now + 0.05)
+
+
+def settled(supply, extract, age=3.0, stable=20.0, previous=None):
+    """An HCP 4 pair as hcp4_fan_writes() reports it, settled unless told otherwise."""
+    return {"supply": supply, "extract": extract, "supply_age": age, "extract_age": age,
+            "stable_seconds": stable, "previous": previous}
+
+
+# Measured live on an HCH 5 MK1 + HCP 4: knobs extract 85 / supply 73, offset 30 (set by an HRC 2).
+MEASURED = {1: (14, 26), 2: (44, 56), 3: (74, 86), 4: (88, 100)}
 
 
 class StateMigrationTests(unittest.TestCase):
@@ -92,7 +103,8 @@ class SaveTests(unittest.TestCase):
         self.assertEqual(state.data["fan_settings"]["offset"], 30)
         ladder = state.snapshot()["fan_steps"]["ladder"]
         self.assertEqual((ladder[1]["supply"], ladder[1]["extract"]), (13, 25))
-        self.assertEqual((ladder[4]["supply"], ladder[4]["extract"]), (100, 100))
+        # Step 4: extract (the higher fan) at 100, supply keeps the difference of 12.
+        self.assertEqual((ladder[4]["supply"], ladder[4]["extract"]), (88, 100))
         record = state.snapshot()["fan_commissioning"]
         self.assertEqual((record["status"], record["source"]), ("done", "manual"))
         self.assertIn("i hånden", record["text"])
@@ -104,7 +116,7 @@ class SaveTests(unittest.TestCase):
 
     def test_manual_entry_rejects_out_of_range(self):
         state = self.state()
-        for bad in ({"supply": 45, "extract": 70}, {"supply": 60, "extract": 92}, {"supply": 60, "extract": 70, "offset": 31},
+        for bad in ({"supply": 45, "extract": 70}, {"supply": 60, "extract": 93}, {"supply": 60, "extract": 70, "offset": 31},
                     {"supply": 60.5, "extract": 70}, {"supply": True, "extract": 70}, {"extract": 70}):
             with self.subTest(bad=bad), self.assertRaises(ControllerError):
                 state.configure({"fan_commissioning_save": {"source": "manual", **bad}})
@@ -130,18 +142,60 @@ class SaveTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ControllerError):
                 state.configure({"fan_commissioning_save": bad})
 
-    def test_step_four_never_below_step_three(self):
+    def test_step_four_higher_fan_100_same_difference(self):
         _, values = fan_commissioning.save_values({"source": "manual", "supply": 80, "extract": 90},
                                                   {"max_supply": 70, "max_extract": 100})
-        self.assertEqual((values["max_supply"], values["max_extract"]), (80, 100))
+        self.assertEqual((values["max_supply"], values["max_extract"]), (90, 100))
+        _, values = fan_commissioning.save_values({"source": "manual", "supply": 64, "extract": 64}, {})
+        self.assertEqual((values["max_supply"], values["max_extract"]), (100, 100))
+        self.assertEqual(fan_commissioning.step4_for(86, 74), {"supply": 100, "extract": 88})
+
+    def test_manual_knobs_give_the_measured_steps(self):
+        state = self.state()
+        state.configure({"fan_commissioning_save": {"source": "manual", "input": "knobs",
+                                                    "supply_knob": 73, "extract_knob": 85, "offset": 30}})
+        settings = state.data["fan_settings"]
+        self.assertEqual((settings["supply"], settings["extract"], settings["offset"]), (74, 86, 30))
+        self.assertEqual((settings["max_supply"], settings["max_extract"]), (88, 100))
+        ladder = state.snapshot()["fan_steps"]["ladder"]
+        self.assertEqual({level: (ladder[level]["supply"], ladder[level]["extract"]) for level in (1, 2, 3, 4)}, MEASURED)
+        record = state.data["fan_commissioning"]
+        self.assertEqual((record["source"], record["supply_gear"], record["extract_gear"]), ("manual", 74, 86))
+
+    def test_manual_knobs_refuse_other_values(self):
+        state = self.state()
+        for bad in ({"supply_knob": 74, "extract_knob": 85}, {"supply_knob": 73}, {"supply_knob": 73, "extract_knob": 94},
+                    {"supply_knob": True, "extract_knob": 85}, {"supply_knob": "x", "extract_knob": 85}):
+            with self.subTest(bad=bad), self.assertRaises(ControllerError):
+                state.configure({"fan_commissioning_save": {"source": "manual", "input": "knobs", **bad}})
+        with self.assertRaises(ControllerError):
+            state.configure({"fan_commissioning_save": {"source": "manual", "input": "dials", "supply": 60, "extract": 70}})
+        self.assertEqual(state.data["fan_settings"], fan_steps.DEFAULT_FAN_SETTINGS)
+
+    def test_six_steps_use_the_new_step_four(self):
+        state = self.state()
+        state.configure({"fan_step_count": 6, "six_step_source": "saved"})
+        state.configure({"fan_commissioning_save": {"source": "manual", "input": "knobs", "supply_knob": 73,
+                                                    "extract_knob": 85, "offset": 30, "rebuild_six": True}})
+        six = state.data["six_step_profiles"]
+        self.assertEqual((six[6]["supply"], six[6]["extract"]), (88, 100))
+        self.assertEqual((six[5]["supply"], six[5]["extract"]), (81, 93))
 
 
 class KnobTests(unittest.TestCase):
-    def test_scale_not_known_yet(self):
-        self.assertIsNone(fan_commissioning.knob_to_gear("supply", 5))
-        self.assertIsNone(fan_commissioning.knob_to_gear("extract", "C"))
+    def test_sixteen_printed_values_plus_one(self):
+        self.assertEqual(len(fan_commissioning.KNOB_VALUES), 16)
+        self.assertEqual(fan_commissioning.KNOB_VALUES[0], 46)
+        self.assertEqual(fan_commissioning.KNOB_VALUES[-1], 91)
+        self.assertEqual(fan_commissioning.knob_to_gear("supply", 73), 74)
+        self.assertEqual(fan_commissioning.knob_to_gear("extract", 85), 86)
+        self.assertEqual(fan_commissioning.knob_to_gear("extract", "70"), 71)
+        self.assertEqual(fan_commissioning.knob_to_gear("supply", 91), 92)
+        for bad in (45, 47, 92, 73.5, None, "", True, "C"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                fan_commissioning.knob_to_gear("supply", bad)
         with self.assertRaises(ValueError):
-            fan_commissioning.knob_to_gear("left", 5)
+            fan_commissioning.knob_to_gear("left", 73)
 
 
 class CaptureTests(unittest.TestCase):
@@ -168,26 +222,71 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual((bus["supply"], bus["extract"]), (73, 85))
 
     def test_capture_step3(self):
-        captures = fan_commissioning.capture("step3", {"supply": 73, "extract": 85, "supply_age": 3, "extract_age": 3}, {})
+        captures = fan_commissioning.capture("step3", settled(73, 85), {})
         self.assertEqual((captures["step3"]["supply"], captures["step3"]["extract"]), (73, 85))
 
     def test_capture_needs_a_fresh_write(self):
         for bus in (None, {"supply": None, "extract": None, "supply_age": None, "extract_age": None},
-                    {"supply": 73, "extract": 85, "supply_age": 61, "extract_age": 2}):
+                    {"supply": 73, "extract": 85, "supply_age": 181, "extract_age": 2, "stable_seconds": 181}):
             with self.subTest(bus=bus), self.assertRaises(ValueError) as caught:
                 fan_commissioning.capture("step3", bus, {})
-            self.assertIn("Tryk på trin 3 på HCP 4 og prøv igen inden for et minut", str(caught.exception))
+            self.assertIn("til lampen for trin 3 lyser", str(caught.exception))
+
+    def test_capture_waits_until_the_pair_has_settled(self):
+        with self.assertRaises(ValueError) as caught:
+            fan_commissioning.capture("step3", settled(74, 86, stable=9.2), {})
+        self.assertIn("Vent ca. 6 sekunder", str(caught.exception))
+        with self.assertRaises(ValueError):
+            fan_commissioning.capture("step3", {"supply": 74, "extract": 86, "supply_age": 1, "extract_age": 1}, {})
+        self.assertIn("step3", fan_commissioning.capture("step3", settled(74, 86, stable=15.0), {}))
+        # A direct jump (not ramp-sized) only needs 15 s.
+        self.assertIn("step2", fan_commissioning.capture("step2", settled(44, 56, stable=16, previous={"supply": 74, "extract": 86}), {}))
+
+    def test_ramp_values_are_not_captured(self):
+        """HCP 4 step 3 -> 2, measured: 74/86, then 64/76, 54/66 and 44/56 about every 30 s."""
+        arbitrator = MasterArbitrator()
+        press(arbitrator, 74, 86, now=1000.0)
+        self.assertIn("step3", fan_commissioning.capture("step3", arbitrator.hcp4_fan_writes(now=1020.0), {}))
+        for at, pair in ((1100.0, (64, 76)), (1130.0, (54, 66)), (1160.0, (44, 56))):
+            press(arbitrator, *pair, now=at)
+            # 20 s after each ramp step: stable longer than 15 s, but still possibly mid-ramp.
+            bus = arbitrator.hcp4_fan_writes(now=at + 20)
+            self.assertEqual((bus["supply"], bus["extract"], bus["stable_seconds"]), (*pair, 20.0))
+            with self.subTest(pair=pair), self.assertRaises(ValueError) as caught:
+                fan_commissioning.capture("step2", bus, {})
+            self.assertIn("ved at skifte trin", str(caught.exception))
+        bus = arbitrator.hcp4_fan_writes(now=1206.0)
+        self.assertEqual(bus["previous"], {"supply": 54, "extract": 66})
+        captures = fan_commissioning.capture("step2", bus, {})
+        self.assertEqual((captures["step2"]["supply"], captures["step2"]["extract"]), MEASURED[2])
+
+    def test_arbitrator_pair_ignores_the_half_written_pair(self):
+        arbitrator = MasterArbitrator()
+        press(arbitrator, 74, 86, now=10.0)
+        press(arbitrator, 88, 100, now=40.0)
+        bus = arbitrator.hcp4_fan_writes(now=50.0)
+        self.assertEqual(bus["previous"], {"supply": 74, "extract": 86})
+        self.assertEqual(bus["stable_seconds"], 10.0)
 
     def test_capture_step3_range(self):
         with self.assertRaises(ValueError) as caught:
-            fan_commissioning.capture("step3", {"supply": 100, "extract": 100, "supply_age": 1, "extract_age": 1}, {})
-        self.assertIn("ikke trin 4", str(caught.exception))
+            fan_commissioning.capture("step3", settled(*MEASURED[4]), {})
+        self.assertIn("lampen for trin 3", str(caught.exception))
         with self.assertRaises(ValueError):
-            fan_commissioning.capture("step9", {"supply": 60, "extract": 60, "supply_age": 1, "extract_age": 1}, {})
+            fan_commissioning.capture("step9", settled(60, 60), {})
+        self.assertIn("step4", fan_commissioning.capture("step4", settled(*MEASURED[4]), {}))
 
     def test_supply_above_extract_warns(self):
-        captures = fan_commissioning.capture("step3", {"supply": 80, "extract": 70, "supply_age": 1, "extract_age": 1}, {})
+        captures = fan_commissioning.capture("step3", settled(80, 70), {})
         self.assertTrue(fan_commissioning.capture_warnings(captures))
+
+    def test_step_four_below_step_three_warns(self):
+        captures = {"step3": {"supply": 74, "extract": 86}, "step4": {"supply": 64, "extract": 76}}
+        self.assertIn("Trin 4 er lavere", fan_commissioning.capture_warnings(captures)[0])
+
+    def test_offset_from_the_measured_steps(self):
+        captures = {f"step{level}": {"supply": pair[0], "extract": pair[1]} for level, pair in MEASURED.items()}
+        self.assertEqual(fan_commissioning.derive_offset(captures), (30, []))
 
     def test_offset_from_steps_one_and_two(self):
         captures = {"step3": {"supply": 73, "extract": 85}, "step2": {"supply": 43, "extract": 55},
@@ -300,9 +399,10 @@ class RuntimeFlowTests(unittest.TestCase):
 
     def test_capture_and_save_from_bus(self):
         runtime = self.runtime()
-        press(runtime.master, 43, 55, now=runtime.master.started_monotonic)
+        now = time.monotonic()
+        press(runtime.master, 43, 55, now=now - 60)
         runtime.configure({"fan_commissioning_capture": "step2"})
-        press(runtime.master, 73, 85, now=runtime.master.started_monotonic + 1)
+        press(runtime.master, 73, 85, now=now - 30)
         state = runtime.configure({"fan_commissioning_capture": "step3"})
         record = state["fan_commissioning"]
         self.assertEqual(record["status"], "pending")
@@ -320,7 +420,7 @@ class RuntimeFlowTests(unittest.TestCase):
     def test_save_from_bus_passes_rebuild_six(self):
         runtime = self.runtime()
         runtime.config.configure({"fan_step_count": 6, "six_step_source": "saved"})
-        press(runtime.master, 73, 85, now=runtime.master.started_monotonic)
+        press(runtime.master, 73, 85, now=time.monotonic() - 20)
         runtime.configure({"fan_commissioning_capture": "step3"})
         runtime.configure({"fan_commissioning_save": {"source": "hcp4_bus", "rebuild_six": True}})
         six = runtime.config.data["six_step_profiles"]
@@ -336,7 +436,42 @@ class RuntimeFlowTests(unittest.TestCase):
         runtime = self.runtime()
         with self.assertRaises(ControllerError) as caught:
             runtime.configure({"fan_commissioning_capture": "step3"})
-        self.assertIn("inden for et minut", str(caught.exception))
+        self.assertIn("lampen for trin 3 lyser", str(caught.exception))
+
+    def test_capture_too_soon_after_a_press(self):
+        runtime = self.runtime()
+        press(runtime.master, 74, 86, now=time.monotonic() - 3)
+        with self.assertRaises(ControllerError) as caught:
+            runtime.configure({"fan_commissioning_capture": "step3"})
+        self.assertIn("Vent ca.", str(caught.exception))
+        self.assertGreater(runtime.snapshot()["fan_commissioning"]["settle_seconds_left"], 0)
+
+    def test_all_four_steps_from_the_bus_give_the_measured_table(self):
+        runtime = self.runtime()
+        now = time.monotonic()
+        for index, level in enumerate((1, 2, 3, 4)):
+            press(runtime.master, *MEASURED[level], now=now - 170 + 20 * index)
+            runtime.configure({"fan_commissioning_capture": f"step{level}"})
+        record = runtime.snapshot()["fan_commissioning"]
+        self.assertEqual(record["derived_offset"], 30)
+        self.assertEqual(record["warnings"], [])
+        runtime.configure({"fan_commissioning_save": {"source": "hcp4_bus"}})
+        settings = runtime.config.data["fan_settings"]
+        self.assertEqual((settings["supply"], settings["extract"], settings["offset"]), (74, 86, 30))
+        self.assertEqual((settings["max_supply"], settings["max_extract"]), (88, 100))
+        ladder = runtime.snapshot()["fan_steps"]["ladder"]
+        self.assertEqual({level: (ladder[level]["supply"], ladder[level]["extract"]) for level in (1, 2, 3, 4)}, MEASURED)
+
+    def test_fetched_step_four_wins_over_the_rule(self):
+        runtime = self.runtime()
+        now = time.monotonic()
+        press(runtime.master, 74, 86, now=now - 60)
+        runtime.configure({"fan_commissioning_capture": "step3"})
+        press(runtime.master, 95, 100, now=now - 30)  # an HRC 2 may set step 4 differently
+        runtime.configure({"fan_commissioning_capture": "step4"})
+        runtime.configure({"fan_commissioning_save": {"source": "hcp4_bus"}})
+        settings = runtime.config.data["fan_settings"]
+        self.assertEqual((settings["max_supply"], settings["max_extract"]), (95, 100))
 
     def test_state_reports_pending_then_done(self):
         runtime = self.runtime()

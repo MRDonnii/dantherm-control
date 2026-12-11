@@ -233,12 +233,12 @@ The user-facing temporary **OFF** control stops ventilation for a selected durat
 
 `fan_step_count` is `4` (default, Dantherm HCP4/HRC 2) or `6` (free table). Posting `{"fan_step_count": 6}` switches at once and moves every stored step choice to the step with the nearest fan gears (nominal step 3 becomes step 4). Since 1.14.0-beta.28 a switch from four to six steps builds `six_step_profiles` from the commissioning, per fan `[L1, L2, ceil((L2+L3)/2), L3, ceil((L3+L4)/2), L4]` with supply clamped to extract; add `"six_step_source": "saved"` to the same patch to use the stored six-step table instead. Switching back to four steps uses `fan_settings`. An existing six-step table is never changed by an update.
 
-With four steps the steps come from `fan_settings`: `{"supply": 46..91, "extract": 46..91, "offset": 10..30, "max_supply": supply..100, "max_extract": extract..100}` (partial objects are merged). Steps 1 and 2 are step 3 minus two and one offsets (at least gear 1); step 4 is the maximum. A `profiles` patch is still accepted for step 3 (commissioning) and step 4 (maximum). Manual step 4 returns to step 3 after four hours (`max_level_remaining_seconds`). With six steps `profiles` sets extract/supply per step as before. `profiles`, `fan_levels` and `max_level` in the state always describe the steps the unit runs.
+With four steps the steps come from `fan_settings`: `{"supply": 46..92, "extract": 46..92, "offset": 10..30, "max_supply": supply..100, "max_extract": extract..100}` (partial objects are merged). Steps 1 and 2 are step 3 minus two and one offsets (at least gear 1); step 4 is the maximum. A `profiles` patch is still accepted for step 3 (commissioning) and step 4 (maximum). Manual step 4 returns to step 3 after four hours (`max_level_remaining_seconds`). With six steps `profiles` sets extract/supply per step as before. `profiles`, `fan_levels` and `max_level` in the state always describe the steps the unit runs.
 
 
 ## Fan commissioning
 
-The house's own step-3 commissioning, which the HCP 4 holds in its two potentiometers and which is lost when the panel is removed. The state (also with `?compact=1`) carries `fan_commissioning`:
+The house's own step-3 commissioning, which the HCP 4 holds in its two 16-position rotary switches (rear, left = extract, right = supply, printed 46, 49 .. 91) and which is lost when the panel is removed. Measured on one HCP 4 the panel writes the printed value + 1 (knob 73 -> gear 74). Step 4: the higher fan goes to gear 100 and the other keeps the step-3 difference (measured: knobs 85/73, offset 30 -> 14/26, 44/56, 74/86, 88/100 supply/extract). The state (also with `?compact=1`) carries `fan_commissioning`:
 
 | Field | Meaning |
 | --- | --- |
@@ -248,20 +248,23 @@ The house's own step-3 commissioning, which the HCP 4 holds in its two potentiom
 | `supply_gear`, `extract_gear`, `offset` | What was saved (step 3 gear per fan, offset), `null` while pending |
 | `at` | Epoch seconds of the save, `null` while pending |
 | `text` | Plain Danish status line |
-| `captured` | Steps fetched from the HCP 4 and not yet saved: `{"step3": {"supply", "extract", "at"}, "step2": …, "step1": …}` (memory only) |
+| `captured` | Steps fetched from the HCP 4 and not yet saved: `{"step3": {"supply", "extract", "at"}, "step2": …, "step1": …, "step4": …}` (memory only) |
 | `derived_offset` | Offset from captured steps 2/1 against step 3, or `null` |
-| `warnings` | Plain Danish warnings (steps disagree, offset outside 10..30, supply above extract) |
-| `bus` | Newest supply/extract gear a foreign master (HCP 4/HRC 2) wrote to registers 67/66 and its age: `{"supply", "supply_age", "extract", "extract_age"}` |
-| `capture_max_age_seconds` | How fresh a write must be to be fetched (60) |
+| `warnings` | Plain Danish warnings (steps disagree, offset outside 10..30, supply above extract, step 4 below step 3) |
+| `bus` | Newest supply/extract gear a foreign master (HCP 4/HRC 2) wrote to registers 67/66 and its age: `{"supply", "supply_age", "extract", "extract_age", "stable_seconds", "previous"}`. `stable_seconds` is how long the pair has been unchanged, `previous` the pair before the last change (`{"supply", "extract"}` or `null`) |
+| `capture_max_age_seconds` | How fresh a write must be to be fetched (180) |
+| `capture_stable_seconds` | How long a pair must be unchanged before it is fetched (15) |
+| `settle_seconds_left` | Seconds until the current pair may be fetched (0 = now). 45 s instead of 15 s when the last change was a soft-ramp step (both fans moved 10 the same way) |
 
 New installations start `"pending"`. On update, a file without the record is marked `"done"` with source `"confirmed_current"` when `fan_settings` differ from the factory values (64/64, offset 25, step 4 = 100/100) or `fan_step_count` is 6; otherwise it is `"pending"`.
 
 Actions on `POST /api/controller/config` (admin/technician only):
 
-- `{"fan_commissioning_capture": "step3"}` takes the newest HCP 4 pair seen within 60 s as step 3 (each fan 46..91). `"step2"` / `"step1"` capture those steps so the offset can be derived (needed only when an HRC 2 changed it); `"clear"` forgets the captures. Without a fresh HCP 4 write the answer is 400 with "Tryk på trin 3 på HCP 4 og prøv igen inden for et minut".
-- `{"fan_commissioning_save": {"source": "hcp4_bus"}}` saves the captured step 3 (values in the request are ignored) with `offset` from the request, else the derived offset, else 25. Writes `fan_settings` (step 4 is kept, never below step 3) and marks the record done.
-- `{"fan_commissioning_save": {"source": "manual", "supply": 46..91, "extract": 46..91, "offset": 10..30}}` (offset optional, default 25) saves typed-in values.
+- `{"fan_commissioning_capture": "step3"}` takes the newest HCP 4 pair as step 3 (each fan 46..92) when it was written within 180 s and has been unchanged for 15 s (45 s after a soft-ramp step); the HCP 4 ramps 10 gear about every 30 s, so a pair from the middle of a ramp is not taken. `"step2"` / `"step1"` / `"step4"` capture those steps (the offset is derived from step 3 − step 2, checked against step 1; a captured step 4 is saved as it is); `"clear"` forgets the captures. Without a fresh HCP 4 write, or before the pair has settled, the answer is 400 with a plain Danish text (e.g. "Vent ca. 6 sekunder mere, og tryk Hent igen.").
+- `{"fan_commissioning_save": {"source": "hcp4_bus"}}` saves the captured step 3 (values in the request are ignored) with `offset` from the request, else the derived offset, else 25. Step 4 is the captured step 4 when there is one (each fan from step 3 up to 100), else the rule above. Writes `fan_settings` and marks the record done.
+- `{"fan_commissioning_save": {"source": "manual", "supply": 46..92, "extract": 46..92, "offset": 10..30}}` (offset optional, default 25) saves typed-in gear values. Step 4 follows the rule above (`max_supply`/`max_extract` are set accordingly).
+- `{"fan_commissioning_save": {"source": "manual", "input": "knobs", "supply_knob": 73, "extract_knob": 85, "offset": 30}}` saves the numbers read at the rotary switches; each must be one of 46, 49 .. 91 and becomes gear value + 1 (here 74/86, steps 14/26, 44/56, 74/86, 88/100). `"input"` is `"gears"` (default) or `"knobs"`.
 - `{"fan_commissioning_save": {"source": "confirmed_current"}}` keeps the current `fan_settings` and marks the record done.
 - `"rebuild_six": true` in a `hcp4_bus` or `manual` save rebuilds `six_step_profiles` from the new values while six steps are active (default `false`: the six-step table is left as it is).
 
-Supply above extract is refused by the normal step validation. `fan_commissioning.knob_to_gear()` in the gateway is a stub for the potentiometer scale, which is not known yet.
+Supply above extract is refused by the normal step validation. `fan_commissioning.knob_to_gear(side, value)` returns `value + 1` for the 16 printed values and refuses anything else (measured on one HCP 4). The six-step table built from the commissioning uses the same step 4 (`max_supply`/`max_extract`) as its step 6.

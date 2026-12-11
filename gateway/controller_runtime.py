@@ -2234,14 +2234,17 @@ class ControllerRuntime:
             # Only values the Pi itself saw on the bus count as fetched from the HCP 4.
             top = self.fan_commissioning_captures.get("step3")
             if not top:
-                raise ControllerError("Hent trin 3 fra HCP 4 først: tryk på trin 3 på HCP 4 og derefter på Hent værdierne.")
+                raise ControllerError("Hent trin 3 fra HCP 4 først: tryk på knappen på HCP 4, til lampen for trin 3 lyser, vent 15 sekunder, og tryk Hent.")
             offset = save.get("offset")
             if offset in (None, ""):
                 derived, _ = fan_commissioning.derive_offset(self.fan_commissioning_captures)
                 offset = derived
+            four = self.fan_commissioning_captures.get("step4")
             patch[fan_commissioning.SAVE_KEY] = {
                 "source": "hcp4_bus", "supply": top["supply"], "extract": top["extract"], "offset": offset,
                 "rebuild_six": save.get("rebuild_six") is True,
+                # A step 4 fetched from the HCP 4 wins over the rule (higher fan 100, same difference).
+                "step4": {"supply": four["supply"], "extract": four["extract"]} if four else None,
             }
         return patch
 
@@ -2254,6 +2257,8 @@ class ControllerRuntime:
         result["warnings"] = warnings + fan_commissioning.capture_warnings(captures)
         result["bus"] = self.master.hcp4_fan_writes()
         result["capture_max_age_seconds"] = fan_commissioning.CAPTURE_MAX_AGE_S
+        result["capture_stable_seconds"] = fan_commissioning.CAPTURE_STABLE_S
+        result["settle_seconds_left"] = fan_commissioning.settle_seconds_left(result["bus"])
         return result
 
     def heartbeat(self, demand: str = "normal") -> dict[str, object]:

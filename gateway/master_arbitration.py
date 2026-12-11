@@ -20,6 +20,8 @@ WRITE_FUNCTIONS = {6, 16}
 # Fan setpoints on slave 1 written by HCP4/HRC2 (docs/REGISTERS.md).
 FAN_EXTRACT_REGISTER = 66
 FAN_SUPPLY_REGISTER = 67
+# Two writes closer than this belong to one change (the HCP 4 writes 67, then 66).
+HCP4_FAN_PAIR_SETTLE_S = 2.0
 
 
 def crc16(data: bytes) -> int:
@@ -183,6 +185,11 @@ class MasterArbitrator:
         # Newest fan setpoint the HCP 4 / HRC 2 wrote: register -> (value, monotonic time).
         # The commissioning guide fetches step 3 from here (fan_commissioning.capture).
         self.hcp4_fan_values: dict[int, tuple[int, float]] = {}
+        # The (supply, extract) pair and since when it has been unchanged. The HCP 4 ramps softly
+        # (steps of 10 gear about every 30 s), so the guide only takes a pair that has settled.
+        self.hcp4_fan_pair: tuple[int, int] | None = None
+        self.hcp4_fan_pair_since: float | None = None
+        self.hcp4_fan_pair_previous: tuple[int, int] | None = None
 
     @_locked
     def configure(self, cfg: dict | None) -> None:
@@ -302,6 +309,18 @@ class MasterArbitrator:
         for register in (FAN_EXTRACT_REGISTER, FAN_SUPPLY_REGISTER):
             if register in values:
                 self.hcp4_fan_values[register] = (int(values[register]), now)
+        supply = self.hcp4_fan_values.get(FAN_SUPPLY_REGISTER)
+        extract = self.hcp4_fan_values.get(FAN_EXTRACT_REGISTER)
+        if supply is None or extract is None:
+            return
+        pair = (supply[0], extract[0])
+        if pair != self.hcp4_fan_pair:
+            # Supply and extract come as two writes a few ms apart: the half-changed pair in
+            # between is not kept as the "previous" pair.
+            if self.hcp4_fan_pair is not None and now - float(self.hcp4_fan_pair_since or now) >= HCP4_FAN_PAIR_SETTLE_S:
+                self.hcp4_fan_pair_previous = self.hcp4_fan_pair
+            self.hcp4_fan_pair = pair
+            self.hcp4_fan_pair_since = now
 
     @_locked
     def hcp4_fan_writes(self, now: float | None = None) -> dict[str, object]:
@@ -312,6 +331,10 @@ class MasterArbitrator:
             seen = self.hcp4_fan_values.get(register)
             result[side] = seen[0] if seen else None
             result[f"{side}_age"] = round(max(0.0, now - seen[1]), 1) if seen else None
+        since = self.hcp4_fan_pair_since
+        result["stable_seconds"] = round(max(0.0, now - since), 1) if since is not None else None
+        previous = self.hcp4_fan_pair_previous
+        result["previous"] = {"supply": previous[0], "extract": previous[1]} if previous else None
         return result
 
     @_locked
