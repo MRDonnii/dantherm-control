@@ -725,8 +725,11 @@ class Diagnostics:
         bypass = s.get("actual_bypass") is True
         supply_recovery = _num(s.get("supply_recovery_percent"))
         extract_recovery = None
-        if t1 is not None and t3 is not None and t4 is not None and t3 - t1 >= 3 and not bypass:
-            extract_recovery = (t3 - t4) / (t3 - t1) * 100
+        # The air entering the unit: the own extract duct sensor when healthy (1.14.0-beta.31), else T3.
+        t3_in = _num(s.get("extract_recovery_temperature"))
+        t3_in = t3 if t3_in is None else t3_in
+        if t1 is not None and t3_in is not None and t4 is not None and t3_in - t1 >= 3 and not bypass:
+            extract_recovery = (t3_in - t4) / (t3_in - t1) * 100
         power = _num(s.get("unit_power_w"))
         airflow = _num(s.get("supply_airflow_estimate_m3h"))
         cold = t1 is not None and t3 is not None and t3 - t1 >= 8

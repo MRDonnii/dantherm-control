@@ -536,6 +536,124 @@ export function airSourceLine(info: AirSourceInfo): string {
   return info.reason ?? "HAC1's føler bruges";
 }
 
+// ---------------------------------------------------------------- 1-Wire-roller og udsugningskanal (1.14.0-beta.31)
+
+/** Rollerne en 1-Wire-føler kan få (samme liste som gatewayens onewire_extras.ROLES). */
+export const ONEWIRE_ROLE_OPTIONS: { role: string; label: string; afterheat?: boolean }[] = [
+  { role: "none", label: "Ikke tildelt" },
+  { role: "t2", label: "T2 (før eftervarme)" },
+  { role: "after_coil", label: "Efter eftervarmeflade", afterheat: true },
+  { role: "attic", label: "Loftrum" },
+  { role: "extract_duct", label: "Udsugningskanal" },
+  { role: "water_flow", label: "Fremløb (vand)", afterheat: true },
+  { role: "water_return", label: "Retur (vand)", afterheat: true },
+  { role: "other", label: "Ekstra føler" },
+];
+
+/** Roller kun én føler kan have ad gangen. */
+export const ONEWIRE_UNIQUE_ROLES = ["t2", "after_coil", "extract_duct", "water_flow", "water_return"];
+
+/**
+ * Rollekortet med `role` på `sensorId`. En rolle, kun én føler må have, fjernes fra den føler,
+ * der havde den før, også når den kun havde den fra 1-Wire-tjenestens egen parring.
+ */
+export function withOneWireRole(
+  roles: unknown,
+  sensors: { id: string; role: string }[],
+  sensorId: string,
+  role: string,
+): Record<string, OneWireRoleEntry> {
+  const next: Record<string, OneWireRoleEntry> = {};
+  if (roles && typeof roles === "object" && !Array.isArray(roles)) {
+    for (const [id, entry] of Object.entries(roles as Record<string, unknown>)) {
+      const e = (entry && typeof entry === "object" ? entry : {}) as Dict;
+      next[id] = { role: str(e.role, "none"), name: str(e.name) };
+    }
+  }
+  if (ONEWIRE_UNIQUE_ROLES.includes(role)) {
+    for (const [id, entry] of Object.entries(next)) {
+      if (entry.role === role && id !== sensorId) next[id] = { ...entry, role: "none" };
+    }
+    for (const sensor of sensors) {
+      if (sensor.id !== sensorId && !next[sensor.id] && sensor.role === role) next[sensor.id] = { role: "none", name: "" };
+    }
+  }
+  next[sensorId] = { role, name: next[sensorId]?.name ?? "" };
+  return next;
+}
+
+const EXTRACT_DUCT_STATUS: Record<string, string> = {
+  ok: "Måler",
+  none: "Ingen føler har rollen",
+  stale: "Ingen ny måling",
+  range: "Måler noget, der ikke kan passe",
+  disagree: "Mere end 5 grader fra anlæggets T3",
+};
+
+const T3_LEARNING: Record<string, string> = {
+  no_sensor: "Venter på kanalføleren",
+  no_t3: "Venter på anlæggets T3",
+  standby: "Anlægget står stille",
+  bypass: "Bypass er åben",
+  frost: "Anlæggets frostsikring er i gang",
+  fireplace: "Pejsefunktionen er i gang",
+  fan_change: "Blæserne har skiftet trin, venter på rolig drift",
+  settling: "Venter på rolig drift (15 min)",
+  unsteady: "Temperaturen ændrer sig, venter",
+  learning: "Lærer",
+  ready: "Forslag klar",
+};
+
+export interface ExtractDuctInfo {
+  assigned: boolean;
+  value: number | null;
+  status: string;
+  statusText: string;
+  usedSource: "onewire" | "t3" | null;
+  usedText: string;
+  t3Raw: number | null;
+  offset: number | null;
+  suggested: number | null;
+  samples: number;
+  samplesNeeded: number;
+  learningText: string;
+}
+
+/** Den egne føler i udsugningskanalen og forslaget til T3-rettelsen. Forslaget bruges aldrig af sig selv. */
+export function extractDuctInfo(c: Dict): ExtractDuctInfo {
+  const sensors = Array.isArray(c.onewire_sensors) ? c.onewire_sensors : [];
+  const assigned = sensors.some(s => typeof s === "object" && s !== null && (s as Dict).role === "extract_duct");
+  const status = str(c.extract_duct_onewire_status, "none");
+  const source = str(c.extract_air_temperature_source);
+  const usedSource = source === "onewire_extract_duct" ? "onewire" : source === "t3" ? "t3" : null;
+  const samples = num(c.duct_t3_offset_samples) ?? 0;
+  const samplesNeeded = num(c.duct_t3_offset_samples_needed) ?? 120;
+  const learning = str(c.duct_t3_offset_learning, "no_sensor");
+  const learningBase = T3_LEARNING[learning] ?? learning;
+  return {
+    assigned,
+    value: num(c.extract_duct_onewire_temperature),
+    status,
+    statusText: EXTRACT_DUCT_STATUS[status] ?? status,
+    usedSource,
+    usedText: usedSource === "onewire" ? "Kanalføleren" : usedSource === "t3" ? "Anlæggets T3 med rettelse" : "—",
+    t3Raw: num(c.extract_temp_raw),
+    offset: num(c.duct_t3_offset_k),
+    suggested: num(c.duct_t3_offset_suggested_k),
+    samples,
+    samplesNeeded,
+    learningText: learning === "learning" ? `${learningBase}: ${samples} af ${samplesNeeded} målinger` : learningBase,
+  };
+}
+
+/** Temperaturforskel med fortegn, fx "+0,70 K". */
+export function fmtSignedK(v: unknown, digits = 2): string {
+  const n = num(v);
+  if (n === null) return "—";
+  const text = Math.abs(n).toLocaleString("da-DK", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return `${n < 0 ? "−" : "+"}${text} K`;
+}
+
 /** Målingen af ventilens åbningspunkt, som gatewayen melder den (afterheat_valve_crack_test, 1.14.0-beta.19). */
 export function crackTestInfo(controller: Dict): {
   status: string;

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.14.0-beta.31
+- **Ny føler i udsugningskanalen:** En 1-Wire-føler (DS18B20) kan nu få rollen "Udsugningskanal". Den sidder i udsugningskanalen lige før anlægget og måler den luft, anlægget suger ind, uden den fejl anlæggets egen T3 har. Rollen vælges under Teknik → Controller & Hardware → 1-Wire-følere, hvor alle følere nu kan få deres rolle. Kun én føler kan have rollen.
+  - **Bruges i kanaltab og genvinding:** Når føleren måler fornuftigt (ny måling, rimelig værdi og højst 5 grader fra T3), bruges den i stedet for T3 med rettelse, når kanaltabet og genvindingen regnes ud. Kanaltabet er så rummene minus kanalføleren. Måler den ikke, er alt som før.
+  - **Ingen rettelse på 1-Wire-følere:** Kanalføleren vises og bruges, som den måler.
+  - **Forslag til T3-rettelsen:** Pi'en sammenligner kanalføleren med anlæggets T3 uden rettelse, en gang i minuttet, når anlægget kører roligt (ingen bypass, standby, frostsikring, pejs eller blæserskift i 15 minutter, og begge temperaturer står stille). Efter 2 timers målinger vises midterværdien som forslag. Forslaget bruges ikke af sig selv: tryk "Brug forslag" eller skriv rettelsen selv. Målingerne gemmes over genstart.
+  - **Vises i oversigten:** Under Indeklima står kanalføleren, hvad kanaltabet måles med, og T3-rettelsen med forslaget.
+- Nye felter: `extract_duct_onewire_temperature`, `extract_duct_onewire_age_seconds`, `extract_duct_onewire_status`, `extract_air_temperature`, `extract_air_temperature_source`, `duct_t3_offset_suggested_k`, `duct_t3_offset_samples`, `duct_t3_offset_samples_needed` og `duct_t3_offset_learning`. Ny handling `{"duct_t3_offset_use_suggestion": true}` (se [docs/CONTROLLER_API.md](docs/CONTROLLER_API.md#extract-duct-sensor-1-wire-role-extract_duct)).
+
 ## 1.14.0-beta.30
 - **Guiden til husets indregulering er færdig:** Tallene er nu målt på et rigtigt HCH 5 MK1 med HCP 4.
   - **Drejeknapperne bag på HCP 4:** To knapper med 16 stillinger hver. Venstre knap er udsugning ("Exhaust / Udblæsning" på mærkaten), højre knap er indblæsning ("Supply / Indblæsning"). Rundt om står 46, 49 … 91 med uret, 46 nederst og 70 øverst. Guiden har nu en tegning af bagsiden, hvor pilene drejer med de tal, man vælger, så man kan sammenligne med sit eget panel.

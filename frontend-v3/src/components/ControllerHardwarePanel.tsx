@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Flame, Gauge, Snowflake, Wind } from "lucide-react";
+import { Flame, Gauge, Snowflake, Thermometer, Wind } from "lucide-react";
 import { postJson } from "../api";
 import {
   afterCoilCandidates,
@@ -10,11 +10,15 @@ import {
   fmtValve,
   num,
   crackTestInfo,
+  extractDuctInfo,
+  fmtSignedK,
+  ONEWIRE_ROLE_OPTIONS,
   waterUsedText,
   str,
   valveInfo,
   valveSubline,
   withAfterCoilRole,
+  withOneWireRole,
   type Dict,
 } from "../types";
 import { ValveGauge } from "./ValveGauge";
@@ -56,6 +60,7 @@ const HARDWARE_NUMERIC_KEYS = new Set<string>([
   "fireplace_auto_on_temp",
   "fireplace_afterrun_minutes",
   "t2_offset_k",
+  "duct_t3_offset_k",
 ]);
 
 const ALGORITHMS: { key: string; label: string; help: string }[] = [
@@ -166,6 +171,33 @@ export function ControllerHardwarePanel({
   })();
   const afterCandidates = afterCoilCandidates(air);
   const chooseAfterSensor = (id: string) => setField("onewire_roles", withAfterCoilRole(draftRoles, id));
+
+  // 1-Wire-følernes roller og den egne føler i udsugningskanalen (1.14.0-beta.31).
+  const roleSensors = air.sensors;
+  const draftRoleOf = (id: string, fallback: string): string => {
+    if (draftRoles && typeof draftRoles === "object") {
+      const entry = (draftRoles as Record<string, unknown>)[id];
+      if (entry && typeof entry === "object") return str((entry as Dict).role, "none");
+    }
+    return fallback;
+  };
+  const chooseRole = (id: string, role: string) => setField("onewire_roles", withOneWireRole(draftRoles, roleSensors, id, role));
+  const duct = extractDuctInfo(controller);
+  const ductChosen = duct.assigned || roleSensors.some(s => draftRoleOf(s.id, s.role) === "extract_duct");
+  const [suggestBusy, setSuggestBusy] = useState(false);
+  const [suggestError, setSuggestError] = useState("");
+  const applyT3Suggestion = async () => {
+    setSuggestBusy(true);
+    setSuggestError("");
+    try {
+      const res = await postJson<Dict>("/api/controller/config", { duct_t3_offset_use_suggestion: true }, csrf);
+      onUpdated(res);
+    } catch (err) {
+      setSuggestError(err instanceof Error ? err.message : "Kunne ikke bruge forslaget");
+    } finally {
+      setSuggestBusy(false);
+    }
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
@@ -937,6 +969,95 @@ export function ControllerHardwarePanel({
               </small>
             </div>
           </div>
+        </div>
+      </SectionCard>
+
+      {/* 5. 1-Wire-følere og udsugningskanalen */}
+      <SectionCard
+        title="1-Wire-følere"
+        subtitle="Hvad hver føler på Pi'ens 1-Wire-bus måler. Værdierne vises, som føleren måler dem"
+        icon={<Thermometer size={18} />}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          {roleSensors.length === 0 ? (
+            <div style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+              Ingen 1-Wire-følere fundet. Sæt føleren på bussen, så dukker den op her.
+            </div>
+          ) : (
+            <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+              {roleSensors.map(sensor => {
+                const role = draftRoleOf(sensor.id, sensor.role);
+                const options = ONEWIRE_ROLE_OPTIONS.filter(o => hw.afterheat || !o.afterheat || o.role === role);
+                return (
+                  <div className="field" key={sensor.id} style={{ minWidth: 0 }}>
+                    <label htmlFor={`tech-onewire-${sensor.id}`} style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sensor.name || sensor.id}</span>
+                      <strong className="tabular">{fmtTemp(sensor.temperature)}</strong>
+                    </label>
+                    <select
+                      id={`tech-onewire-${sensor.id}`}
+                      value={role}
+                      style={{ width: "100%", minWidth: 0 }}
+                      onChange={e => chooseRole(sensor.id, e.target.value)}
+                    >
+                      {options.map(o => (
+                        <option key={o.role} value={o.role}>{o.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <small style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+            Vælg rollen og gem. T2, efter flade, udsugningskanal, fremløb og retur kan kun have én føler hver.
+          </small>
+
+          {ductChosen && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10, paddingTop: 10, borderTop: "1px solid var(--border-subtle)" }}>
+              <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Udsugningskanal</div>
+              <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                Føleren sidder i udsugningskanalen lige før anlægget. Når den måler, bruges den i stedet for anlæggets T3,
+                når kanaltabet og genvindingen regnes ud. Måler den ikke, bruges T3 med rettelsen som før.
+              </div>
+              <div className="kv-list">
+                <div className="kv-row"><span>Kanalføler</span><strong className="tabular">{duct.value !== null ? fmtTemp(duct.value) : duct.statusText}</strong></div>
+                <div className="kv-row"><span>Anlæggets T3 uden rettelse</span><strong className="tabular">{fmtTemp(duct.t3Raw)}</strong></div>
+                <div className="kv-row"><span>Kanaltab og genvinding måles med</span><strong>{duct.usedText}</strong></div>
+                <div className="kv-row"><span>Forslag til T3-rettelse</span><strong className="tabular" style={{ maxWidth: "62%", textAlign: "right" }}>{duct.suggested !== null ? fmtSignedK(duct.suggested) : duct.learningText}</strong></div>
+              </div>
+              <div className="field">
+                <label htmlFor="tech-t3-offset">T3-rettelse (K)</label>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <input
+                    id="tech-t3-offset"
+                    type="number"
+                    min={-3}
+                    max={3}
+                    step={0.05}
+                    style={{ flex: "1 1 90px", minWidth: 0 }}
+                    value={numInputVal("duct_t3_offset_k", 0)}
+                    onChange={e => setNumberField("duct_t3_offset_k", e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: "6px 10px", fontSize: "0.76rem", whiteSpace: "nowrap" }}
+                    disabled={duct.suggested === null || suggestBusy || hasUnsaved}
+                    onClick={() => void applyT3Suggestion()}
+                    title={hasUnsaved ? "Gem eller fortryd dine ændringer først" : "Sæt T3-rettelsen til forslaget"}
+                  >
+                    {duct.suggested !== null ? `Brug forslag ${fmtSignedK(duct.suggested)}` : "Brug forslag"}
+                  </button>
+                </div>
+                <small>
+                  Lægges til anlæggets T3 alle steder. Forslaget er forskellen mellem kanalføleren og T3, målt mens anlægget
+                  kører roligt. Det bruges kun, når du trykker på knappen.
+                </small>
+                {suggestError && <small style={{ color: "var(--accent-red)" }}>{suggestError}</small>}
+              </div>
+            </div>
+          )}
         </div>
       </SectionCard>
 

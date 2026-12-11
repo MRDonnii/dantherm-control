@@ -225,6 +225,24 @@ Since 1.14.0-beta.29 the state says which optional parts the installation has, s
 
 With `hw_afterheat: no` the controller writes nothing to the HAC1 and runs no afterheat control, model, Shelly valve or frost lock; `afterheat_command` is `null`, `afterheat_frost_lock` is `false`, and the afterheat alarms (`afterheat_no_lift`, `coil_frost`, `afterheat_water_cold`, `afterheat_pilot_fallback`, `afterheat_rate_high`, `afterheat_status_stale`, `hac1_lost`) are never raised. With `hw_hac1: no` the gateway only probes slave `0x40` once every 10 minutes (one try, not in `rs485_hac1_*`), and with `afterheat_installed: no` never. A Shelly valve without a HAC1 still drives the afterheat, but the HAC1 is not written.
 
+## Extract duct sensor (1-Wire role `extract_duct`)
+
+Since 1.14.0-beta.31 a DS18B20 in the extract duct just before the unit can have the 1-Wire role `extract_duct` ("Udsugningskanal"), set in `onewire_roles` like the other roles (only one sensor may have it). Its value is the driver's raw reading: no correction is ever added to a 1-Wire sensor.
+
+While it is healthy (read within 60 s, 0..45 °C and within 5 K of the unit's raw T3) it replaces the corrected T3 as the air reaching the unit in the duct loss (`extract_duct_loss_k` = extract rooms − duct sensor) and in the extract-side recovery (`extract_recovery_percent`). Otherwise both work exactly as before (T3 with `duct_t3_offset_k`).
+
+| Field | Meaning |
+| --- | --- |
+| `extract_duct_onewire_temperature` | The duct sensor in °C, raw; `null` without a sensor or a reading older than 60 s |
+| `extract_duct_onewire_age_seconds` | Age of its last reading |
+| `extract_duct_onewire_status` | `ok`, `none` (no sensor with the role or no reading), `stale`, `range`, `disagree` (more than 5 K from the raw T3) |
+| `extract_air_temperature` / `extract_air_temperature_source` | The air at the unit used for the duct loss and recovery, and its source: `onewire_extract_duct` or `t3` |
+| `duct_t3_offset_suggested_k` | Suggested T3 correction: the median of (duct sensor − raw T3), sampled once a minute during calm running (no bypass, standby, unit frost protection, fireplace or fan change for 15 minutes, both readings within 0.4 K over 10 minutes). `null` until 120 samples (2 hours) or outside −3..3 K |
+| `duct_t3_offset_samples` / `duct_t3_offset_samples_needed` | Samples so far (the last 720 are kept, also over restarts) and how many are needed |
+| `duct_t3_offset_learning` | `no_sensor`, `no_t3`, `standby`, `bypass`, `frost`, `fireplace`, `fan_change`, `settling`, `unsteady`, `learning`, `ready` |
+
+The suggestion is never applied by itself. `POST /api/controller/config` with `{"duct_t3_offset_use_suggestion": true}` sets `duct_t3_offset_k` to the suggestion (same permission as `duct_t3_offset_k`); without a suggestion it answers 400. It cannot be sent together with `duct_t3_offset_k`.
+
 ## Master rule
 
 The user-facing temporary **OFF** control stops ventilation for a selected duration and then restores the prior operating state; it does not disable RS485 master arbitration. Pi becomes master automatically whenever the RS485 bus is healthy and HCP4 is absent. Any detected HCP4 FC06/FC16 activity immediately pauses Pi writes. During `unknown` arbitration state writes are blocked.

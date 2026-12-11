@@ -5,7 +5,9 @@ The separate 1-Wire service keeps owning the afterheat water flow and return
 sensors. Any further DS18B20 on the same bus is read here and given a role
 chosen in the WebUI: T2 in the supply duct before the afterheat coil, the
 supply duct after the coil (1.14.0-beta.13, see afterheat_air_source), the loft
-space, or a free name. Nothing here talks to RS485.
+space, the extract duct just before the unit (1.14.0-beta.31, see
+extract_duct_sensor) or a free name. Every value is the raw driver reading: no
+correction is ever added here. Nothing here talks to RS485.
 """
 from __future__ import annotations
 
@@ -23,11 +25,11 @@ ONEWIRE_SERVICE_URL = "http://127.0.0.1:4197/temperatures"
 READ_INTERVAL_SECONDS = 15.0
 # A reading older than this is treated as missing.
 FRESH_SECONDS = 90.0
-ROLES = ("none", "t2", "after_coil", "attic", "water_flow", "water_return", "other")
+ROLES = ("none", "t2", "after_coil", "attic", "extract_duct", "water_flow", "water_return", "other")
 # Roles only one sensor can have at a time.
-UNIQUE_ROLES = ("t2", "after_coil", "water_flow", "water_return")
+UNIQUE_ROLES = ("t2", "after_coil", "extract_duct", "water_flow", "water_return")
 ROLE_LABELS = {"t2": "T2 · før eftervarme", "after_coil": "Efter eftervarmeflade",
-               "attic": "Loftrum", "other": "Føler",
+               "attic": "Loftrum", "extract_duct": "Udsugningskanal", "other": "Føler",
                "water_flow": "Eftervarme · frem", "water_return": "Eftervarme · retur"}
 # The afterheat water pair. The 1-Wire service reads them for Home Assistant and
 # follows the choice made here (see water_assignment); until one is made it

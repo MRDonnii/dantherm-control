@@ -63,6 +63,7 @@ const ONEWIRE_ROLE_LABELS: Record<string, string> = {
   t2: "T2 (før eftervarme)",
   after_coil: "Efter eftervarmeflade",
   attic: "Loftrum",
+  extract_duct: "Udsugningskanal",
   water_flow: "Fremløb (vand)",
   water_return: "Retur (vand)",
   other: "Ekstra føler",

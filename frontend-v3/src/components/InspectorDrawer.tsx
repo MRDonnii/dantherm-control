@@ -12,8 +12,10 @@ import {
   X,
 } from "lucide-react";
 import {
+  extractDuctInfo,
   extractRooms,
   fmt,
+  fmtSignedK,
   fmtInt,
   fmtTemp,
   num,
@@ -259,6 +261,7 @@ export function InspectorDrawer({
     num(unit.heating_coil_after_temperature) ??
     num(unit.supply_temp);
   const extractTemp = num(controller.extract_temperature) ?? num(unit.extract_temp);
+  const duct = extractDuctInfo(controller);
   const exhaustTemp = num(controller.exhaust_temperature) ?? num(unit.exhaust_temp);
 
   const flowTemp = num(unit.flow_temperature);
@@ -623,6 +626,23 @@ export function InspectorDrawer({
                       : "—"
                   }
                 />
+                {duct.assigned && (
+                  <>
+                    <ZoneRow
+                      label="Udsugningskanal (egen føler)"
+                      value={duct.value !== null ? fmtTemp(duct.value) : duct.statusText}
+                    />
+                    <ZoneRow label="Kanaltab måles med" value={duct.usedText} />
+                    <ZoneRow
+                      label="T3-rettelse"
+                      value={
+                        duct.suggested !== null
+                          ? `${fmtSignedK(duct.offset ?? 0)} · forslag ${fmtSignedK(duct.suggested)}`
+                          : `${fmtSignedK(duct.offset ?? 0)} · ${duct.learningText}`
+                      }
+                    />
+                  </>
+                )}
                 <ZoneRow
                   label="Tørluftsbeskyttelse"
                   value={
