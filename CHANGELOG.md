@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.14.0-beta.29
+- **Historik passer på mobilen:** Lange ord i ændringsloggen gjorde siden 3 px bredere end en 393 px skærm. Nu ombrydes de.
 - **Anlæg uden HAC 1:** Ikke alle HCH 5 har eftervarmens styreboks HAC 1. Uden den er der ingen eftervarmeflade, ingen føler efter fladen, ingen frostføler og ingen ventil, og som regel heller ingen vandfølere (1-Wire) eller Shelly-ventil. Før spurgte Pi'en alligevel efter HAC 1 flere gange i sekundet (med gentagelser, der optog bussen), prøvede at styre eftervarmen, og WebUI'en viste tomme felter og knapper til eftervarme. Nu finder Pi'en selv ud af, hvad anlægget har:
   - Har HAC 1 svaret én gang på installationen, huskes det. Holder den op med at svare i 3 minutter, mens bussen ellers er sund, er det en **fejl**: alt bliver vist som før, og der kommer en ny advarsel, "Eftervarmens styreboks (HAC 1) svarer ikke længere", som også sendes på mail. Intet bliver skjult.
   - Har HAC 1 aldrig svaret i ca. 10 minutter med sund bus, regnes anlægget som uden eftervarme. Det huskes over en genstart. Derefter spørges HAC 1 kun én gang hvert 10. minut (uden gentagelser, og det tæller ikke med i bussens tal), så en HAC 1, der monteres senere, bliver fundet af sig selv.

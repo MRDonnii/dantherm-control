@@ -1240,14 +1240,22 @@ export function HistoryView({ controller }: { controller: Dict }) {
                       >
                         {item.badge}
                       </span>
-                      <strong style={{ fontSize: "0.86rem", fontWeight: 630 }}>{item.title}</strong>
+                      <strong style={{ fontSize: "0.86rem", fontWeight: 630, overflowWrap: "anywhere", minWidth: 0 }}>{item.title}</strong>
                       {item.meta && (
                         <span style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginLeft: "auto" }}>
                           {item.meta}
                         </span>
                       )}
                     </div>
-                    <span style={{ color: "var(--text-secondary)", lineHeight: 1.4, fontSize: "0.82rem" }}>
+                    <span
+                      style={{
+                        color: "var(--text-secondary)",
+                        lineHeight: 1.4,
+                        fontSize: "0.82rem",
+                        overflowWrap: "anywhere",
+                        minWidth: 0,
+                      }}
+                    >
                       {item.reason}
                     </span>
                   </div>
