@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
+import fan_commissioning
 import fan_steps
 import week_schedule
 from fan_steps import MAX_LEVEL, MAX_LEVEL_HOURS, NOMINAL_LEVEL, STEP_COUNTS
@@ -608,6 +609,8 @@ class ControllerState:
         "max_level_until": None,
         # What the upgrade from six steps kept.
         "fan_steps_migration": None,
+        # The house's own step-3 commissioning (from the HCP 4, typed in, or kept); see fan_commissioning.
+        "fan_commissioning": None,
         "effective_source": "local_auto",
         "effective_level": 3,
         "effective_reason": "Controller starting",
@@ -630,6 +633,8 @@ class ControllerState:
         self.data["profiles"] = _copy_profiles()
         self.data["six_step_profiles"] = _copy_profiles(fan_steps.SIX_DEFAULT_PROFILES)
         self.data["schedule"] = _copy_schedule()
+        # A new installation asks for the house's commissioning (load() decides for an existing file).
+        self.data["fan_commissioning"] = fan_commissioning.pending_record()
         self.data["updated_at"] = time.time()
         self.load()
 
@@ -671,6 +676,12 @@ class ControllerState:
                 migrated = True
             self.data["t2_offset_calibrated"] = True
             migrated = True
+        record = fan_commissioning.clean_record(saved.get("fan_commissioning"))
+        if record is None:
+            # Before 1.14.0-beta.28: a tuned (or six-step) installation is not asked again.
+            record = fan_commissioning.migrate(saved)
+            migrated = True
+        self.data["fan_commissioning"] = record
         if "air_quality_max_level" not in saved:
             # An existing six-step installation must keep its full range.
             self.data["air_quality_max_level"] = self.max_level()
@@ -1178,14 +1189,22 @@ class ControllerState:
             return _copy_profiles(fan_steps.ladder(self.data["fan_settings"]))
         return _copy_profiles(self.data["six_step_profiles"])
 
-    def _set_step_count(self, count: int) -> None:
-        """Switch between four and six steps; every step choice follows."""
+    def _set_step_count(self, count: int, *, keep_six: bool = False) -> None:
+        """Switch between four and six steps; every step choice follows.
+
+        Four to six builds the six steps from the commissioning, unless
+        keep_six asks for the stored six-step table (six_step_source "saved").
+        """
         if count not in STEP_COUNTS:
             raise ControllerError("Trinstyring skal være 4 eller 6 trin")
         if count == self.max_level():
             return
         old_profiles = _copy_profiles(self.data["profiles"])
         old_count = self.max_level()
+        if count == 6 and not keep_six:
+            # An active switch to six steps builds the table from the house's commissioning
+            # (the four points kept, two added). Switching back uses the commissioning itself.
+            self.data["six_step_profiles"] = fan_steps.six_from_commissioning(self.data["fan_settings"])
         old_top_max = int(self.data["local_max_level"]) >= old_count
         old_top_air = int(self.data["air_quality_max_level"]) >= old_count
         self.data[f"airflow_measured_{old_count}"] = self.data.get("airflow_measured") or {}
@@ -1327,6 +1346,20 @@ class ControllerState:
     def configure(self, patch: dict[str, object]) -> dict[str, object]:
         with self.lock:
             backup = copy.deepcopy(self.data)
+            commissioning = None
+            if isinstance(patch, dict) and fan_commissioning.SAVE_KEY in patch:
+                # An action: the house's step 3 (and offset) becomes the four-step commissioning.
+                try:
+                    commissioning = fan_commissioning.save_values(patch[fan_commissioning.SAVE_KEY], self.data["fan_settings"])
+                except ValueError as error:
+                    raise ControllerError(str(error)) from error
+                rebuild_six = (isinstance(patch[fan_commissioning.SAVE_KEY], dict)
+                               and patch[fan_commissioning.SAVE_KEY].get("rebuild_six") is True)
+                patch = {key: value for key, value in patch.items() if key != fan_commissioning.SAVE_KEY}
+                if commissioning[1] is not None:
+                    if "fan_settings" in patch:
+                        raise ControllerError("Gem indregulering og fan_settings kan ikke sendes sammen")
+                    patch["fan_settings"] = commissioning[1]
             crack_test = None
             if isinstance(patch, dict) and VALVE_CRACK_TEST_KEY in patch:
                 # An action, not a setting: checked here and handed to the engine after a good save.
@@ -1342,6 +1375,14 @@ class ControllerState:
                 relearn = True
                 patch = {key: value for key, value in patch.items() if key != self.AFTERHEAT_RELEARN_KEY}
             try:
+                if commissioning is not None:
+                    source, values = commissioning
+                    # Set before _configure so its save writes it; the backup undoes it on an error.
+                    self.data["fan_commissioning"] = fan_commissioning.done_record(source, values or self.data["fan_settings"])
+                    if rebuild_six and values is not None and not self.dantherm_steps():
+                        # Asked for in the guide (default no): the six steps follow the new commissioning.
+                        self.data["six_step_profiles"] = fan_steps.six_from_commissioning(
+                            clean_fan_settings(values, self.data["fan_settings"]))
                 result = self._configure(patch)
             except ControllerError:
                 self.data = backup
@@ -1372,7 +1413,7 @@ class ControllerState:
                 "rh_setpoint", "rh_hysteresis", "co2_setpoint", "co2_hysteresis", "co2_offset",
                 "auto_step_rh", "auto_step_co2", "downshift_delay_seconds", "upshift_delay_seconds",
                 "boost_hold_seconds", "ha_timeout_seconds", "bypass", "fireplace",
-                "fireplace_minutes", "afterheat_setpoint", "afterheat_enabled", "afterheat_coil", "t3_setpoint", "t5_setpoint", "profiles", "fan_settings", "fan_step_count", "schedule_enabled",
+                "fireplace_minutes", "afterheat_setpoint", "afterheat_enabled", "afterheat_coil", "t3_setpoint", "t5_setpoint", "profiles", "fan_settings", "fan_step_count", "six_step_source", "schedule_enabled",
                 "schedule", "night_enabled", "night_start", "night_end", "night_level",
                 "night_air_quality_max_level", "bathroom_rh_setpoint",
                 "bathroom_rh_hysteresis", "bathroom_max_level",
@@ -1388,9 +1429,12 @@ class ControllerState:
             unknown = set(patch) - allowed
             if unknown:
                 raise ControllerError(f"Ukendt controller-felt: {sorted(unknown)[0]}")
+            if patch.get("six_step_source", "commissioning") not in ("commissioning", "saved"):
+                raise ControllerError("six_step_source skal være commissioning eller saved")
             if "fan_step_count" in patch:
                 try:
-                    self._set_step_count(int(patch["fan_step_count"]))
+                    self._set_step_count(int(patch["fan_step_count"]),
+                                         keep_six=patch.get("six_step_source") == "saved")
                 except (TypeError, ValueError) as error:
                     raise ControllerError("Trinstyring skal være 4 eller 6 trin") from error
             top = self.max_level()
@@ -2140,6 +2184,7 @@ class ControllerState:
             result["fan_levels"] = list(range(1, self.max_level() + 1))
             result["max_level"] = self.max_level()
             result["six_step_profiles"] = _copy_profiles(self.data["six_step_profiles"])
+            result["fan_commissioning"] = fan_commissioning.summary(self.data["fan_commissioning"])
             result["fan_steps"] = {
                 "settings": dict(self.data["fan_settings"]),
                 "ladder": _copy_profiles(fan_steps.ladder(self.data["fan_settings"])),

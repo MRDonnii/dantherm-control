@@ -25,6 +25,7 @@ from afterheat_air_source import AIR_RANGE_C, ONEWIRE_STALE_S, AirChoice, AirSou
 from afterheat_pilot import STALE_S as PILOT_STALE_S
 from afterheat_water import DISTRICT_FRESH_S, WATER_SIGNAL_FIELDS
 import room_setup
+import fan_commissioning
 from afterheat_pilot import robust_temperature
 from history_analysis import LEVEL_SOURCES
 from diagnostics import Diagnostics
@@ -119,6 +120,8 @@ class ControllerRuntime:
         self.master.configure(master_config)
         self.master_stream = RtuFrameStream()
         self._last_master = self.master.master
+        # Steps the commissioning guide fetched from the HCP 4 (memory only, until saved).
+        self.fan_commissioning_captures: dict[str, dict] = {}
 
         self.smart_rooms: dict[str, dict[str, object]] = {}
         # Selected HA sensors without data in the latest room message (status only, never control):
@@ -1923,6 +1926,7 @@ class ControllerRuntime:
         result["controller_health"] = self.loop_health()
         result["enabled"] = True  # compatibility only; not configurable
         result.update(self.master.snapshot())
+        result["fan_commissioning"] = self._fan_commissioning_snapshot(result.get("fan_commissioning"))
         result.update(self._smart_input_snapshot())
         result["co2_raw"] = self.gateway_state.get("co2_raw")
         result["co2_measured"] = self.gateway_state.get("co2")
@@ -2170,8 +2174,13 @@ class ControllerRuntime:
     def configure(self, patch: dict[str, object], *, apply: bool = True, source: str = "api") -> dict[str, object]:
         if "enabled" in patch:
             raise ControllerError("Pi-controlleren kan ikke slås fra; HCP4 master-detektion styrer automatisk overtagelse")
+        patch = self._fan_commissioning_actions(patch)
+        if not patch:
+            return self.snapshot()
         before = json.loads(json.dumps(self.config.data, default=str))
         self.config.configure(patch)
+        if fan_commissioning.SAVE_KEY in patch:
+            self.fan_commissioning_captures = {}
         self._record_change(before, patch, source)
         self.config.data["enabled"] = True
         fireplace_off = patch.get("fireplace") is False or patch.get("fireplace_minutes") in (0, "0")
@@ -2181,10 +2190,51 @@ class ControllerRuntime:
             self.fireplace_auto_reason = "blocked_until_clear"
         self._evaluate_master()
         # T3/T5 are stored locally and the coil type only changes the drawing.
-        hardware_patch = set(patch) - {"t3_setpoint", "t5_setpoint", "afterheat_coil"}
+        hardware_patch = set(patch) - {"t3_setpoint", "t5_setpoint", "afterheat_coil", fan_commissioning.SAVE_KEY}
+        if fan_commissioning.SAVE_KEY in patch and patch[fan_commissioning.SAVE_KEY].get("source") != "confirmed_current":
+            hardware_patch.add("fan_settings")
         if apply and hardware_patch and self.hardware_writes_allowed():
             self.apply_once()
         return self.snapshot()
+
+    def _fan_commissioning_actions(self, patch: dict[str, object]) -> dict[str, object]:
+        """Fetch a step from the HCP 4, and put the fetched step 3 into a save from the bus."""
+        if not isinstance(patch, dict):
+            return patch
+        patch = dict(patch)
+        if fan_commissioning.CAPTURE_KEY in patch:
+            step = patch.pop(fan_commissioning.CAPTURE_KEY)
+            try:
+                self.fan_commissioning_captures = fan_commissioning.capture(
+                    step, self.master.hcp4_fan_writes(), self.fan_commissioning_captures)
+            except ValueError as error:
+                raise ControllerError(str(error)) from error
+        save = patch.get(fan_commissioning.SAVE_KEY)
+        if isinstance(save, dict) and save.get("source") == "hcp4_bus":
+            # Only values the Pi itself saw on the bus count as fetched from the HCP 4.
+            top = self.fan_commissioning_captures.get("step3")
+            if not top:
+                raise ControllerError("Hent trin 3 fra HCP 4 først: tryk på trin 3 på HCP 4 og derefter på Hent værdierne.")
+            offset = save.get("offset")
+            if offset in (None, ""):
+                derived, _ = fan_commissioning.derive_offset(self.fan_commissioning_captures)
+                offset = derived
+            patch[fan_commissioning.SAVE_KEY] = {
+                "source": "hcp4_bus", "supply": top["supply"], "extract": top["extract"], "offset": offset,
+                "rebuild_six": save.get("rebuild_six") is True,
+            }
+        return patch
+
+    def _fan_commissioning_snapshot(self, record: object) -> dict[str, object]:
+        result = dict(record) if isinstance(record, dict) else {}
+        captures = {key: dict(value) for key, value in self.fan_commissioning_captures.items()}
+        offset, warnings = fan_commissioning.derive_offset(captures)
+        result["captured"] = captures
+        result["derived_offset"] = offset
+        result["warnings"] = warnings + fan_commissioning.capture_warnings(captures)
+        result["bus"] = self.master.hcp4_fan_writes()
+        result["capture_max_age_seconds"] = fan_commissioning.CAPTURE_MAX_AGE_S
+        return result
 
     def heartbeat(self, demand: str = "normal") -> dict[str, object]:
         # Kept for backwards compatibility with old HA beta clients. New HA

@@ -24,6 +24,8 @@ import {
   SectionCard,
   useControllerConfigForm,
 } from "./ControllerFormHelpers";
+import { StepsView } from "./FanCommissioningGuide";
+import { sameSteps, sixFromCommissioning, storedSix } from "../fanCommissioning";
 
 const HARDWARE_NUMERIC_KEYS = new Set<string>([
   "afterheat_pi_band",
@@ -97,6 +99,15 @@ export function ControllerHardwarePanel({
   });
 
   const stepCount = numVal("fan_step_count", 4) === 6 ? 6 : 4;
+  // Four to six: the six steps are built from the house's commissioning (shown before saving).
+  const savedStepCount = num(controller.fan_step_count) === 6 ? 6 : 4;
+  const commissioning = ((controller.fan_steps as Dict | undefined)?.settings ?? {}) as Dict;
+  const sixPreview = sixFromCommissioning(
+    num(commissioning.supply) ?? 64, num(commissioning.extract) ?? 64, num(commissioning.offset) ?? 25,
+    num(commissioning.max_supply) ?? 100, num(commissioning.max_extract) ?? 100,
+  );
+  const sixStored = storedSix(controller);
+  const sixSource = strVal("six_step_source", "commissioning") === "saved" ? "saved" : "commissioning";
   const piMode = strVal("afterheat_control_mode", "native") === "pi";
   const shellyOn = strVal("afterheat_actuator", "hac1") === "shelly";
   const valve = valveInfo(controller, { afterheat_valve_pulse_period_s: numVal("afterheat_valve_pulse_period_s", 120) });
@@ -653,6 +664,26 @@ export function ControllerHardwarePanel({
               </button>
             </div>
           </div>
+          {stepCount === 6 && savedStepCount === 4 && (
+            <div className="fc-box">
+              <p style={{ margin: 0, fontSize: "0.84rem", lineHeight: 1.5 }}>
+                {sixSource === "saved"
+                  ? "De 6 trin tages fra den gemte 6-trins-tabel."
+                  : "Sådan bliver de 6 trin, når du gemmer. De 4 trin fra husets indregulering beholdes præcist, og der lægges et trin ind under og over trin 3, som nu hedder trin 4. Dine valg af trin flyttes med."}
+              </p>
+              <StepsView steps={sixSource === "saved" && sixStored ? sixStored : sixPreview} nominal={4} label="De seks trin" />
+              {sixStored && !sameSteps(sixStored, sixPreview) && (
+                <label className="fc-check">
+                  <input
+                    type="checkbox"
+                    checked={sixSource === "saved"}
+                    onChange={e => setField("six_step_source", e.target.checked ? "saved" : "commissioning")}
+                  />
+                  <span>Brug i stedet den gemte 6-trins-tabel</span>
+                </label>
+              )}
+            </div>
+          )}
 
           <label className="switch-row">
             <div>

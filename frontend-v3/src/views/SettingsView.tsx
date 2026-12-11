@@ -12,6 +12,8 @@ import {
 import { fmt, fmtInt, num, str, type AuthState, type Dict } from "../types";
 import { AccountUsersMailPanel } from "../components/AccountUsersMailPanel";
 import { BalancingPanel } from "../components/BalancingPanel";
+import { FanCommissioningRow } from "../components/FanCommissioningGuide";
+import { OPEN_EVENT, canCommission } from "../fanCommissioning";
 import {
   ControllerSaveBar,
   ControllerSaveStatus,
@@ -620,6 +622,13 @@ export function SettingsView({
       )}
 
       {activeTab === "rooms" && <RoomsEditorPanel csrf={csrf} onUpdated={onUpdated} />}
+      {activeTab === "balancing" && (
+        <FanCommissioningRow
+          controller={controller}
+          allowed={canCommission(auth)}
+          onOpen={() => window.dispatchEvent(new Event(OPEN_EVENT))}
+        />
+      )}
       {activeTab === "balancing" && <BalancingPanel controller={controller} csrf={csrf} />}
       {activeTab === "account" && <AccountUsersMailPanel auth={auth} csrf={csrf} />}
     </section>

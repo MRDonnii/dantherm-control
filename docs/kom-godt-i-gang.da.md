@@ -26,6 +26,14 @@ Sluk anlæg og adapter først. Forbind A til A og B til B (stol ikke på farver)
 
 Skal Pi'en styre anlægget, kobles HCP4 fra RS485-styrevejen. Er HCP4 tilsluttet og skriver på bussen, trækker Pi'en sig straks og blokerer sine egne skrivninger.
 
+### Før du kobler HCP 4 fra: aflæs indreguleringen
+
+HCP 4 husker husets indregulering: to drejeknapper bag dækslet sætter trin 3 for indblæsning og udsugning. Trin 2 og 1 ligger en og to afstande under (25 fra fabrikken, kun en HRC 2 kan ændre den), og trin 4 er fuld fart. Uden HCP 4 bruger Pi'en fabrikkens tal (gear 64 på begge), og de passer sjældent.
+
+Dantherm Control spørger derfor ved første åbning og igen ved hver åbning, indtil tallene er gemt. Du kan **A. skrive tallene ind selv** eller **B. sætte HCP 4 til midlertidigt, mens Pi'en kører**, så Pi'en henter dem. Med stik kan HCP 4 sættes i og tages ud, mens anlægget kører. Hvordan tallene ved drejeknapperne aflæses, følger.
+
+Vejledning trin for trin med billeder: [Før du kobler HCP 4 fra: aflæs indreguleringen](hcp4-indregulering.da.md).
+
 ## 3. Installér på Pi'en
 
 Find adapterens faste sti:
@@ -55,6 +63,7 @@ Kontrollér derefter på **Overblik**:
 
 - **Bus: Sund** og temperaturer, der opdateres;
 - **Master: Raspberry Pi**, når HCP4 er koblet fra.
+- guiden **Husets indregulering**, som kommer frem af sig selv, indtil husets egne tal for ventilatorerne er gemt (se [vejledningen](hcp4-indregulering.da.md)).
 
 ![Overblik](images/1.3.2/overview-desktop.png)
 

@@ -23,6 +23,7 @@ HCH5 Control turns a Raspberry Pi and a USB-RS485 adapter into a local controlle
 - [Hardware](#hardware)
 - [HCH5 MKII (beta)](#hch5-mkii-beta)
 - [Quick start](#quick-start)
+- [Before you disconnect the HCP 4: read the commissioning](#before-you-disconnect-the-hcp-4-read-the-commissioning)
 - [A tour of the WebUI](#a-tour-of-the-webui)
 - [Bringing Home Assistant into the control](#bringing-home-assistant-into-the-control)
 - [Energy and kr values](#energy-and-kr-values)
@@ -130,7 +131,22 @@ MKII support is tested against a simulator of the register map, not yet on a rea
 
 4. **Check the bus:** the overview should show *Bus: Sund* and live temperatures within a few seconds.
 5. **Choose a mode** under *Drift og styring* and adjust the house and air-quality settings under **Indstillinger**.
-6. Optional: [connect Home Assistant](#bringing-home-assistant-into-the-control).
+6. **Give the Pi the house's own fan values** with the guide that opens by itself, see [below](#before-you-disconnect-the-hcp-4-read-the-commissioning).
+7. Optional: [connect Home Assistant](#bringing-home-assistant-into-the-control).
+
+## Before you disconnect the HCP 4: read the commissioning
+
+The installer commissions an HCH 5 with two potentiometers behind the cover of the HCP 4 panel, one for the supply fan and one for the extract fan. They set **step 3 only** (nominal airflow), each fan on its own, gear 46–91. Steps 2 and 1 are step 3 minus one and two offsets; the offset is 25 from the factory and can only be changed with an HRC 2 remote (10–30). Step 4 is gear 100. Supply airflow must never exceed extract airflow.
+
+That commissioning lives in the HCP 4. Once the panel is removed the Pi only knows the factory values (step 3 = 64/64, steps 14/39/64/100), which rarely fit a house. So the WebUI asks for the house's own values:
+
+- The guide **Husets indregulering** opens the first time Dantherm Control is opened after installation and again on every load until the values are saved (or the owner keeps the current ones). *Jeg skriver tallene ind senere* hides it for the rest of the browser session. *Indstillinger → Indregulering* shows the status and reopens the guide.
+- **A. Type the values in:** step-3 gear per fan (46–91) and, if an HRC 2 changed it, the offset. The values are the potentiometer settings behind the HCP 4 cover or on the installer's label/report. How to read the potentiometer scale is still to follow.
+- **B. Connect the HCP 4 temporarily while the Pi runs:** the Pi reads the values from the bus. With a plugged HCP 4 this is done while everything runs (the HCP 4 takes over, the Pi yields and takes over again when it is unplugged). Only loose wires in the screw terminal need the unit switched off. Press step 3 on the HCP 4, press *Hent værdierne* within a minute, optionally fetch steps 2 and 1 to derive the offset, save, disconnect the HCP 4 again and watch the guide show that the Pi controls the unit again.
+- Switching from four to six steps builds the six-step table from the commissioning (the four points kept exactly, one step added between steps 2 and 3 and one between 3 and 4, so nominal becomes step 4); the table is shown before saving and a stored table can be chosen instead. Saving new values while six steps run asks whether to rebuild the six steps (default no). An update never changes a six-step table in use.
+- Installations that already had tuned values (anything other than the factory values) or run the six-step table are marked done on update and are not asked.
+
+Step-by-step guide with pictures (Danish): [docs/hcp4-indregulering.da.md](docs/hcp4-indregulering.da.md). API fields and actions: [docs/CONTROLLER_API.md](docs/CONTROLLER_API.md#fan-commissioning).
 
 ## A tour of the WebUI
 

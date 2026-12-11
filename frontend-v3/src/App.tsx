@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -25,6 +25,16 @@ import { SettingsView } from "./views/SettingsView";
 import { TechniqueView } from "./views/TechniqueView";
 import { SystemView } from "./views/SystemView";
 import { PullToRefresh } from "./components/PullToRefresh";
+import { FanCommissioningGuide } from "./components/FanCommissioningGuide";
+import { OPEN_EVENT, canCommission, shouldAutoOpen, snooze } from "./fanCommissioning";
+
+function sessionStore(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
 
 function viewFromHash(): ViewId {
   const h = window.location.hash.replace(/^#\/?/, "").split("?")[0];
@@ -47,6 +57,8 @@ export function App() {
   const [online, setOnline] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const guideShown = useRef(false);
 
   useEffect(() => {
     applyTheme(theme);
@@ -116,6 +128,24 @@ export function App() {
     },
     [sync],
   );
+
+  // The commissioning guide opens by itself on every page load until it is done
+  // (not after "Jeg skriver tallene ind senere" in this browser session).
+  const allowedToCommission = canCommission(auth);
+  useEffect(() => {
+    if (!loaded || !shouldAutoOpen(controller, sessionStore(), guideShown.current, allowedToCommission)) return;
+    guideShown.current = true;
+    setGuideOpen(true);
+  }, [loaded, controller, allowedToCommission]);
+
+  useEffect(() => {
+    const open = () => {
+      guideShown.current = true;
+      setGuideOpen(true);
+    };
+    window.addEventListener(OPEN_EVENT, open);
+    return () => window.removeEventListener(OPEN_EVENT, open);
+  }, []);
 
   const handleLogout = async () => {
     try {
@@ -289,6 +319,19 @@ export function App() {
           />
         )}
       </main>
+
+      {guideOpen && (
+        <FanCommissioningGuide
+          controller={controller}
+          csrf={auth.csrf}
+          onUpdated={handleUpdated}
+          onClose={() => setGuideOpen(false)}
+          onLater={() => {
+            snooze(sessionStore());
+            setGuideOpen(false);
+          }}
+        />
+      )}
 
       <nav className="mobile-dock" aria-label="Mobilmenu">
         {navItems.map(item => {

@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 476" role="img" aria-labelledby="hcp4g-terminal-hcp4-t hcp4g-terminal-hcp4-d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'DejaVu Sans', Arial, sans-serif">
+<title id="hcp4g-terminal-hcp4-t">RS485-klemmen med HCP 4 sat midlertidigt til</title>
+<desc id="hcp4g-terminal-hcp4-d">Forenklet tegning af den grønne 6-polede klemme på HCH 5 MK1 med mærkningen 12V, 0V, jord, D+, D- og T. HCP 4-kablet (orange) sidder i 12V, 0V, D+ og D-. Pi'ens RS485-adapter (blå) sidder i D+ (A) og D- (B) sammen med HCP 4-lederne.</desc>
+<rect width="640" height="476" rx="16" fill="#ffffff"/>
+<text x="24" y="36" font-size="22" font-weight="700" fill="#111827" text-anchor="start">Den grønne RS485-klemme på anlægget</text>
+<text x="24" y="62" font-size="15" font-weight="400" fill="#4b5563" text-anchor="start">Sidder uden på HCH 5 MK1. Rækkefølge fra venstre: 12V, 0V, ⏚, D+, D-, T.</text>
+<rect x="105" y="92" width="430" height="92" rx="8" fill="#15803d" stroke="#14532d" stroke-width="2"/>
+<circle cx="145" cy="118" r="13" fill="#d1d5db" stroke="#6b7280" stroke-width="1.5"/><path d="M137 118h16" stroke="#4b5563" stroke-width="3"/>
+<rect x="128" y="146" width="34" height="26" rx="3" fill="#052e16"/>
+<circle cx="215" cy="118" r="13" fill="#d1d5db" stroke="#6b7280" stroke-width="1.5"/><path d="M207 118h16" stroke="#4b5563" stroke-width="3"/>
+<rect x="198" y="146" width="34" height="26" rx="3" fill="#052e16"/>
+<circle cx="285" cy="118" r="13" fill="#d1d5db" stroke="#6b7280" stroke-width="1.5"/><path d="M277 118h16" stroke="#4b5563" stroke-width="3"/>
+<rect x="268" y="146" width="34" height="26" rx="3" fill="#052e16"/>
+<circle cx="355" cy="118" r="13" fill="#d1d5db" stroke="#6b7280" stroke-width="1.5"/><path d="M347 118h16" stroke="#4b5563" stroke-width="3"/>
+<rect x="338" y="146" width="34" height="26" rx="3" fill="#052e16"/>
+<circle cx="425" cy="118" r="13" fill="#d1d5db" stroke="#6b7280" stroke-width="1.5"/><path d="M417 118h16" stroke="#4b5563" stroke-width="3"/>
+<rect x="408" y="146" width="34" height="26" rx="3" fill="#052e16"/>
+<circle cx="495" cy="118" r="13" fill="#d1d5db" stroke="#6b7280" stroke-width="1.5"/><path d="M487 118h16" stroke="#4b5563" stroke-width="3"/>
+<rect x="478" y="146" width="34" height="26" rx="3" fill="#052e16"/>
+<path d="M139 172 V245 Q139 262 150 300 L150 330" fill="none" stroke="#ea580c" stroke-width="5" stroke-linecap="round"/>
+<path d="M209 172 V245 Q209 262 162 300 L162 330" fill="none" stroke="#ea580c" stroke-width="5" stroke-linecap="round"/>
+<path d="M349 172 V245 Q349 262 186 300 L186 330" fill="none" stroke="#ea580c" stroke-width="5" stroke-linecap="round"/>
+<path d="M419 172 V245 Q419 262 198 300 L198 330" fill="none" stroke="#ea580c" stroke-width="5" stroke-linecap="round"/>
+<rect x="120" y="328" width="100" height="22" rx="6" fill="#ea580c"/>
+<text x="36" y="378" font-size="17" font-weight="700" fill="#ea580c" text-anchor="start">HCP 4-kablet (midlertidigt)</text>
+<text x="36" y="400" font-size="14" font-weight="400" fill="#4b5563" text-anchor="start">12V, 0V, D+ og D- i hullerne med samme navn</text>
+<path d="M361 172 V240 Q361 262 470 300 L470 330" fill="none" stroke="#2563eb" stroke-width="5" stroke-linecap="round"/>
+<text x="371" y="246" font-size="15" font-weight="700" fill="#2563eb" text-anchor="start">A</text>
+<path d="M431 172 V240 Q431 262 486 300 L486 330" fill="none" stroke="#2563eb" stroke-width="5" stroke-linecap="round"/>
+<text x="441" y="246" font-size="15" font-weight="700" fill="#2563eb" text-anchor="start">B</text>
+<rect x="121" y="190" width="48" height="26" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+<text x="145" y="210" font-size="18" font-weight="700" fill="#111827" text-anchor="middle">12V</text>
+<rect x="191" y="190" width="48" height="26" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+<text x="215" y="210" font-size="18" font-weight="700" fill="#111827" text-anchor="middle">0V</text>
+<rect x="261" y="190" width="48" height="26" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+<text x="285" y="210" font-size="18" font-weight="700" fill="#111827" text-anchor="middle">⏚</text>
+<rect x="331" y="190" width="48" height="26" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+<text x="355" y="210" font-size="18" font-weight="700" fill="#111827" text-anchor="middle">D+</text>
+<rect x="401" y="190" width="48" height="26" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+<text x="425" y="210" font-size="18" font-weight="700" fill="#111827" text-anchor="middle">D-</text>
+<rect x="471" y="190" width="48" height="26" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+<text x="495" y="210" font-size="18" font-weight="700" fill="#111827" text-anchor="middle">T</text>
+<rect x="446" y="328" width="72" height="22" rx="6" fill="#2563eb"/>
+<text x="604" y="378" font-size="17" font-weight="700" fill="#2563eb" text-anchor="end">Pi'ens RS485-adapter</text>
+<text x="604" y="400" font-size="14" font-weight="400" fill="#4b5563" text-anchor="end">A i D+, B i D-. Bliver siddende.</text>
+<text x="24" y="434" font-size="14" font-weight="600" fill="#111827" text-anchor="start">Har HCP 4 et stik, kan det sættes i og tages ud, mens anlægget kører.</text>
+<text x="24" y="456" font-size="14" font-weight="400" fill="#4b5563" text-anchor="start">Løse ledere i skrueklemmen: sluk anlægget først. To ledere i ét hul: sno dem sammen.</text>
+</svg>

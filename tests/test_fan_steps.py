@@ -68,7 +68,7 @@ class FanStepTests(unittest.TestCase):
 
     def test_six_steps_can_be_chosen_again_exactly_as_before(self):
         state = self.state(SIX_STEP_FILE)
-        state.configure({"fan_step_count": 6})
+        state.configure({"fan_step_count": 6, "six_step_source": "saved"})
         self.assertEqual(self.pairs(state), {1: (25, 17), 2: (40, 30), 3: (55, 42), 4: (70, 55), 5: (85, 67), 6: (100, 80)})
         self.assertEqual(state.data["manual_level"], 4)
         self.assertEqual(state.data["bathroom_max_level"], 6)

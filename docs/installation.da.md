@@ -64,6 +64,17 @@ Installationsscriptet:
 - gemmer eksisterende konfiguration, login og controller-state i `/var/backups/dantherm-webui-*` og migrerer indstillinger uden reset;
 - starter gateway, WebUI og admin-helper.
 
+## Før du kobler HCP 4 fra: aflæs indreguleringen
+
+Installatøren har indstillet ventilatorerne til huset med to drejeknapper bag dækslet på HCP 4. De bestemmer trin 3 for indblæsning og udsugning hver for sig. Trin 2 og 1 ligger en og to afstande under (25 fra fabrikken, kan kun ændres med en HRC 2), og trin 4 er fuld fart. Tallene ligger i HCP 4: når den er taget af, kører Pi'en med fabrikkens tal (gear 64 på begge), som sjældent passer.
+
+Derfor spørger Dantherm Control første gang, du åbner den efter installationen, og igen hver gang siden åbnes, indtil tallene er gemt. Der er to veje:
+
+- **A. Skriv tallene ind selv**, hvis du kender dem fra drejeknapperne eller installatørens mærkat. Hvordan tallene ved knapperne aflæses, følger.
+- **B. Sæt HCP 4 til midlertidigt, mens Pi'en kører**, og lad Pi'en hente tallene over ledningen. Med stik kan HCP 4 sættes i og tages ud, mens anlægget kører. Kun løse ledere i skrueklemmen kræver, at anlægget slukkes.
+
+Hele vejledningen med billeder: [Før du kobler HCP 4 fra: aflæs indreguleringen](hcp4-indregulering.da.md).
+
 ## Første login
 
 Åbn den adresse, installeren viser, normalt:

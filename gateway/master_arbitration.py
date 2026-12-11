@@ -17,6 +17,9 @@ from collections import deque
 LOG = logging.getLogger("passivelink-master")
 KNOWN_SLAVES = {1, 0x40}
 WRITE_FUNCTIONS = {6, 16}
+# Fan setpoints on slave 1 written by HCP4/HRC2 (docs/REGISTERS.md).
+FAN_EXTRACT_REGISTER = 66
+FAN_SUPPLY_REGISTER = 67
 
 
 def crc16(data: bytes) -> int:
@@ -177,6 +180,9 @@ class MasterArbitrator:
         self.foreign_read_count = 0
         self._last_foreign_signature: tuple | None = None
         self._last_foreign_signature_at = 0.0
+        # Newest fan setpoint the HCP 4 / HRC 2 wrote: register -> (value, monotonic time).
+        # The commissioning guide fetches step 3 from here (fan_commissioning.capture).
+        self.hcp4_fan_values: dict[int, tuple[int, float]] = {}
 
     @_locked
     def configure(self, cfg: dict | None) -> None:
@@ -260,6 +266,7 @@ class MasterArbitrator:
             if self.master != self.HCP4:
                 self._transition(self.HCP4, "foreign_read_request", now)
             return "foreign_read"
+        self._note_fan_write(frame, write, now)
         if signature == self._last_foreign_signature and now - self._last_foreign_signature_at <= self.foreign_echo_dedupe:
             self.last_foreign_write = now
             self.last_foreign_activity = now
@@ -278,6 +285,34 @@ class MasterArbitrator:
             if len(recent) >= self.detection_min_foreign_writes:
                 self._transition(self.HCP4, "foreign_write_activity", now)
         return "foreign"
+
+    def _note_fan_write(self, frame: bytes, write: tuple, now: float) -> None:
+        """Keep a foreign write to the fan setpoints (slave 1, registers 66/67)."""
+        fn, slave, start, value = write
+        if slave != 1:
+            return
+        if fn == 6:
+            values = {start: value}
+        else:
+            count = value
+            data = frame[7:-2]
+            if len(data) < 2 * count:
+                return
+            values = {start + i: int.from_bytes(data[2 * i:2 * i + 2], "big") for i in range(count)}
+        for register in (FAN_EXTRACT_REGISTER, FAN_SUPPLY_REGISTER):
+            if register in values:
+                self.hcp4_fan_values[register] = (int(values[register]), now)
+
+    @_locked
+    def hcp4_fan_writes(self, now: float | None = None) -> dict[str, object]:
+        """Newest supply/extract gear the HCP 4 wrote and their age in seconds (None when never seen)."""
+        now = time.monotonic() if now is None else float(now)
+        result: dict[str, object] = {}
+        for side, register in (("supply", FAN_SUPPLY_REGISTER), ("extract", FAN_EXTRACT_REGISTER)):
+            seen = self.hcp4_fan_values.get(register)
+            result[side] = seen[0] if seen else None
+            result[f"{side}_age"] = round(max(0.0, now - seen[1]), 1) if seen else None
+        return result
 
     @_locked
     def evaluate(self, *, bus_healthy: bool, now: float | None = None) -> bool:

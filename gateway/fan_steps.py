@@ -107,6 +107,32 @@ def validate_ladder(profiles: dict) -> None:
             below = profiles[level - 1]
             if supply < int(below["supply"]) or extract < int(below["extract"]):
                 raise ValueError("Trinene må ikke falde fra trin til trin")
+# Six steps built from the commissioning: the four Dantherm points kept, nominal on step 4.
+SIX_FROM_COMMISSIONING_NAMES = {1: "Lav", 2: "Reduceret", 3: "Mellem", 4: "Nominel", 5: "Høj", 6: "Maksimum"}
+
+
+def six_from_commissioning(settings: dict) -> dict[int, dict[str, object]]:
+    """Six steps from the four-step commissioning, per fan.
+
+    [L1, L2, (L2+L3)/2, L3, (L3+L4)/2, L4]: the four points the HCP 4 would
+    run stay exact and two steps are added where the gaps are largest in
+    normal use (below and above nominal). Nominal step 3 becomes step 4.
+    Halves round up. Supply is clamped to extract on every step.
+    """
+    four = ladder(settings)
+    result: dict[int, dict[str, object]] = {}
+    columns: dict[str, list[int]] = {}
+    for side in SIDES:
+        l1, l2, l3, l4 = (int(four[level][side]) for level in LEVELS)
+        columns[side] = [l1, l2, (l2 + l3 + 1) // 2, l3, (l3 + l4 + 1) // 2, l4]
+    for index in range(6):
+        extract = columns["extract"][index]
+        result[index + 1] = {
+            "extract": extract,
+            "supply": min(columns["supply"][index], extract),
+            "name": SIX_FROM_COMMISSIONING_NAMES[index + 1],
+        }
+    return result
 
 
 def closest_level(pair: dict, profiles: dict) -> int:
