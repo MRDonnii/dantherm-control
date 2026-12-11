@@ -23,6 +23,15 @@ like that marks the transport ``whole_percent`` and the same call is sent again 
 percent (rounded half up, never under 1). The driver then sends whole percent on every channel,
 holds the one in force until the wish is WHOLE_HYSTERESIS away from it, and reports
 ``resolution`` (0.1 or 1). A -103 is an answer, never "Shellyen svarer ikke".
+
+Firmware watch (1.14.0-beta.29): the whole-percent flags would otherwise live as long as the process,
+so a Shelly rolled back to 1.x would stay at 1 %. The driver reads ``Shelly.GetDeviceInfo`` (``ver``,
+``fw_id``) when it first connects, then at most once an hour and whenever the Shelly seems to have
+rebooted (it was offline and came back, or a status carries an ``uptime`` that went down). A changed
+(or first) ``ver`` resets the whole-percent flags on all transports, so the next opening tries a
+decimal once more; the -103 path stays the only authority and re-learns whole percent on 2.x. A failed
+read is just "unknown" (no error state, retried after FIRMWARE_RETRY_S); it is made in a pass of its
+own, so no pass ever makes more than one call. Reported as ``firmware`` (the ``ver`` string).
 """
 from __future__ import annotations
 
@@ -51,6 +60,8 @@ OFF_POLL_S = 30.0            # while off: look every 30 s (so the WebUI can show
 HOLD_POLL_S = 5.0            # while holding the opening from before a restart: look this often
 RETRY_S = 5.0                # after a failed pass
 WISH_STALE_S = 15.0          # a wish not renewed this long turns the Shelly off
+FIRMWARE_CHECK_S = 3600.0    # read the firmware at most this often (plus after a reboot)
+FIRMWARE_RETRY_S = 300.0     # after a failed read
 STOP_JOIN_S = RPC_TIMEOUT_S + BLE_CALL_BUDGET_S + 0.5  # a call in flight (WiFi, then Bluetooth) ends first
 STOP_DEADLINE_S = 10.0       # stop() as a whole: the gateway restores HAC1 after it, inside its hard-exit time
 BRIGHTNESS_TOLERANCE = 0.3   # read back further from the sent opening than this: it did not obey
@@ -294,6 +305,11 @@ class ShellyRpc:
     def status(self) -> dict[str, object]:
         return parse_status(self._get("Light.GetStatus", "id=0"))
 
+    def device_info(self) -> dict[str, object]:
+        """Shelly.GetDeviceInfo as {ver, fw_id} (the firmware the Shelly runs)."""
+        data = self._get("Shelly.GetDeviceInfo", "")
+        return {"ver": data.get("ver"), "fw_id": data.get("fw_id")}
+
 
 def default_transports(host: str, ble_mac: str | None) -> list:
     """WiFi first; the Bluetooth reserve (gateway/shelly_ble.py, ShellyBleRpc(mac)) only when it is
@@ -337,7 +353,7 @@ class ValveLink:
         "errors": [], "is_on": None, "sent": None, "sent_watchdog": None, "readback_after_set": False,
         "session": None, "ok_readbacks": 0, "mismatches": 0, "relay_low": 0, "relay_ok": None,
         "ble_state": None, "ok_at": None, "readback_at": None, "sent_at": None, "pass_seconds": None,
-        "resolution": None,
+        "resolution": None, "firmware": None,
     }
 
     def __init__(self, clock=time.monotonic) -> None:
@@ -420,6 +436,11 @@ class ShellyValveDriver:
         self.off_tried_at: float | None = None
         self.ok_readbacks = self.mismatches = self.relay_low = 0
         self.relay_ok: bool | None = None
+        self.fw_ver: str | None = None  # the firmware last read (None: unknown)
+        self.fw_id: str | None = None
+        self.fw_checked_at: float | None = None
+        self.fw_recheck = False  # the Shelly seems to have rebooted: read the firmware again
+        self.uptime: float | None = None
 
     # ------------------------------------------------------------- thread
     def start(self) -> None:
@@ -547,12 +568,16 @@ class ShellyValveDriver:
                     self.last_ble = "failed"
                 continue
             self._sync_whole()
+            if self.failures:
+                self.fw_recheck = True  # it was offline and is back: maybe rebooted or updated
             # WiFi answering again ends "Bluetooth bruges"; the reserve is ready once more.
             self.last_ble = "used" if channel == "bluetooth" else None
             self.failures, self.retry_at = 0, None
             self.link.report(online=True, failures=0, error=None, channel=channel, ok_at=self.clock())
             return True, result
         if self.refused is not None:
+            if self.failures:
+                self.fw_recheck = True
             # It answered: online, no "svarer ikke"; a refused set counts as not obeying (_pass_on).
             self.failures, self.retry_at = 0, self.clock() + RETRY_S
             self.link.report(online=True, failures=0, error=self.refused, channel=channel, ok_at=self.clock())
@@ -606,7 +631,50 @@ class ShellyValveDriver:
         self.link.report(is_on=self.on, sent=self.sent, sent_at=self.sent_at, sent_watchdog=self.sent_watchdog,
                          readback_after_set=self.readback_after_set, session=self.session,
                          ok_readbacks=self.ok_readbacks, mismatches=self.mismatches, relay_low=self.relay_low,
-                         relay_ok=self.relay_ok, ble_state=self._ble_state(), resolution=1 if self.whole else 0.1)
+                         relay_ok=self.relay_ok, ble_state=self._ble_state(), resolution=1 if self.whole else 0.1,
+                         firmware=self.fw_ver)
+
+    def _firmware_due(self, now: float) -> bool:
+        if not any(callable(getattr(t, "device_info", None)) for t in self.transports):
+            return False
+        if self.fw_checked_at is None or self.fw_recheck:
+            return True
+        return now - self.fw_checked_at >= FIRMWARE_CHECK_S
+
+    def _check_firmware(self, now: float) -> None:
+        """Read Shelly.GetDeviceInfo through the first transport that can and answers. A failure only
+        leaves the firmware as it was (unknown at first) and tries again after FIRMWARE_RETRY_S."""
+        self.fw_recheck = False
+        info = None
+        with self.call_lock:
+            for transport in self.transports:
+                read = getattr(transport, "device_info", None)
+                if read is None:
+                    continue
+                try:
+                    answer = read()
+                except Exception as error:  # noqa: BLE001 - unknown is fine, never an error state
+                    LOG.debug("Shelly firmware not read (%s): %s", getattr(transport, "channel", "?"), error)
+                    continue
+                version = answer.get("ver") if isinstance(answer, dict) else None
+                if isinstance(version, str) and version.strip():
+                    fw_id = answer.get("fw_id")
+                    info = (version.strip(), fw_id if isinstance(fw_id, str) else None)
+                    break
+        if info is None:
+            self.fw_checked_at = now - FIRMWARE_CHECK_S + FIRMWARE_RETRY_S
+            return
+        self.fw_checked_at = now
+        version, self.fw_id = info
+        if version != self.fw_ver:
+            if self.fw_ver is not None:
+                LOG.warning("Shelly firmware %s -> %s; resolution will be re-learnt", self.fw_ver, version)
+            self.fw_ver = version
+            # The next opening tries a decimal once more; a -103 puts whole percent back (the authority).
+            self.whole = False
+            for transport in self.transports:
+                if getattr(transport, "whole_percent", None) is not None:
+                    transport.whole_percent = False
 
     def _read(self, now: float) -> dict | None:
         ok, status = self._call("status")
@@ -615,6 +683,11 @@ class ShellyValveDriver:
         if not isinstance(status, dict):
             status = parse_status(status)
         self.polled_at = now
+        uptime = _number(status.get("uptime"))
+        if uptime is not None:
+            if self.uptime is not None and uptime < self.uptime:
+                self.fw_recheck = True  # its uptime went down: it rebooted
+            self.uptime = uptime
         self.link.report(output=status.get("output"), brightness=status.get("brightness"),
                          timer_duration=status.get("timer_duration"), temperature=status.get("temperature"),
                          apower=status.get("apower"), errors=list(status.get("errors") or []), readback_at=now)
@@ -635,6 +708,10 @@ class ShellyValveDriver:
         if not self.transports:
             return
         if self.retry_at is not None and now < self.retry_at:
+            return
+        if self._firmware_due(now):
+            self._check_firmware(now)  # a pass of its own: never two Shelly calls in one pass
+            self._report()
             return
         want_on = not stale and wish is not None and wish.percent is not None
         if want_on and (not self.wish_on or wish.session != self.session):

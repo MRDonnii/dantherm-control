@@ -677,5 +677,114 @@ class WholePercentDriverTests(unittest.TestCase):
         self.assertEqual(status["resolution"], 1)
 
 
+class FirmwareWatchTests(unittest.TestCase):
+    """Shelly.GetDeviceInfo: the firmware is watched, a change makes the driver try decimals again."""
+
+    def setUp(self):
+        self.clock = Clock()
+        self.link = ValveLink(clock=self.clock)
+        self.shelly = None
+
+        def factory(host, ble_mac):
+            shelly = Firmware2Shelly("wifi")
+            shelly.ver, shelly.info_fails, shelly.decimals = "2.2.0", False, False
+            shelly.info_calls = 0
+            send = shelly._send_on
+
+            def device_info():
+                shelly.info_calls += 1
+                if shelly.info_fails:
+                    raise ShellyError("Shellyen kan ikke nås")
+                return {"ver": shelly.ver, "fw_id": "id-" + shelly.ver}
+
+            def send_on(value, seconds, transition=None):
+                if shelly.decimals:  # firmware 1.x: any opening is accepted
+                    return FakeShelly.set_on(shelly, value, seconds)
+                return send(value, seconds, transition)
+            shelly.device_info, shelly._send_on = device_info, send_on
+            self.shelly = shelly
+            return [shelly]
+        self.driver = ShellyValveDriver(self.link, transport_factory=factory, clock=self.clock)
+
+    def tick(self, seconds=1.0, percent=14.6):
+        self.clock.now += seconds
+        self.link.want(percent, host=HOST, watchdog_s=90, renew_s=20, session=1)
+        self.driver.run_pass()
+        return self.link.status()
+
+    def sets(self):
+        return [c for c in self.shelly.calls if c[0] in ("on", "refused")]
+
+    def test_first_connect_reads_firmware_then_2x_learns_whole(self):
+        self.tick()  # transports made
+        self.assertIsNone(self.link.status()["firmware"])
+        status = self.tick()
+        self.assertEqual((status["firmware"], self.shelly.info_calls, self.sets()), ("2.2.0", 1, []))
+        status = self.tick()
+        self.assertEqual(self.sets(), [("refused", 14.6, 90), ("on", 15, 90)])
+        self.assertEqual((status["resolution"], status["firmware"], status["online"]), (1, "2.2.0", True))
+
+    def test_rollback_to_1x_tries_decimals_again(self):
+        for _ in range(3):
+            self.tick()
+        self.assertEqual(self.link.status()["resolution"], 1)
+        self.shelly.ver, self.shelly.decimals = "1.7.1", True
+        self.clock.now += 3600
+        with self.assertLogs("shelly-valve", "WARNING") as logged:
+            self.tick(seconds=1)  # the check (a pass of its own)
+        self.assertIn("Shelly firmware 2.2.0 -> 1.7.1; resolution will be re-learnt", logged.output[0])
+        self.assertEqual(self.link.status()["firmware"], "1.7.1")
+        status = self.tick(percent=14.6)
+        self.assertEqual(self.sets()[-1], ("on", 14.6, 90))
+        self.assertEqual((status["resolution"], status["sent"]), (0.1, 14.6))
+
+    def test_2x_that_accepts_decimals_again_works_in_tenths(self):
+        for _ in range(3):
+            self.tick()
+        self.shelly.ver, self.shelly.decimals = "2.3.0", True
+        self.tick(seconds=3600)
+        status = self.tick()
+        self.assertEqual((status["resolution"], status["sent"], status["firmware"]), (0.1, 14.6, "2.3.0"))
+
+    def test_same_version_keeps_whole_and_is_read_at_most_hourly(self):
+        for _ in range(3):
+            self.tick()
+        for _ in range(100):
+            self.tick(seconds=30)  # 50 minutes
+        self.assertEqual(self.shelly.info_calls, 1)
+        self.tick(seconds=900)
+        self.tick()
+        self.assertEqual(self.shelly.info_calls, 2)
+        self.assertEqual(self.link.status()["resolution"], 1)
+        self.assertEqual(sum(1 for c in self.sets() if c[0] == "refused"), 1)
+
+    def test_reboot_after_offline_rereads_firmware(self):
+        for _ in range(3):
+            self.tick()
+        self.shelly.fail = True
+        self.tick(seconds=20)
+        self.shelly.fail = False
+        self.tick(seconds=RETRY_S)
+        self.tick()
+        self.assertEqual(self.shelly.info_calls, 2)
+
+    def test_a_failed_read_is_harmless_and_retried_later(self):
+        self.shelly_fail_first = True
+        self.tick()
+        self.shelly.info_fails = True
+        status = self.tick()
+        self.assertEqual((status["firmware"], status["online"], status["error"], status["failures"]),
+                         (None, None, None, 0))
+        status = self.tick()
+        self.assertEqual(self.sets()[0][0], "refused")  # control goes on, still learning whole percent
+        self.assertEqual((status["online"], status["error"], status["resolution"]), (True, None, 1))
+        calls = self.shelly.info_calls
+        self.tick(seconds=60)
+        self.assertEqual(self.shelly.info_calls, calls)  # not on every tick
+        self.shelly.info_fails = False
+        self.tick(seconds=300)
+        self.assertEqual(self.link.status()["firmware"], "2.2.0")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -258,7 +258,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         "afterheat_valve_relay_ok", "afterheat_shelly_online", "afterheat_shelly_output",
         "afterheat_shelly_brightness", "afterheat_shelly_temperature", "afterheat_shelly_power_w",
         "afterheat_shelly_error", "afterheat_shelly_last_ok_seconds", "afterheat_shelly_channel",
-        "afterheat_shelly_ble_state", "afterheat_shelly_resolution", "actual_afterheat_valve_percent",
+        "afterheat_shelly_ble_state", "afterheat_shelly_resolution", "afterheat_shelly_firmware", "actual_afterheat_valve_percent",
         # The own after-coil sensor and which reading steers (1.14.0-beta.13, afterheat_air_source).
         "afterheat_air_source", "afterheat_air_source_active", "afterheat_air_source_reason",
         "afterheat_after_onewire_temperature", "afterheat_after_onewire_age_seconds")

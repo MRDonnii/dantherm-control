@@ -2007,6 +2007,8 @@ class ValveSupervisor:
             # 0.1 (firmware 1.x) or 1 (a firmware that takes whole percent only), learnt by the driver.
             "afterheat_shelly_resolution": (None if not has_host or num(link.get("resolution")) is None
                                             else 1 if output_step(link) == WHOLE_STEP else 0.1),
+            # The Shelly's firmware version (Shelly.GetDeviceInfo, re-read hourly and after a reboot); None = unknown.
+            "afterheat_shelly_firmware": ((link.get("firmware") or None) if has_host else None),
             "afterheat_shelly_ble_state": (link.get("ble_state") if s.ble
                                            else "Ikke slået til" if has_host else None),
         }
