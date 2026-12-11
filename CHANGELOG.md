@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.14.0-beta.35
+- **Frostrisiko i veksleren er nu kun info:** Anlægget klarer selv frost i veksleren ved at skrue ned for indblæsningen. Beskeden om, at afkastluften (T4) er nær 0 °C, sendes derfor ikke længere som mail og gør ikke status gul. Den kan stadig ses under Diagnose. Frostfare i eftervarmefladen er uændret en kritisk alarm.
+
 ## 1.14.0-beta.34
 - **Kalibrér balance (valgfrit):** Styringen kan selv måle, om der er lige meget luft ind og ud gennem veksleren. Når luften ind varmes lige så meget op, som luften ud køles ned, er der lige meget luft begge veje.
   - **Kun når det er koldt nok:** Kortet under Teknik → Blæsertrin & Luftbalance vises kun, når der er mindst 10 grader forskel på luften inde og ude (og forsvinder først igen under 8,5 grader, så det ikke blinker). Ellers vises intet, og API'et afviser start med en dansk forklaring.

@@ -30,7 +30,9 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertEqual(r["diagnostics_alarm_count"], 0)
         r = d.update(winter(exhaust_temperature=0.0), T0 + 301)
         self.assertEqual([a["code"] for a in r["diagnostics_alarms"]], ["frost_risk"])
-        self.assertEqual(r["diagnostics_status"], "warning")
+        # The unit handles exchanger frost itself: info only (no mail, status only info).
+        self.assertEqual(r["diagnostics_alarms"][0]["severity"], "info")
+        self.assertEqual(r["diagnostics_status"], "info")
         r = d.update(winter(), T0 + 310)
         self.assertEqual(r["frost_state"], "watch")
         # The alarm holds until the condition has been gone for a while (no flapping).

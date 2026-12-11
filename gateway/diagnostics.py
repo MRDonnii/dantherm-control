@@ -119,7 +119,7 @@ ALARM_TEXT = {
 ALARM_SEVERITY = {
     "controller_command_failed": "critical",
     "local_sensor_stale": "warning",
-    "frost_risk": "warning",
+    "frost_risk": "info",
     "recovery_low": "warning",
     "recovery_mismatch": "info",
     "bypass_not_closing": "warning",
