@@ -57,9 +57,13 @@ from room_cascade import SATURATION_MARGIN_K, RoomCascade
 from advanced_control import (
     BALANCE_EXCESS_DEFAULT,
     BALANCE_RATIO_MODES,
+    DUCT_RATIO_RANGE,
+    MAX_PERCENT_GAP,
+    MAX_PERCENT_GAP_CALIBRATED,
     HCH5_MAX_AIRFLOW_M3H,
     absolute_humidity,
     airflow_plan,
+    balance_gap,
     balanced_profiles,
     rpm_at_percent,
     fan_curve,
@@ -424,6 +428,15 @@ class ControllerState:
         "balance_duct_ratio": 1.0,
         # Heat-balance windows and the learned duct ratio (air_balance.py), set by the runtime.
         "balance_learned": None,
+        # Thermal balance calibration ("Kalibrér balance", balance_calibration.py, 1.14.0-beta.34):
+        # the runtime's run state and last result, and two choices, both off: run once a month at
+        # night when it is cold enough, and use a result with high confidence by itself.
+        "balance_calibration": None,
+        "balance_calibration_monthly": False,
+        "balance_calibration_auto_apply": False,
+        # The supply-below-extract gap the balance may use; None = 35 points. Only "Ret det" after a
+        # calibration raises it, to what the measured ratio needs (advanced_control.balance_gap, at most 50).
+        "balance_max_gap": None,
         # Afterheat supply target from the rooms (room_cascade: a slow outer PI
         # around the afterheat control). Off until the owner switches it on.
         "afterheat_room_enabled": False,
@@ -906,7 +919,8 @@ class ControllerState:
                  "afterheat_room_weighted", "night_cool_enabled", "fireplace_cold_guard_enabled",
                  "top_level_limit_enabled", "dry_release_steps_enabled", "vacation_afterheat_enabled",
                  "cooling_afterheat_hold_enabled", "dry_dynamic_enabled",
-                 "dry_co2_soft_enabled", "afterheat_shelly_ble", "afterheat_valve_pulse_enabled")
+                 "dry_co2_soft_enabled", "afterheat_shelly_ble", "afterheat_valve_pulse_enabled",
+                 "balance_calibration_monthly", "balance_calibration_auto_apply")
     TIME_KEYS = (("night_cool_start", "Natkøling start", "23:00"), ("night_cool_end", "Natkøling slut", "07:00"))
 
     def _sanitize_advanced(self) -> None:
@@ -937,6 +951,12 @@ class ControllerState:
         self.data["hac1_ever_seen"] = self.data.get("hac1_ever_seen") is True
         self.data["hac1_absent_confirmed"] = self.data.get("hac1_absent_confirmed") is True
         self.data["balance_learned"] = self._clean_learned(self.data.get("balance_learned"))
+        if not isinstance(self.data.get("balance_calibration"), dict):
+            self.data["balance_calibration"] = None
+        gap = self.data.get("balance_max_gap")
+        self.data["balance_max_gap"] = (
+            min(MAX_PERCENT_GAP_CALIBRATED, max(MAX_PERCENT_GAP, int(gap)))
+            if _is_number(gap) and not isinstance(gap, bool) else None)
         for key, low, high in self.ADVANCED_FLOATS:
             try:
                 self.data[key] = min(high, max(low, float(self.data.get(key, self.DEFAULTS[key]))))
@@ -1192,6 +1212,62 @@ class ControllerState:
             self.save()
             return changed
 
+    def set_balance_calibration(self, store: dict[str, object]) -> None:
+        """Keep the calibration's run state and result (runtime only; changes nothing else)."""
+        with self.lock:
+            self.data["balance_calibration"] = copy.deepcopy(store)
+            self.save()
+
+    def restore_balance_ratio(self, previous: dict[str, object]) -> bool:
+        """"Fortryd": the balance settings from before "Ret det" come back, and the steps follow."""
+        with self.lock:
+            backup = copy.deepcopy(self.data)
+            if previous.get("balance_ratio_mode") in BALANCE_RATIO_MODES:
+                self.data["balance_ratio_mode"] = previous["balance_ratio_mode"]
+            low, high = DUCT_RATIO_RANGE
+            try:
+                self.data["balance_duct_ratio"] = min(high, max(low, float(previous["balance_duct_ratio"])))
+            except (KeyError, TypeError, ValueError):
+                pass
+            if isinstance(previous.get("balance_enabled"), bool):
+                self.data["balance_enabled"] = previous["balance_enabled"]
+            if "balance_max_gap" in previous:
+                gap = previous["balance_max_gap"]
+                self.data["balance_max_gap"] = (min(MAX_PERCENT_GAP_CALIBRATED, max(MAX_PERCENT_GAP, int(gap)))
+                                                if _is_number(gap) else None)
+            try:
+                changed = self._rebalance(strict=True)
+            except ControllerError:
+                self.data = backup
+                raise
+            self.data["updated_at"] = time.time()
+            self.save()
+            return changed
+
+    def apply_balance_ratio(self, ratio: float, gap: int | None = None) -> bool:
+        """"Brug resultatet": the calibrated duct ratio becomes the fixed one in use.
+
+        Returns True when the balance moved a supply percentage. A ladder the
+        balance cannot build leaves everything as it was.
+        """
+        low, high = DUCT_RATIO_RANGE
+        with self.lock:
+            backup = copy.deepcopy(self.data)
+            self.data["balance_ratio_mode"] = "fixed"
+            self.data["balance_duct_ratio"] = round(min(high, max(low, float(ratio))), 3)
+            # "Ret det" recalculates every step, which only the balance does.
+            self.data["balance_enabled"] = True
+            self.data["balance_max_gap"] = (min(MAX_PERCENT_GAP_CALIBRATED, max(MAX_PERCENT_GAP, int(gap)))
+                                            if gap is not None and gap > MAX_PERCENT_GAP else None)
+            try:
+                changed = self._rebalance(strict=True)
+            except ControllerError:
+                self.data = backup
+                raise
+            self.data["updated_at"] = time.time()
+            self.save()
+            return changed
+
     def max_level(self) -> int:
         return 6 if self.data.get("fan_step_count") == 6 else MAX_LEVEL
 
@@ -1305,6 +1381,7 @@ class ControllerState:
             "duct_ratio": round(float(k["ratio"]), 3),
             "duct_ratio_source": k["source"],
             "measured_sides": k["measured"],
+            "max_gap": balance_gap(self.data),
             "levels": levels,
             "learned": {key: learned.get(key) for key in (
                 "ratio", "ratio_in_use", "spread", "count", "nights", "confidence", "updated_at", "last", "idle_power_w")},
@@ -1727,7 +1804,7 @@ class ControllerState:
         "sizing_enabled", "house_area_m2", "ceiling_height_m", "house_bathrooms",
         "house_utility_rooms", "airflow_max_m3h", "airflow_measured", "sizing_reduced_percent",
         "balance_enabled", "balance_extract_excess_percent", "balance_ratio_mode", "balance_duct_ratio",
-        "balance_learning_reset",
+        "balance_learning_reset", "balance_calibration_monthly", "balance_calibration_auto_apply",
         "afterheat_room_enabled", "afterheat_room_target", "afterheat_room_gain",
         "afterheat_room_min", "afterheat_room_max", "afterheat_room_step_minutes",
         "afterheat_room_source", "fireplace_auto_enabled", "fireplace_auto_source",
@@ -1791,6 +1868,8 @@ class ControllerState:
         "vacation_afterheat_enabled": "Ferie: koldere indblæsning", "vacation_afterheat_drop_k": "Ferie: sænk indblæsningen med",
         "cooling_afterheat_hold_enabled": "Frikøling: ingen eftervarme",
         "balance_extract_excess_percent": "Udsugning over indblæsning", "balance_duct_ratio": "Kanalforhold",
+        "balance_calibration_monthly": "Kalibrér balancen en gang om måneden",
+        "balance_calibration_auto_apply": "Brug kalibreringens resultat automatisk",
         "duct_rooms_offset_k": "Korrektion udsugningsrum", "duct_t3_offset_k": "Korrektion T3 udsugning",
         "t2_offset_k": "Korrektion T2",
         "pm25_setpoint": "PM2.5-grænse", "pm25_step": "PM2.5 pr. trin", "pm25_hysteresis": "PM2.5-hysterese",
@@ -2307,6 +2386,11 @@ class ControllerEngine:
         self.hac1_hardware = True
         # The fan level held for the opening-point measurement (see CRACK_FAN_HOLD_MAX_S): {"level", "since"}.
         self.crack_hold: dict[str, float] | None = None
+        # The balance calibration's fan hold (balance_calibration.py), set by the runtime every tick:
+        # {"level", "supply", "extract", "step", "steps", "until" (monotonic)}. Never stored.
+        self.calibration_hold: dict[str, object] | None = None
+        self.last_flags: dict[str, bool] = {}
+        self.last_effective_bypass = "off"
         self.last_valve: dict[str, object] = {}
         self.current_auto_level: int | None = None
         self.last_level_change = 0.0
@@ -2559,6 +2643,23 @@ class ControllerEngine:
             flags["crack_fan_hold_active"] = True
             reason = f"{reason}; blæseren holdes på trin {held} under målingen af ventilens åbningspunkt"
         return held, reason
+
+    # What a running balance calibration gives way to at once (the runtime then ends the run).
+    CALIBRATION_YIELDS_TO = ("quick_boost_active", "cool_boost_active", "standby_active", "bonfire_active",
+                             "cooling_active", "night_cool_active", "vacation_active")
+
+    def _calibration_hold(self, flags: dict[str, bool]) -> dict[str, object] | None:
+        """The calibration's fan hold, unless something more important runs or the runtime went quiet."""
+        hold = self.calibration_hold
+        flags["balance_calibration_active"] = False
+        if not isinstance(hold, dict):
+            return None
+        if float(hold.get("until") or 0.0) < time.monotonic() or self.config.data.get("fireplace"):
+            return None
+        if any(flags.get(key) for key in self.CALIBRATION_YIELDS_TO):
+            return None
+        flags["balance_calibration_active"] = True
+        return hold
 
     def _air_urgent(self) -> bool:
         """The air needs more now, whatever holds the level: HA's boost demand, a bathroom drying out, or the
@@ -3754,6 +3855,11 @@ class ControllerEngine:
                 self.config.save()
             level, source, reason, effective_bypass, flags = self._automation_overlay(level, source, reason, now)
             level, reason = self._crack_fan_hold(level, source, reason, flags, now)
+            calibration = self._calibration_hold(flags)
+            if calibration is not None:
+                level = int(calibration["level"])
+                reason = (f"Kalibrerer luftbalancen · skridt {calibration['step']} af {calibration['steps']} · "
+                          f"indblæsning {calibration['supply']} %")
             # With the fans stopped (standby or bonfire) the water coil would heat
             # still air, so the afterheat is switched off and restored afterwards.
             # The frost lock keeps it on whatever was chosen.
@@ -3823,12 +3929,18 @@ class ControllerEngine:
             # What HAC1 is given (also natively); a fractional override is not a whole degree.
             pilot["afterheat_hac1_setpoint"] = (
                 int(afterheat_command) if afterheat_command is not None and float(afterheat_command).is_integer() else None)
+            # What the runtime's balance calibration checks between ticks.
+            self.last_flags = dict(flags)
+            self.last_effective_bypass = effective_bypass
             d["effective_source"] = source
             d["effective_level"] = level
             d["effective_reason"] = reason
             d["updated_at"] = now
             level_changes = self._count_level_change(level, flags, now)
             profile = d["profiles"].get(level) if level else None
+            if calibration is not None and profile:
+                # The calibration moves only the supply fan of the held step; the stored profiles never change.
+                profile = {**profile, "supply": int(calibration["supply"]), "extract": int(calibration["extract"])}
             if flags.get("bonfire_active"):
                 profile = dict(BONFIRE_PROFILE)
             if flags.get("standby_active"):

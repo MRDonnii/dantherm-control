@@ -92,7 +92,21 @@ BALANCE_RATIO_MODES = {"auto", "fixed"}
 DUCT_RATIO_RANGE = (0.7, 1.5)
 # Profile limits the balance must respect (fan_steps.validate_ladder): gear 1..100.
 SUPPLY_PERCENT_MIN = 1
+# Supply at most this many points below extract. A sanity limit from the first controller (its profile
+# check, removed from the ladder check in 1.4.0), not a Dantherm or fan limit. Since 1.14.0-beta.34 a
+# used balance calibration ("Ret det") may raise it to what its measured ratio needs (balance_max_gap),
+# never above MAX_PERCENT_GAP_CALIBRATED: supply then still runs at more than a third of extract's speed.
 MAX_PERCENT_GAP = 35
+MAX_PERCENT_GAP_CALIBRATED = 50
+
+
+def balance_gap(data: dict) -> int:
+    """The largest supply-below-extract gap the balance may use (35, or what a calibration set)."""
+    try:
+        gap = int(data.get("balance_max_gap") or MAX_PERCENT_GAP)
+    except (TypeError, ValueError):
+        gap = MAX_PERCENT_GAP
+    return min(MAX_PERCENT_GAP_CALIBRATED, max(MAX_PERCENT_GAP, gap))
 
 
 def _level_entry(mapping: object, level: object) -> dict:
@@ -213,7 +227,7 @@ def balanced_profiles(data: dict, profiles: dict) -> dict[int, dict[str, object]
         extract = int(profile["extract"])
         extract_flow = k_extract * rpm_at_percent(extract, curve)
         exact = percent_at_rpm(extract_flow / target / k_supply, curve)
-        low = max(SUPPLY_PERCENT_MIN, extract - MAX_PERCENT_GAP, previous + 1)
+        low = max(SUPPLY_PERCENT_MIN, extract - balance_gap(data), previous + 1)
         high = max(SUPPLY_PERCENT_MIN, extract - 1)
 
         def ratio_at(percent: int) -> float:

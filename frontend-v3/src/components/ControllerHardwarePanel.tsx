@@ -23,6 +23,7 @@ import {
   type Dict,
 } from "../types";
 import { ValveGauge } from "./ValveGauge";
+import { BalanceCalibrationCard } from "./BalanceCalibrationCard";
 import {
   ControllerSaveBar,
   ControllerSaveStatus,
@@ -824,6 +825,8 @@ export function ControllerHardwarePanel({
               </div>
             )}
           </div>
+
+          <BalanceCalibrationCard controller={controller} csrf={csrf} onUpdated={onUpdated} />
         </div>
       </SectionCard>
 

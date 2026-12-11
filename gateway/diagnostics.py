@@ -750,8 +750,13 @@ class Diagnostics:
         # healthy (else the unit's raw T3); extract_recovery_temperature is the same value, kept for older feeds.
         t3_in = _num(s.get("extract_recovery_temperature"))
         t3_in = t3 if t3_in is None else t3_in
-        if t1 is not None and t3_in is not None and t4 is not None and t3_in - t1 >= 3 and not bypass:
-            extract_recovery = (t3_in - t4) / (t3_in - t1) * 100
+        # T1/T4 for the recovery: the own intake/exhaust duct sensors while healthy (1.14.0-beta.34), else the unit's.
+        t1_in = _num(s.get("recovery_outdoor_temperature"))
+        t1_in = t1 if t1_in is None else t1_in
+        t4_out = _num(s.get("recovery_exhaust_temperature"))
+        t4_out = t4 if t4_out is None else t4_out
+        if t1_in is not None and t3_in is not None and t4_out is not None and t3_in - t1_in >= 3 and not bypass:
+            extract_recovery = (t3_in - t4_out) / (t3_in - t1_in) * 100
         power = _num(s.get("unit_power_w"))
         airflow = _num(s.get("supply_airflow_estimate_m3h"))
         cold = t1 is not None and t3 is not None and t3 - t1 >= 8

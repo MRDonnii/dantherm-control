@@ -9,6 +9,7 @@ and all persistent configuration remain on the Pi.
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import logging
 import math
@@ -18,8 +19,13 @@ import time
 from collections import defaultdict, deque
 from pathlib import Path
 
-from advanced_control import absolute_humidity, dry_air_stats, fan_curve, fit_fan_curve, side_constants, source_room, supply_after_core, supply_air_metrics
+from advanced_control import (
+    MAX_PERCENT_GAP, MAX_PERCENT_GAP_CALIBRATED, absolute_humidity, airflow_plan, balanced_profiles, dry_air_stats, fan_curve, fit_fan_curve, side_constants,
+    source_room, supply_after_core, supply_air_metrics,
+)
 from air_balance import HeatBalanceLearner, adopt, balance_from_temperatures, summarize, window_record
+import balance_calibration as calibration_rules
+from balance_calibration import BalanceCalibration, build_report, efficiencies
 from onewire_extras import OneWireExtras
 import extract_duct_sensor
 from extract_duct_sensor import ExtractAirChooser, T3OffsetLearner
@@ -202,6 +208,15 @@ class ControllerRuntime:
         # Heat balance of the exchanger: learns the duct ratio for the air balance.
         learned = self.config.data.get("balance_learned") or {}
         self.balance_learner = HeatBalanceLearner(learned.get("idle_power_w"))
+        # The thermal balance calibration (1.14.0-beta.34). A run cut off by a restart ends here: it
+        # never changed the configuration, so there is nothing to put back.
+        stored_calibration = self.config.data.get("balance_calibration")
+        self.balance_calibration = BalanceCalibration(stored_calibration)
+        if isinstance(stored_calibration, dict) and stored_calibration.get("state") == "running":
+            self.config.set_balance_calibration(self.balance_calibration.data)
+        self._calibration_auto_tried_at: float | None = None
+        # When a fireplace (manual, automatic or signalled) was last seen: no calibration within 3 h of it.
+        self._fireplace_seen_at: float | None = None
         # The own extract duct sensor learns how far T3 is off; information only, T3 is never corrected.
         self.t3_offset_learner = T3OffsetLearner(self.config.path.parent / "t3_offset_learning.json")
         # Whether the duct sensor is the extract temperature right now (1.14.0-beta.32, see extract_air_for).
@@ -1978,6 +1993,9 @@ class ControllerRuntime:
             "bypass": self._first(state, "bypass_active") is True,
             "blocked": blocked,
         }
+        if self.balance_calibration.running:
+            # The calibration moves the supply fan on purpose: no windows from it.
+            sample["blocked"] = "Balancen kalibreres"
         verdict = self.balance_learner.observe(sample, now)
         if verdict is not None:
             self._store_balance_verdict(verdict, now)
@@ -2001,6 +2019,437 @@ class ControllerRuntime:
         if self.config.set_balance_learned(learned):
             self._record_change(before, {"profiles": None}, "luftbalance")
             LOG.info("Air balance moved the supply with duct ratio %.3f", in_use or 0.0)
+
+    # --- Thermal balance calibration (1.14.0-beta.34, balance_calibration.py) -------------------------
+    CALIBRATION_ACTION_KEY = "balance_calibration_action"
+    CALIBRATION_ACTIONS = ("start", "stop", "apply", "undo", "dismiss")
+    # The owner's choices that end a run when they change (WebUI, Home Assistant or the API).
+    # A press on the HCP 4 makes it bus master, which ends the run as well.
+    CALIBRATION_WATCH_KEYS = (
+        "mode", "manual_level", "local_normal_level", "fireplace", "standby", "standby_until", "quick_boost_until",
+        "cool_boost_until", "bonfire_until", "vacation_enabled", "bypass", "fan_step_count", "fan_settings",
+        "balance_enabled", "balance_extract_excess_percent", "balance_ratio_mode", "balance_duct_ratio",
+    )
+    # An own 1-Wire sensor in the intake or exhaust duct further off the unit's own sensor than this is
+    # taken to be placed wrong (and the unit's sensor is used).
+    AIR_ROLE_DISAGREE_K = 6.0
+    AIR_ROLE_STALE_S = 90.0
+    CALIBRATION_MONTH_S = 30 * 86400
+    CALIBRATION_NIGHT_HOURS = (1, 5)
+
+    def own_air_sensor(self, role: str, unit_value: float | None, now: float | None = None) -> tuple[float | None, str]:
+        """The own 1-Wire sensor with role "intake" or "exhaust" (raw, never corrected) and its status.
+
+        Status: ok, not_configured, missing, stale, range, disagree. Only an ok sensor is used.
+        """
+        if not self.onewire.has_role(role):
+            return None, "not_configured"
+        value, age = self.onewire.reading(role, time.monotonic() if now is None else now)
+        if value is None or age is None:
+            return None, "missing"
+        if age > self.AIR_ROLE_STALE_S:
+            return None, "stale"
+        if not -40.0 <= value <= 60.0:
+            return None, "range"
+        if unit_value is not None and abs(value - unit_value) > self.AIR_ROLE_DISAGREE_K:
+            return None, "disagree"
+        return float(value), "ok"
+
+    def recovery_air(self) -> dict[str, object]:
+        """Outdoor air into and exhaust air out of the exchanger: own duct sensors when healthy, else T1/T4."""
+        state = self._local_state()
+        t1 = self._safe_number(self._first(state, "outdoor_temp", "outdoor_temperature"), -50, 60)
+        t4 = self._safe_number(self._first(state, "exhaust_temp", "exhaust_temperature"), -50, 60)
+        intake, intake_status = self.own_air_sensor("intake", t1)
+        exhaust, exhaust_status = self.own_air_sensor("exhaust", t4)
+        return {
+            "recovery_outdoor_temperature": intake if intake is not None else t1,
+            "recovery_outdoor_source": "onewire_intake" if intake is not None else "t1",
+            "recovery_exhaust_temperature": exhaust if exhaust is not None else t4,
+            "recovery_exhaust_source": "onewire_exhaust" if exhaust is not None else "t4",
+            "intake_onewire_status": intake_status,
+            "exhaust_onewire_status": exhaust_status,
+        }
+
+    def _calibration_sample(self, now: float) -> tuple[dict[str, object] | None, float | None]:
+        """One calibration reading (efficiencies, x = supply/extract rpm) and T3 - T1, or (None, ...)."""
+        state = self._local_state()
+        air = self.recovery_air()
+        t1, t4 = air["recovery_outdoor_temperature"], air["recovery_exhaust_temperature"]
+        t3 = self._safe_number(self._first(state, "extract_temp", "extract_temperature"), -30, 60)
+        delta_t = round(t3 - t1, 2) if t1 is not None and t3 is not None else None
+        t2 = self.onewire.by_role("t2")
+        supply_rpm = self._safe_number(self._first(state, "fan_supply_rpm", "supply_fan_rpm"), 0, 6000)
+        extract_rpm = self._safe_number(self._first(state, "fan_extract_rpm", "extract_fan_rpm"), 0, 6000)
+        if None in (t1, t2, t3, t4, supply_rpm, extract_rpm) or supply_rpm < 300 or extract_rpm < 300:
+            return None, delta_t
+        k = side_constants(self.config.data)
+        result = efficiencies(
+            float(t1), float(t2), float(t3), float(t4), supply_rpm=supply_rpm, extract_rpm=extract_rpm,
+            supply_m3h=float(k["supply"]) * supply_rpm, extract_m3h=float(k["extract"]) * extract_rpm,
+            absolute_humidity=self.engine.indoor_absolute_humidity(), power_w=self._unit_power(now),
+            idle_w=self.balance_learner.idle_power_w,
+            intake_sensor=air["recovery_outdoor_source"] == "onewire_intake",
+            exhaust_sensor=air["recovery_exhaust_source"] == "onewire_exhaust")
+        if result is None:
+            return None, delta_t
+        attic = self.onewire.by_role("attic")
+        return {**result, "x": supply_rpm / extract_rpm, "t1": t1, "t2": t2, "t3": t3, "t4": t4,
+                "t_attic": attic, "extract_m3h": float(k["extract"]) * extract_rpm,
+                "supply_rpm": supply_rpm, "extract_rpm": extract_rpm}, delta_t
+
+    def _calibration_watch(self) -> dict[str, object]:
+        return {key: json.loads(json.dumps(self.config.data.get(key), default=str)) for key in self.CALIBRATION_WATCH_KEYS}
+
+    def _calibration_watch_changed(self) -> str | None:
+        watch = self.balance_calibration.data.get("watch")
+        if not isinstance(watch, dict):
+            return None
+        now = self._calibration_watch()
+        if any(watch.get(key) != now.get(key) for key in self.CALIBRATION_WATCH_KEYS):
+            return "Du ændrede trin eller tilstand. Alt kører videre som før."
+        return None
+
+    def _calibration_blocker(self, sample: dict[str, object] | None, *, starting: bool) -> str | None:
+        """Why the calibration may not run now (start) or must stop (running), in plain Danish, or None."""
+        d = self.config.data
+        state = self._local_state()
+        flags = self.engine.last_flags
+        if not self.master.writes_allowed():
+            return "Pi'en styrer ikke anlægget lige nu (HCP 4-panelet er i brug)."
+        if self._fireplace_now():
+            return "Pejsefunktionen er i gang."
+        if flags.get("standby_active") or flags.get("bonfire_active"):
+            return "Anlægget er slukket."
+        if flags.get("quick_boost_active") or flags.get("cool_boost_active"):
+            return "Boost eller Køl er i gang."
+        if flags.get("vacation_active"):
+            return "Ferie er slået til."
+        if (self._first(state, "bypass_active") is True or self.engine.last_effective_bypass == "on"
+                or flags.get("cooling_active") or flags.get("night_cool_active")):
+            return "Bypass er åben."
+        if self.gateway_state.get("unit_frost_protection") is True:
+            return "Anlæggets frostsikring er i gang."
+        if self.engine._air_urgent():
+            return "Luften skal skiftes hurtigere lige nu (fugt eller CO2)."
+        test = getattr(self.engine.afterheat_valve, "crack_test", None)
+        if test is not None and test.running:
+            return "Ventilens åbningspunkt måles lige nu."
+        if not starting:
+            return None
+        seen = self._fireplace_seen_at
+        if seen is not None and time.time() - seen < calibration_rules.FIREPLACE_QUIET_S:
+            # A fire may still burn: the extra underpressure of a step could pull smoke into the house.
+            return "Pejsen eller brændeovnen har været i brug inden for de sidste 3 timer."
+        if self.onewire.by_role("t2") is None:
+            return "Der skal være en 1-Wire-føler med rollen T2 (luften efter veksleren)."
+        if not self.balance_calibration.available:
+            return (f"Det er ikke koldt nok udenfor. Der skal være mindst {calibration_rules.SHOW_DELTA_T:.0f} grader "
+                    "forskel på luften inde og ude.")
+        if sample is None:
+            return "Der mangler en temperatur eller blæserens omdrejninger."
+        if float(sample["t4"]) < calibration_rules.MIN_EXHAUST_C:
+            return "Afkastluften er for kold (risiko for is i veksleren)."
+        return None
+
+    def _fireplace_now(self, now: float | None = None) -> bool:
+        state = self._local_state()
+        return bool(self.config.data.get("fireplace") or self.fireplace_auto_active
+                    or self._first(state, "fireplace") is True
+                    or self._fireplace_signal_active(time.time() if now is None else now))
+
+    def _stove_temperature(self) -> float | None:
+        value = self.engine.external.get("stove_temperature")
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+    def _save_calibration(self) -> None:
+        self.config.set_balance_calibration(self.balance_calibration.data)
+
+    def start_balance_calibration(self, trigger: str = "manual", now: float | None = None) -> None:
+        now = time.time() if now is None else now
+        cal = self.balance_calibration
+        if cal.running:
+            raise ControllerError("Kalibreringen kører allerede")
+        sample, delta_t = self._calibration_sample(now)
+        blocker = self._calibration_blocker(sample, starting=True)
+        if blocker:
+            raise ControllerError(f"Kalibreringen kan ikke starte: {blocker}")
+        d = self.config.data
+        level = int(self.config.normal_level())
+        extract = int(d["profiles"][level]["extract"])
+        k = side_constants(d)
+        ratio = float(k["ratio"])
+        # What the ratio was measured to be before (not the installer's commissioning): an earlier
+        # calibration, else the heat-balance learning.
+        previous = cal.data.get("result") if isinstance(cal.data.get("result"), dict) else {}
+        learned = d.get("balance_learned") if isinstance(d.get("balance_learned"), dict) else {}
+        if previous.get("status") == "ok" and previous.get("ratio_measured"):
+            reference = (float(previous["ratio_measured"]), "calibration")
+        elif isinstance(learned.get("ratio_in_use"), (int, float)):
+            reference = (float(learned["ratio_in_use"]), "learned")
+        else:
+            reference = (None, None)
+        center = cal.data.get("next_center_x")
+        if not isinstance(center, (int, float)) or not 0.3 <= float(center) <= 2.5:
+            center = 1.0 / ratio
+        cal.start(now, level=level, extract_percent=extract, curve=fan_curve(d), center_x=float(center),
+                  trigger=trigger, ratio_before=round(ratio, 3),
+                  excess_before=float(d["balance_extract_excess_percent"]) if d.get("balance_enabled") else None,
+                  watch=self._calibration_watch(), stove=self._stove_temperature())
+        cal.data["reference_ratio"], cal.data["reference_source"] = reference
+        cal.data["t1_check"] = {"sum": 0.0, "n": 0}
+        self._save_calibration()
+        self._set_calibration_hold()
+        self._log_change({"timestamp": now, "source": "Balancekalibrering", "changes": {},
+                          "reason": f"Kalibrering startet ({'automatisk' if trigger == 'monthly' else 'manuelt'}), "
+                                    f"trin {level}, udsugning {extract} %, indblæsning først {cal.data['plan'][0]} %"})
+        LOG.info("Balance calibration started: level %s, extract %s %%, supply %s", level, extract, cal.data["plan"])
+
+    def stop_balance_calibration(self, reason: str, now: float | None = None) -> None:
+        now = time.time() if now is None else now
+        cal = self.balance_calibration
+        if not cal.running:
+            return
+        cal.abort(now, reason)
+        self.engine.calibration_hold = None
+        self._save_calibration()
+        self._log_change({"timestamp": now, "source": "Balancekalibrering", "changes": {},
+                          "reason": f"Kalibrering stoppet: {reason}"})
+        LOG.info("Balance calibration stopped: %s", reason)
+
+    def apply_balance_calibration(self, now: float | None = None, source: str = "api") -> None:
+        now = time.time() if now is None else now
+        result = self.balance_calibration.usable_result()
+        if result is None:
+            raise ControllerError("Der er ikke noget resultat at bruge")
+        before = json.loads(json.dumps(self.config.data, default=str))
+        self.config.apply_balance_ratio(float(result["ratio"]), result.get("max_gap"))
+        self.balance_calibration.mark_applied(now)
+        # Kept for "Fortryd".
+        self.balance_calibration.data["undo"] = {key: before.get(key) for key in (
+            "balance_ratio_mode", "balance_duct_ratio", "balance_enabled", "balance_max_gap")}
+        self._save_calibration()
+        self._record_change(before, {"balance_ratio_mode": None, "balance_duct_ratio": None, "balance_enabled": None,
+                                     "balance_max_gap": None, "profiles": None}, source)
+
+    def undo_balance_calibration(self, source: str = "api") -> None:
+        undo = self.balance_calibration.data.get("undo")
+        if not isinstance(undo, dict):
+            raise ControllerError("Der er ikke noget at fortryde")
+        before = json.loads(json.dumps(self.config.data, default=str))
+        self.config.restore_balance_ratio(undo)
+        self.balance_calibration.data.update(undo=None, applied_at=None)
+        self._save_calibration()
+        self._record_change(before, {"balance_ratio_mode": None, "balance_duct_ratio": None, "balance_enabled": None,
+                                     "balance_max_gap": None, "profiles": None}, source)
+
+    def _calibration_gap(self, ratio: float) -> int:
+        """The supply-below-extract gap the balance needs on its steps with this ratio (35 .. 50)."""
+        data = copy.deepcopy(self.config.data)
+        data.update(balance_ratio_mode="fixed", balance_duct_ratio=float(ratio),
+                    balance_max_gap=MAX_PERCENT_GAP_CALIBRATED)
+        levels = balanced_profiles(data, self.config.base_profiles())
+        # A step whose supply would have to go below 1 % is not the gap's business (it cannot be reached anyway).
+        needed = max((float(values["extract"]) - max(1.0, float(values["supply_exact"])) for values in levels.values()),
+                     default=0.0)
+        return int(min(MAX_PERCENT_GAP_CALIBRATED, max(MAX_PERCENT_GAP, math.ceil(needed + 1.0))))
+
+    def _calibration_reach(self, result: dict[str, object]) -> dict[str, object]:
+        """Whether the air balance can reach the chosen excess on every step with the suggested ratio.
+
+        The balance keeps supply at most 35 points below extract (advanced_control.balance_gap; a sanity
+        limit from the first controller, not a Dantherm limit). "Ret det" raises it to what the measured
+        ratio needs, at most 50 points; steps that would need more are named in the text.
+        """
+        if result.get("status") != "ok" or result.get("ratio") is None:
+            return result
+        gap = self._calibration_gap(float(result["ratio"]))
+        data = copy.deepcopy(self.config.data)
+        data.update(balance_ratio_mode="fixed", balance_duct_ratio=float(result["ratio"]), balance_max_gap=gap)
+        levels = balanced_profiles(data, self.config.base_profiles())
+        short = sorted(int(level) for level, values in levels.items() if not values.get("reached"))
+        by_gap = [level for level in short if float(levels[level]["supply_exact"]) < float(levels[level]["extract"]) - gap]
+        result = dict(result)
+        result["unreachable_levels"] = short
+        result["max_gap"] = gap
+        excess = float(data["balance_extract_excess_percent"])
+        if gap > MAX_PERCENT_GAP:
+            result["text"] = (f"{result['text']} Ret det hæver grænsen for, hvor meget lavere indblæsningen må være "
+                              f"end udsugningen, fra {MAX_PERCENT_GAP} til {gap} procentpoint.")
+        if short:
+            names = ", ".join(str(level) for level in short)
+            why = (f"indblæsningen må højst ligge {gap} procentpoint under udsugningen" if by_gap
+                   else "indblæsningen kan ikke komme længere ned eller op på de trin")
+            result["text"] = (f"{result['text']} Med det kanalforhold kan luftbalancen ikke helt nå de valgte "
+                              f"{excess:.0f} % på trin {names}: {why}.")
+        return result
+
+    def _note_t1_check(self, sample: dict[str, object] | None) -> None:
+        """Running mean of the unit's T1 minus the house's own outdoor sensor (the "Udeluft" room)."""
+        check = self.balance_calibration.data.get("t1_check")
+        if not isinstance(check, dict) or sample is None:
+            return
+        t1 = self._safe_number(self._first(self._local_state(), "outdoor_temp", "outdoor_temperature"), -50, 60)
+        independent = self._outdoor_room_temperature()
+        if t1 is None or independent is None:
+            return
+        check["sum"] = float(check.get("sum") or 0.0) + (float(t1) - independent)
+        check["n"] = int(check.get("n") or 0) + 1
+
+    def _t1_check_result(self) -> dict[str, object] | None:
+        check = self.balance_calibration.data.get("t1_check")
+        if not isinstance(check, dict) or not check.get("n"):
+            return None
+        return {"difference_k": float(check["sum"]) / int(check["n"]), "samples": int(check["n"]),
+                "intake_ok": self.recovery_air()["recovery_outdoor_source"] == "onewire_intake"}
+
+    def _house_pressure(self) -> float | None:
+        """Indoor minus outdoor pressure in Pa (negative: underpressure), reserved for a later
+        differential pressure sensor (or Home Assistant); None until one exists."""
+        value = self.engine.external.get("house_pressure_pa")
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+    def _calibration_duct_leak(self) -> dict[str, object] | None:
+        """Share of attic air in the extract (duct loss rooms -> duct sensor over rooms - attic), when known."""
+        try:
+            loss = self._extract_duct_loss()
+        except Exception:  # noqa: BLE001 - the report goes on without it
+            return None
+        if loss.get("extract_duct_loss_percent") is None:
+            return None
+        return {"share_percent": loss["extract_duct_loss_percent"], "loss_k": loss.get("extract_duct_loss_k"),
+                "rooms": loss.get("extract_rooms_temperature"), "extract": loss.get("extract_air_temperature")}
+
+    def _calibration_airflow(self, result: dict[str, object]) -> dict[str, object] | None:
+        """The normal step before and after "Ret det", and the house's need (estimates from the fans)."""
+        level = self.balance_calibration.data.get("level")
+        try:
+            level = int(level)
+            d = self.config.data
+            now_plan = airflow_plan(d, d["profiles"])
+            entry = {"level": level, "extract_percent": int(d["profiles"][level]["extract"]),
+                     "supply_percent_now": int(d["profiles"][level]["supply"]),
+                     "supply_model_m3h": float(now_plan["levels"][level]["supply_m3h"]),
+                     "required_m3h": float(now_plan["supply_required_m3h"])}
+            ratio = result.get("ratio_measured") or result.get("ratio")
+            if ratio is None:
+                entry["extract_m3h"] = float(now_plan["levels"][level]["extract_m3h"])
+                entry["supply_real_m3h"] = entry["supply_model_m3h"]
+                return entry
+            real = copy.deepcopy(d)
+            real.update(balance_ratio_mode="fixed", balance_duct_ratio=float(ratio))
+            real_level = airflow_plan(real, d["profiles"])["levels"][level]
+            entry["extract_m3h"] = float(real_level["extract_m3h"])
+            entry["supply_real_m3h"] = float(real_level["supply_m3h"])
+            if result.get("ratio") is not None:
+                fixed = copy.deepcopy(d)
+                fixed.update(balance_ratio_mode="fixed", balance_duct_ratio=float(result["ratio"]), balance_enabled=True,
+                             balance_max_gap=result.get("max_gap"))
+                profiles = self.config.base_profiles()
+                for step, values in balanced_profiles(fixed, profiles).items():
+                    profiles[step]["supply"] = int(values["supply"])
+                entry["supply_percent_new"] = int(profiles[level]["supply"])
+                # What the new percentage really gives (the measured ratio, not the capped one).
+                entry["supply_new_m3h"] = float(airflow_plan(real, profiles)["levels"][level]["supply_m3h"])
+            return entry
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            return None
+
+    def _set_calibration_hold(self) -> None:
+        hold = self.balance_calibration.hold()
+        # Renewed every tick; a runtime that stops ticking lets the engine drop the hold after a minute.
+        self.engine.calibration_hold = {**hold, "until": time.monotonic() + 60.0} if hold else None
+
+    def _balance_calibration_actions(self, patch: dict[str, object]) -> dict[str, object]:
+        """Start, stop, use or put aside the calibration (an action key in the config patch)."""
+        if not isinstance(patch, dict) or self.CALIBRATION_ACTION_KEY not in patch:
+            return patch
+        patch = dict(patch)
+        action = patch.pop(self.CALIBRATION_ACTION_KEY)
+        if action not in self.CALIBRATION_ACTIONS:
+            raise ControllerError("balance_calibration_action skal være start, stop, apply, undo eller dismiss")
+        if action == "start":
+            self.start_balance_calibration("manual")
+        elif action == "stop":
+            self.stop_balance_calibration("Stoppet af dig. Alt kører videre som før.")
+        elif action == "apply":
+            self.apply_balance_calibration()
+        elif action == "undo":
+            self.undo_balance_calibration()
+        else:
+            self.balance_calibration.dismiss()
+            self._save_calibration()
+        return patch
+
+    def _calibration_due(self, now: float) -> bool:
+        """The optional monthly run (off by default): at night, cold enough, a month since the last result."""
+        d = self.config.data
+        cal = self.balance_calibration
+        if not d.get("balance_calibration_monthly") or cal.running or not cal.available:
+            return False
+        hour = time.localtime(now).tm_hour
+        if not self.CALIBRATION_NIGHT_HOURS[0] <= hour < self.CALIBRATION_NIGHT_HOURS[1]:
+            return False
+        last = cal.data.get("result_at")
+        if isinstance(last, (int, float)) and now - float(last) < self.CALIBRATION_MONTH_S:
+            return False
+        tried = self._calibration_auto_tried_at
+        return tried is None or now - tried >= 3600.0
+
+    def _tick_calibration(self, now: float | None = None) -> None:
+        now = time.time() if now is None else now
+        cal = self.balance_calibration
+        if self._fireplace_now(now):
+            self._fireplace_seen_at = now
+        sample, delta_t = self._calibration_sample(now)
+        cal.track(delta_t, now)
+        if cal.running:
+            reason = (self._calibration_watch_changed() or self._calibration_blocker(sample, starting=False)
+                      or cal.check(now, sample, self._stove_temperature()))
+            if reason:
+                self.stop_balance_calibration(reason, now)
+            else:
+                self._note_t1_check(sample)
+                event = cal.feed(now, sample)
+                if event in ("step", "done", "aborted"):
+                    self._save_calibration()
+                if event == "done":
+                    result = self._calibration_reach(cal.data.get("result") or {})
+                    cal.data["result"] = result
+                    cal.data["report"] = build_report(
+                        result, list(cal.data["points"]), now=now, ratio_old=cal.data.get("ratio_before"),
+                        end_reason=cal.data.get("end_reason"), airflow=self._calibration_airflow(result),
+                        extract_percent=cal.data.get("extract_percent"), curve=cal.data.get("curve"),
+                        reference_ratio=cal.data.get("reference_ratio"), reference_source=cal.data.get("reference_source"),
+                        duct_leak=self._calibration_duct_leak(), t1_check=self._t1_check_result(),
+                        house_pressure_pa=self._house_pressure())
+                    cal.data["undo"] = None
+                    self._save_calibration()
+                    self._log_change({"timestamp": now, "source": "Balancekalibrering", "changes": {},
+                                      "reason": f"Kalibrering færdig: {result.get('text')}"})
+                    if (cal.data.get("trigger") == "monthly" and self.config.data.get("balance_calibration_auto_apply")
+                            and result.get("confidence") == "high" and cal.data["report"]["kind"] == "adjustment"
+                            and cal.usable_result() is not None):
+                        try:
+                            self.apply_balance_calibration(now, source="Balancekalibrering (automatisk)")
+                        except ControllerError as error:
+                            LOG.warning("Calibrated duct ratio not applied: %s", error)
+        elif self._calibration_due(now):
+            self._calibration_auto_tried_at = now
+            try:
+                self.start_balance_calibration("monthly", now)
+            except ControllerError as error:
+                LOG.info("Monthly balance calibration not started: %s", error)
+        self._set_calibration_hold()
+
+    def balance_calibration_status(self, now: float | None = None) -> dict[str, object]:
+        now = time.time() if now is None else now
+        view = self.balance_calibration.view(now)
+        view["show_delta_t"] = calibration_rules.SHOW_DELTA_T
+        view["normal_level"] = self.config.normal_level()
+        view["monthly"] = self.config.data.get("balance_calibration_monthly") is True
+        view["auto_apply"] = self.config.data.get("balance_calibration_auto_apply") is True
+        return view
 
     def _balance_live(self) -> dict[str, object]:
         """Learner state plus the heat balance right now (indicative, not steady)."""
@@ -2168,6 +2617,25 @@ class ControllerRuntime:
         supply_m3h = 0.0 if fans_stopped else self._supply_airflow(result.get("effective_level"))
         result["supply_airflow_estimate_m3h"] = supply_m3h
         result["balance_live"] = self._balance_live()
+        calibration = result["balance_calibration"] = self.balance_calibration_status()
+        calibration_result = calibration.get("result") if isinstance(calibration.get("result"), dict) else {}
+        # Flat fields for Home Assistant.
+        result.update({
+            "balance_calibration_state": calibration["state"],
+            "balance_calibration_available": calibration["available"],
+            "balance_calibration_step": calibration["step"],
+            "balance_calibration_steps": calibration["steps"],
+            "balance_calibration_remaining_seconds": calibration["remaining_seconds"],
+            "balance_calibration_suggested_ratio": calibration_result.get("ratio"),
+            "balance_calibration_confidence": calibration_result.get("confidence"),
+            "balance_calibration_result_unused": calibration["usable"],
+        })
+        recovery_air = self.recovery_air()
+        result.update(recovery_air)
+        for role in ("intake", "exhaust"):
+            value, age = self.onewire.reading(role)
+            result[f"{role}_onewire_temperature"] = (
+                round(float(value), 2) if value is not None and age is not None and age <= self.AIR_ROLE_STALE_S else None)
         result["balance_running_excess_percent"] = None if fans_stopped else self._running_excess()
         fresh_power = self.unit_power_until is not None and time.time() <= self.unit_power_until
         result["unit_power_w"] = self.unit_power_w if fresh_power else None
@@ -2177,7 +2645,8 @@ class ControllerRuntime:
         for field in ("unit_energy_measured_today_kwh", "electricity_price_dkk_kwh", "heat_price_dkk_kwh"):
             result[field] = self.energy_signals.get(field) if fresh_energy else None
         result.update(supply_air_metrics(
-            outdoor, extract, before_heater, supply_air, supply_m3h,
+            # The own intake duct sensor (role "intake") stands in for T1 while it is healthy (1.14.0-beta.34).
+            recovery_air["recovery_outdoor_temperature"], extract, before_heater, supply_air, supply_m3h,
             self._first(self.gateway_state, "bypass_active") is True,
             float(self.config.data.get("t2_offset_k") or 0.0),
         ))
@@ -2300,6 +2769,7 @@ class ControllerRuntime:
             raise ControllerError("Pi-controlleren kan ikke slås fra; HCP4 master-detektion styrer automatisk overtagelse")
         patch = self._fan_commissioning_actions(patch)
         patch = self._t3_suggestion_actions(patch)
+        patch = self._balance_calibration_actions(patch)
         if not patch:
             return self.snapshot()
         before = json.loads(json.dumps(self.config.data, default=str))
@@ -2308,6 +2778,11 @@ class ControllerRuntime:
             self.fan_commissioning_captures = {}
         self._record_change(before, patch, source)
         self.config.data["enabled"] = True
+        if self.balance_calibration.running:
+            # The owner's own change ends a running calibration at once (not only at the next tick).
+            reason = self._calibration_watch_changed()
+            if reason:
+                self.stop_balance_calibration(reason)
         fireplace_off = patch.get("fireplace") is False or patch.get("fireplace_minutes") in (0, "0")
         if fireplace_off and self.fireplace_auto_active:
             self.fireplace_auto_active = False
@@ -2541,6 +3016,11 @@ class ControllerRuntime:
             self._observe_t3_offset()
         except Exception as error:  # measuring must never stop the controller
             LOG.warning("T3 correction learning failed: %s", error)
+        try:
+            self._tick_calibration()
+        except Exception as error:  # the calibration must never stop the controller
+            LOG.exception("Balance calibration failed: %s", error)
+            self.engine.calibration_hold = None
         self._update_fireplace_auto()
         self._expire_smart_lease()
         if self.config.data.get("mode") == "smart_auto" and self._smart_inputs_fresh():
@@ -2625,6 +3105,9 @@ class ControllerRuntime:
                 # The unit's own T3, for the check that the unit's sensors do not stand still.
                 "extract_temperature_raw": self._t3_raw(),
                 "exhaust_temperature": self._safe_number(self._first(state, "exhaust_temp", "exhaust_temperature"), -50, 60),
+                # T1/T4 for the recovery figures: the own intake/exhaust duct sensors while healthy (1.14.0-beta.34).
+                **{key: value for key, value in self.recovery_air().items()
+                   if key in ("recovery_outdoor_temperature", "recovery_exhaust_temperature")},
                 "filter_life_percent": state.get("filter_life_percent"),
                 "filter_hours_since_change": state.get("filter_hours_since_change"),
                 "unit_co2": self._safe_number(self._first(state, "co2"), 250, 10000),

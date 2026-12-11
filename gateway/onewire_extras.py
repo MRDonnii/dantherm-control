@@ -25,11 +25,14 @@ ONEWIRE_SERVICE_URL = "http://127.0.0.1:4197/temperatures"
 READ_INTERVAL_SECONDS = 15.0
 # A reading older than this is treated as missing.
 FRESH_SECONDS = 90.0
-ROLES = ("none", "t2", "after_coil", "attic", "extract_duct", "water_flow", "water_return", "other")
+# "intake"/"exhaust" (1.14.0-beta.34): outdoor air in the duct before the unit and exhaust air in the duct
+# after it; while healthy they stand in for T1/T4 in the recovery figures and the balance calibration.
+ROLES = ("none", "t2", "after_coil", "attic", "extract_duct", "intake", "exhaust", "water_flow", "water_return", "other")
 # Roles only one sensor can have at a time.
-UNIQUE_ROLES = ("t2", "after_coil", "extract_duct", "water_flow", "water_return")
+UNIQUE_ROLES = ("t2", "after_coil", "extract_duct", "intake", "exhaust", "water_flow", "water_return")
 ROLE_LABELS = {"t2": "T2 · før eftervarme", "after_coil": "Efter eftervarmeflade",
                "attic": "Loftrum", "extract_duct": "Udsugningskanal", "other": "Føler",
+               "intake": "Udeluft ind (før veksleren)", "exhaust": "Afkast (efter veksleren)",
                "water_flow": "Eftervarme · frem", "water_return": "Eftervarme · retur"}
 # The afterheat water pair. The 1-Wire service reads them for Home Assistant and
 # follows the choice made here (see water_assignment); until one is made it

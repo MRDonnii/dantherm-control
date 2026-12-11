@@ -572,13 +572,15 @@ export const ONEWIRE_ROLE_OPTIONS: { role: string; label: string; afterheat?: bo
   { role: "after_coil", label: "Efter eftervarmeflade", afterheat: true },
   { role: "attic", label: "Loftrum" },
   { role: "extract_duct", label: "Udsugningskanal" },
+  { role: "intake", label: "Udeluft ind (før veksleren)" },
+  { role: "exhaust", label: "Afkast (efter veksleren)" },
   { role: "water_flow", label: "Fremløb (vand)", afterheat: true },
   { role: "water_return", label: "Retur (vand)", afterheat: true },
   { role: "other", label: "Ekstra føler" },
 ];
 
 /** Roller kun én føler kan have ad gangen. */
-export const ONEWIRE_UNIQUE_ROLES = ["t2", "after_coil", "extract_duct", "water_flow", "water_return"];
+export const ONEWIRE_UNIQUE_ROLES = ["t2", "after_coil", "extract_duct", "intake", "exhaust", "water_flow", "water_return"];
 
 /**
  * Rollekortet med `role` på `sensorId`. En rolle, kun én føler må have, fjernes fra den føler,
@@ -815,4 +817,162 @@ export function waterUsedText(controller: Dict): string {
   const source = where[str(controller.afterheat_water_source)] ?? "";
   const text = `${value.toFixed(1).replace(".", ",")} °C`;
   return source ? `${text} (${source})` : text;
+}
+
+/** Et målepunkt fra balance-kalibreringen: x = indblæsning/udsugning i omdrejninger, d = ε ud − ε ind (%-point). */
+export type CalibrationPoint = { x: number; d: number; supply: number | null; steady: boolean };
+
+/** Et fund i rapporten: hvad der blev set, hvad det KAN skyldes (mest sandsynligt først) og hvad man kan gøre. */
+export type CalibrationFinding = { seen: string; causes: string[]; check: string };
+
+export type CalibrationReport = {
+  kind: "adjustment" | "possible_fault" | "no_result";
+  title: string;
+  conclusion: string;
+  findings: CalibrationFinding[];
+  notes: string[];
+  fixAllowed: boolean;
+  fixWarning: string | null;
+  createdAt: number | null;
+  ratioOld: number | null;
+  ratioNew: number | null;
+  ratioMeasured: number | null;
+  recovery: number | null;
+  atticAir: number | null;
+  crossingSupply: number | null;
+  airflowText: string | null;
+  before: { supplyPercent: number | null; supplyM3h: number | null } | null;
+  after: { supplyPercent: number | null; supplyM3h: number | null } | null;
+  level: number | null;
+  methodNote: string;
+  /** Tegn på over-/undertryk, brugeren selv kan tjekke (fx en yderdør, der er svær at lukke). */
+  checklist: string[];
+  t1Doubtful: boolean;
+};
+
+function calibrationReport(raw: Dict | null): CalibrationReport | null {
+  if (!raw || typeof raw !== "object") return null;
+  const kind = str(raw.kind);
+  if (kind !== "adjustment" && kind !== "possible_fault" && kind !== "no_result") return null;
+  const findings = Array.isArray(raw.findings)
+    ? (raw.findings as Dict[]).map(f => ({
+        seen: str(f.seen),
+        causes: Array.isArray(f.causes) ? (f.causes as unknown[]).map(c => str(c)).filter(Boolean) : [],
+        check: str(f.check),
+      }))
+    : [];
+  const air = (raw.airflow ?? null) as Dict | null;
+  const crossing = (raw.crossing ?? null) as Dict | null;
+  return {
+    kind,
+    title: str(raw.title),
+    conclusion: str(raw.conclusion),
+    findings,
+    notes: Array.isArray(raw.notes) ? (raw.notes as unknown[]).map(n => str(n)).filter(Boolean) : [],
+    fixAllowed: raw.fix_allowed === true,
+    fixWarning: str(raw.fix_warning) || null,
+    createdAt: num(raw.created_at),
+    ratioOld: num(raw.ratio_old),
+    ratioNew: num(raw.ratio_new),
+    ratioMeasured: num(raw.ratio_measured),
+    recovery: num(raw.recovery_at_balance),
+    atticAir: num(raw.attic_air_percent),
+    crossingSupply: crossing ? num(crossing.supply_percent) : null,
+    airflowText: str(raw.airflow_text) || null,
+    before: air ? { supplyPercent: num(air.supply_percent_now), supplyM3h: num(air.supply_real_m3h) } : null,
+    after: air && num(air.supply_percent_new) !== null
+      ? { supplyPercent: num(air.supply_percent_new), supplyM3h: num(air.supply_new_m3h) } : null,
+    level: air ? num(air.level) : null,
+    methodNote: str(raw.method_note),
+    checklist: Array.isArray(raw.checklist) ? (raw.checklist as unknown[]).map(c => str(c)).filter(Boolean) : [],
+    t1Doubtful: raw.t1_doubtful === true,
+  };
+}
+
+/**
+ * Balance-kalibreringen (1.14.0-beta.34) som WebUI'en viser den. Kortet vises kun, mens det er koldt nok
+ * udenfor (gatewayen giver "available" med hysterese), mens en kørsel er i gang, eller når der ligger en
+ * rapport, der ikke er lukket (et resultat, der ikke er brugt, eller en rettelse, der kan fortrydes).
+ */
+export function balanceCalibrationInfo(controller: Dict): {
+  visible: boolean;
+  running: boolean;
+  canStart: boolean;
+  canApply: boolean;
+  canUndo: boolean;
+  step: number | null;
+  steps: number | null;
+  progress: number;
+  remainingMinutes: number | null;
+  statusText: string;
+  durationText: string;
+  epsIn: number | null;
+  epsOut: number | null;
+  condensing: boolean;
+  points: CalibrationPoint[];
+  line: { slope: number; intercept: number } | null;
+  zeroX: number | null;
+  ratio: number | null;
+  confidence: string | null;
+  resultText: string | null;
+  report: CalibrationReport | null;
+} {
+  const raw = (controller.balance_calibration ?? {}) as Dict;
+  const state = str(raw.state) || "idle";
+  const running = state === "running";
+  const available = raw.available === true;
+  const result = (raw.result ?? null) as Dict | null;
+  const report = calibrationReport((raw.report ?? null) as Dict | null);
+  const canApply = raw.usable === true && !!result && num(result.ratio) !== null;
+  const canUndo = raw.can_undo === true;
+  const step = num(raw.step);
+  const steps = num(raw.steps);
+  const remaining = num(raw.remaining_seconds);
+  const remainingMinutes = remaining !== null ? Math.max(1, Math.round(remaining / 60)) : null;
+  const done = num((raw.points as unknown[] | undefined)?.length) ?? 0;
+  const progress = running && steps ? Math.min(1, Math.max(0, done / steps)) : state === "done" ? 1 : 0;
+  const live = (raw.live ?? {}) as Dict;
+  const points: CalibrationPoint[] = Array.isArray(raw.points)
+    ? (raw.points as Dict[])
+        .map(p => ({ x: num(p.x) ?? NaN, d: num(p.d) ?? NaN, supply: num(p.supply_percent), steady: p.steady !== false }))
+        .filter(p => Number.isFinite(p.x) && Number.isFinite(p.d))
+    : [];
+  const slope = result ? num(result.slope) : null;
+  const intercept = result ? num(result.intercept) : null;
+  const level = running ? num(raw.level) : num(raw.normal_level) ?? num(raw.level);
+  let statusText = "";
+  if (running) {
+    statusText = `Skridt ${step ?? "?"} af ca. ${steps ?? "?"}`
+      + (remainingMinutes !== null ? ` · ca. ${remainingMinutes} min tilbage` : "");
+  } else if (state === "aborted") {
+    statusText = `Sidste kørsel blev stoppet: ${str(raw.reason) || "ukendt årsag"}`;
+  } else if (state === "done") {
+    statusText = result ? str(result.text) : "Kørslen er færdig.";
+  }
+  const confidence = result ? str(result.confidence) || null : null;
+  const reportOpen = !!report && raw.dismissed !== true && (canApply || canUndo || !raw.applied_at);
+  return {
+    visible: running || available || reportOpen || canApply || (canUndo && raw.dismissed !== true),
+    running,
+    canStart: available && !running,
+    canApply: canApply && (report ? report.fixAllowed : true),
+    canUndo,
+    step,
+    steps,
+    progress,
+    remainingMinutes,
+    statusText,
+    durationText: `Tager ca. 1–1½ time. Anlægget kører imens på trin ${level ?? "normal"}`
+      + " med fast udsugning, og kun indblæsningen flyttes op eller ned, til luften ind og ud mødes.",
+    epsIn: num(live.eps_in),
+    epsOut: num(live.eps_out),
+    condensing: live.condensing === true,
+    points,
+    line: slope !== null && intercept !== null ? { slope, intercept } : null,
+    zeroX: result ? num(result.zero_x) : null,
+    ratio: result ? num(result.ratio) : null,
+    confidence: confidence === "high" ? "høj" : confidence === "medium" ? "middel" : confidence === "low" ? "lav" : null,
+    resultText: result ? str(result.text) || null : null,
+    report,
+  };
 }

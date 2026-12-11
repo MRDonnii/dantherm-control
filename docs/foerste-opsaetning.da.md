@@ -200,4 +200,5 @@ Tryk **Gem ændringer**. Hver rolle kan kun bruges af én føler (undtagen Loftr
 - **Filter:** Der er intet at indstille. Skift eller rens filtrene som før, og nulstil filtertælleren med knappen på anlægget.
 - **Sommer:** Anlæggets egen bypass virker som før. Pi'en lader den stå på automatik.
 - **Valgfrit bagefter:** Home Assistant og API-nøgle, rum, ugeplan, nat, frikøling, pejs, 6 trin, automatisk luftbalance, e-mail-alarmer og flere brugere. Se [Kom godt i gang](kom-godt-i-gang.da.md).
+- **Kalibrér balance (valgfrit):** Når det er koldt udenfor, kan du under Teknik → Blæsertrin & Luftbalance lade styringen måle, om der er lige meget luft ind og ud (ca. 1–1½ time); knappen vises kun, når det er koldt nok.
 - **Noget virker ikke:** Se *Hvis noget ikke virker* i [Kom godt i gang](kom-godt-i-gang.da.md#hvis-noget-ikke-virker).
