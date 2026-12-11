@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.0-beta.37
+- **Varmegenvindingens median og reference følger den varme, der kommer ind i huset:** "Varmegenvinding 7 dages median", "30 dages reference" og tendensen regnes nu på indblæsningssiden (hvor meget den friske luft varmes op) i stedet for afkastsiden. Afkastsiden blev pustet op af utætheder og en føler i kold luft. De gamle dage starter forfra, så medianen er tom de første timer og tendensen først kan advare efter to uger.
+- **Ingen målinger under frostsikring:** Mens anlæggets frostsikring skruer ned for indblæsningen, ser genvindingen bedre ud, end den er. De minutter tæller ikke med.
+
 ## 1.14.0-beta.36
 - **Frostsikring er ikke et stoppet filter:** Når anlæggets egen frostsikring skruer ned for indblæsningen, bruger blæserne mindre strøm ved samme trin. Det blev læst som et filter, der stoppede til ("Ventilatorernes strøm ved samme gear afviger fra rene filtre"). Filterberegningen holder nu pause, mens frostsikringen kører.
 

@@ -375,7 +375,8 @@ class Diagnostics:
             self.clean_rpm_ref = {str(k): {"v": float(v["v"]), "n": float(v.get("n", 1))}
                                   for k, v in clean_rpm.items() if isinstance(v, dict) and _num(v.get("v"))}
         self._drop_frost_polluted_refs()
-        days = saved.get("recovery_days", {})
+        # Supply-side since 1.14.0-beta.37; the old extract-side days ("recovery_days") are dropped.
+        days = saved.get("supply_recovery_days", {})
         if isinstance(days, dict):
             self.recovery_days = {str(d): {str(b): int(c) for b, c in bins.items() if _num(c) is not None}
                                   for d, bins in days.items() if isinstance(bins, dict)}
@@ -404,7 +405,7 @@ class Diagnostics:
                    "filter_reference": self.filter_reference, "filter_hours": self.filter_hours,
                    "filter_marker": self.filter_marker, "rpm_reference": self.rpm_ref,
                    "clean_rpm_reference": self.clean_rpm_ref,
-                   "recovery_days": self.recovery_days, "t2_samples": self.t2_samples}
+                   "supply_recovery_days": self.recovery_days, "t2_samples": self.t2_samples}
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(prefix=".diagnostics-", dir=self.path.parent)
@@ -490,7 +491,7 @@ class Diagnostics:
         return max(CLEAR_HOLD_MIN, ALARM_DELAYS[code] / 2.0)
 
     def _median_recovery(self, today: str, days: int) -> float | None:
-        """Median of the recorded extract-side recovery over the last ``days`` days (None: too little)."""
+        """Median of the recorded supply-side recovery over the last ``days`` days (None: too little)."""
         first = datetime.fromtimestamp(datetime.strptime(today, "%Y-%m-%d").timestamp() - (days - 1) * 86400).strftime("%Y-%m-%d")
         total: dict[int, int] = {}
         for day, bins in self.recovery_days.items():
@@ -878,7 +879,10 @@ class Diagnostics:
                 self.energy[key] += kwh
                 self.today[key] += kwh
 
-        extra = self._extra_checks(s, now, t1, t3, t4, bypass, extract_recovery, cold)
+        # The trend follows the supply-side recovery (the heat that comes back into the house) since
+        # 1.14.0-beta.37; not while the unit's frost protection slows the supply fan (that inflates it).
+        trend_recovery = None if s.get("actual_unit_frost_protection") is True else supply_recovery
+        extra = self._extra_checks(s, now, t1, t3, t4, bypass, trend_recovery, cold)
 
         # Alarm conditions, raised after their delay.
         roles = s.get("onewire_sensors") or []

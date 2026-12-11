@@ -200,9 +200,16 @@ class DiagnosticsTest(unittest.TestCase):
             t4 = 21.0 - 20.0 * (target_eff / 100.0)
             for sample in range(10):
                 r = d.update(winter(outdoor_temperature=1.0, extract_temperature=21.0,
-                                    exhaust_temperature=t4), ts + sample * 60)
+                                    exhaust_temperature=t4, supply_recovery_percent=target_eff),
+                             ts + sample * 60)
         self.assertEqual(r["recovery_trend_status"], "watch")
         self.assertAlmostEqual(r["recovery_trend_drop_pct"], 2.5, places=1)
+
+    def test_recovery_trend_skips_unit_frost_protection(self):
+        d = Diagnostics()
+        for sample in range(200):
+            r = d.update(winter(supply_recovery_percent=95.0, actual_unit_frost_protection=True), T0 + sample * 60)
+        self.assertEqual(d.recovery_days, {})
 
 
 if __name__ == "__main__":

@@ -185,7 +185,8 @@ class AlarmTests(unittest.TestCase):
         d = Diagnostics()
         for day in range(20):
             feed = base(outdoor_temperature=0.0, extract_temperature=21.0,
-                        exhaust_temperature=21.0 - 21.0 * (0.92 if day < 13 else 0.86))
+                        exhaust_temperature=21.0 - 21.0 * (0.92 if day < 13 else 0.86),
+                        supply_recovery_percent=92.0 if day < 13 else 86.0)
             start = T0 + day * 86400
             for i in range(0, 120 * 60, 60):
                 result = d.update(dict(feed), start + i)
