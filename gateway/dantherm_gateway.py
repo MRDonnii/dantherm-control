@@ -36,6 +36,7 @@ from controller_dashboard_server import ControllerDashboardHttpServer
 from controller_runtime import ControllerRuntime
 from sensor_freshness import SENSOR_SAMPLE_TIMESTAMPS, CONTROL_SENSOR_TIMESTAMPS, fresh_sensor_value
 from diagnostics import WATCHDOG_RESTART_FILE, record_watchdog_restart
+from hardware_profile import ANSWER_KEY as HAC1_ANSWER_KEY, PROBE_SECONDS as HAC1_PROBE_SECONDS
 
 LOG = logging.getLogger("dantherm_gateway")
 # Watchdog: a running controller must finish a cycle this often; the first
@@ -1511,6 +1512,9 @@ class Gateway:
         fn = frame[1]
         if fn in (3, 4) and len(frame) == 8:
             return  # request, no data payload
+        if slave == 0x40 and (fn in (3, 4) or (fn == 16 and len(frame) == 8)):
+            # A read answer or a write ack from slave 0x40 (HCP 4 asking it): the HAC 1 is there.
+            self.note_hac1_answer()
         if slave == 0x40 and fn == 16 and len(frame) >= 19:
             register = int.from_bytes(frame[2:4], "big")
             count = int.from_bytes(frame[4:6], "big")
@@ -2012,6 +2016,8 @@ class Gateway:
         now = time.monotonic() if now is None else now
         if now - self.last_afterheat_temperature_refresh < 4.0:
             return False
+        if self.hac1_poll_mode() != "full":
+            return False  # no HAC 1 to give the temperatures to
         if not self.controller.hardware_writes_allowed():
             return False
         self.last_afterheat_temperature_refresh = now
@@ -2044,6 +2050,9 @@ class Gateway:
         """
         now = time.monotonic() if now is None else now
         if now - self.last_unit_supply_feed < 3.0:
+            return False
+        if self.hac1_poll_mode() != "full":
+            # Without a HAC 1 the unit measures its own T2 (HCP 4 fed it only from HAC 1's T2AH).
             return False
         if not self.controller.hardware_writes_allowed():
             return False
@@ -2138,6 +2147,43 @@ class Gateway:
         name = {1: "unit", 0x40: "hac1"}.get(int(slave), f"slave{int(slave)}")
         key = f"rs485_{name}_{outcome}"
         state[key] = int(state.get(key) or 0) + 1
+        if int(slave) == 0x40 and outcome == "ok":
+            self.note_hac1_answer()
+
+    def note_hac1_answer(self) -> None:
+        """Slave 0x40 answered: the HAC 1 is there (hardware_profile.ANSWER_KEY)."""
+        state = getattr(self, "state", None)
+        if isinstance(state, dict):
+            state[HAC1_ANSWER_KEY] = time.monotonic()
+
+    def hac1_poll_mode(self) -> str:
+        """"full" (as always), "probe" (no HAC 1 found: rarely, one try, not counted) or "off" (none fitted)."""
+        controller = getattr(self, "controller", None)
+        mode_of = getattr(controller, "hac1_poll_mode", None)
+        if mode_of is None:
+            return "full"
+        try:
+            mode = mode_of()
+        except Exception:  # noqa: BLE001 - polling as always beats polling nothing
+            return "full"
+        return mode if mode in ("full", "probe", "off") else "full"
+
+    def probe_hac1_if_due(self, ser: serial.Serial, *, now: float | None = None) -> bool | None:
+        """Ask a HAC 1 that was not found whether it is there after all (one read, not counted).
+
+        A HAC 1 fitted later is then found by itself. Returns None when not due.
+        """
+        now = time.monotonic() if now is None else now
+        last = getattr(self, "last_hac1_probe", None)
+        if last is not None and now - last < HAC1_PROBE_SECONDS:
+            return None
+        self.last_hac1_probe = now
+        values = self.read_register_block(ser, 0x40, 200, 5, attempts=1, counted=False)
+        if values is None:
+            return False
+        self.note_hac1_answer()
+        LOG.info("HAC 1 svarede på en prøve-forespørgsel: eftervarmen tages i brug igen")
+        return True
 
     def read_fan_pair(self, ser: serial.Serial) -> tuple[int, int] | None:
         request = self.read_frame(66, 2)
@@ -2173,12 +2219,15 @@ class Gateway:
         return None
 
     def read_register_block(
-        self, ser: serial.Serial, slave: int, start: int, count: int, function: int = 3
+        self, ser: serial.Serial, slave: int, start: int, count: int, function: int = 3,
+        *, attempts: int = 4, counted: bool = True,
     ) -> list[int] | None:
+        """One FC03/FC04 block. ``counted`` False keeps a probe out of the per-slave bus counters."""
         request = self.read_frame(start, count, slave=slave, function=function)
         expected_length = 5 + count * 2
         sent = 0
-        for _attempt in range(4):
+        count_bus = self.count_bus if counted else (lambda *_args: None)
+        for _attempt in range(attempts):
             if not self._active_read_allowed():
                 return None
             if not self.wait_quiet(ser):
@@ -2188,7 +2237,7 @@ class Gateway:
             # Zero bytes written: the master gate kept it off the wire (not counted).
             wrote = self.serial_write(ser, request, "ACTIVE_READ") != 0
             if wrote and sent:
-                self.count_bus(slave, "retry")
+                count_bus(slave, "retry")
             sent += wrote
             ser.flush()
             deadline = time.monotonic() + 0.18
@@ -2210,13 +2259,13 @@ class Gateway:
                     # RS485 bus is alive. Without this, installations with no
                     # unsolicited frames are restarted by the watchdog every 60 s.
                     self.last_bus_frame = time.monotonic()
-                    self.count_bus(slave, "ok")
+                    count_bus(slave, "ok")
                     return [
                         int.from_bytes(frame[index : index + 2], "big")
                         for index in range(3, len(frame) - 2, 2)
                     ]
             if wrote:
-                self.count_bus(slave, "crc_error" if crc_bad else "timeout")
+                count_bus(slave, "crc_error" if crc_bad else "timeout")
         return None
 
     def _active_read_allowed(self) -> bool:
@@ -2356,9 +2405,15 @@ class Gateway:
         status = self.read_register_block(ser, 1, 4, 5, function=4)
         if status is not None:
             self._mirror_active_block(1, 4, 4, status)
-        hac200 = self.read_register_block(ser, 0x40, 200, 5)
+        # No HAC 1 on this installation (hardware_profile): slave 0x40 is not polled, only
+        # probed now and then (one try, outside the bus counters) in case one is fitted later.
+        hac1_mode = self.hac1_poll_mode()
+        hac1_full = hac1_mode == "full"
+        hac200 = self.read_register_block(ser, 0x40, 200, 5) if hac1_full else None
         if hac200 is not None:
             self._mirror_active_block(0x40, 3, 200, hac200)
+        if hac1_mode == "probe":
+            self.probe_hac1_if_due(ser)
         # Keep the two remaining native HCP4 blocks alive even though their
         # individual fields are not named yet.
         main1024 = self.read_register_block(ser, 1, 1024, 6)
@@ -2369,13 +2424,13 @@ class Gateway:
             self._mirror_active_block(1, 3, 1032, main1032)
         # HAC1 register 101 is its afterheat output level (0..n, one step per
         # ~60 s controller tick); read for diagnostics and Pi-side control.
-        hac100 = self.read_register_block(ser, 0x40, 100, 2)
+        hac100 = self.read_register_block(ser, 0x40, 100, 2) if hac1_full else None
         if hac100 is not None and len(hac100) == 2:
             if self.state.get("hac1_output_level") != hac100[1]:
                 self.state["hac1_output_level_changed_monotonic"] = time.monotonic()
             self.state["hac1_output_level"] = hac100[1]
             self.state["hac1_output_level_monotonic"] = time.monotonic()
-        hac205 = self.read_register_block(ser, 0x40, 205, 5)
+        hac205 = self.read_register_block(ser, 0x40, 205, 5) if hac1_full else None
         if hac205 is not None:
             self._mirror_active_block(0x40, 3, 205, hac205)
         if fan_pair is not None:
@@ -2415,7 +2470,7 @@ class Gateway:
             if 300 <= hac200[3] <= 10000:
                 self.publish("co2", hac200[3])
             self.publish("hac1_connected", True)
-        elif hac200 is None:
+        elif hac200 is None and (hac1_full or self.state.get("hac1_connected") is not False):
             self.publish("hac1_connected", False)
         if main1024 is not None:
             self.publish("mk1_block_1024", ",".join(map(str, main1024)))
@@ -2447,6 +2502,8 @@ class Gateway:
         self.last_master_poll = time.monotonic()
 
     def poll_afterheat_setpoint(self, ser: serial.Serial):
+        if self.hac1_poll_mode() != "full":
+            return
         values = self.read_register_block(ser, 0x40, 185, 5)
         if values is None:
             return
@@ -2481,6 +2538,8 @@ class Gateway:
         # (rå 2190 = 21.90 stemte med skærmens 21 grader). Bussen
         # udsender aldrig dette register af sig selv, så det skal
         # forespørges aktivt her og genudsendes til raw-TCP-lytterne.
+        if self.hac1_poll_mode() != "full":
+            return
         values = self.read_register_block(ser, 0x40, 184, 1)
         if values is None:
             return
@@ -2495,6 +2554,8 @@ class Gateway:
 
     def poll_temperature_snapshot(self, ser: serial.Serial):
         """Read all seven temperatures in one FC03 transaction, without writes."""
+        if self.hac1_poll_mode() != "full":
+            return  # without a HAC 1 the unit's own FC04 block carries T1..T4
         values = self.read_register_block(ser, 0x40, 180, 30)
         if values is None:
             return

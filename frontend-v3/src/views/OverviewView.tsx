@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Droplets,
   Fan,
+  Filter,
   Flame,
   Leaf,
   Wind,
@@ -11,6 +12,7 @@ import { ControlDock } from "../components/ControlDock";
 import { InspectorDrawer } from "../components/InspectorDrawer";
 import { SensorChartModal } from "../components/SensorChartModal";
 import { UnitCutaway } from "../components/UnitCutaway";
+import { afterheatKpiTitle, hardwareProfile, plantSubtitle } from "../hardware";
 import {
   extractRooms,
   fmt,
@@ -217,6 +219,7 @@ export function OverviewView({
   const [chartKey, setChartKey] = useState<SensorChartKey>(null);
 
   const rooms = extractRooms(controller);
+  const hw = hardwareProfile(controller);
 
   // KPI 1: Blæser & Luftmængde
   const standby = controller.standby_active === true;
@@ -263,6 +266,12 @@ export function OverviewView({
   const afterheatTodayKwh = num(controller.afterheat_energy_today_kwh);
   const filterSat = num(controller.filter_saturation_percent);
   const filterLife = num(controller.filter_life_percent) ?? num(unit.filter_life_percent);
+  const filterText =
+    filterSat !== null
+      ? `${fmtInt(filterSat, "%")} mættet`
+      : filterLife !== null
+        ? `${fmtInt(filterLife, "%")} rest`
+        : "—";
 
   // Alarms
   const alarms = (
@@ -324,26 +333,35 @@ export function OverviewView({
           </div>
         </button>
 
-        <button type="button" className="kpi-tile" onClick={() => setZone("afterheat")}>
-          <div className="kpi-label">
-            <span>Eftervarme &amp; Filter</span>
-            <Flame size={15} style={{ color: "var(--accent-amber)" }} />
-          </div>
-          <div className="kpi-value">
-            {fmtTemp(supplyTemp)}
-            <small>
-              / {afterheatEnabled ? fmtTemp(afterheatSetpoint, 0) : "Fra"}
-            </small>
-          </div>
-          <div className="kpi-sub">
-            {fmt(afterheatTodayKwh, 1, "kWh")} i dag · Filter{" "}
-            {filterSat !== null
-              ? `${fmtInt(filterSat, "%")} mættet`
-              : filterLife !== null
-                ? `${fmtInt(filterLife, "%")} rest`
-                : "—"}
-          </div>
-        </button>
+        {hw.afterheat ? (
+          <button type="button" className="kpi-tile" onClick={() => setZone("afterheat")}>
+            <div className="kpi-label">
+              <span>{afterheatKpiTitle(hw)}</span>
+              <Flame size={15} style={{ color: "var(--accent-amber)" }} />
+            </div>
+            <div className="kpi-value">
+              {fmtTemp(supplyTemp)}
+              <small>
+                / {afterheatEnabled ? fmtTemp(afterheatSetpoint, 0) : "Fra"}
+              </small>
+            </div>
+            <div className="kpi-sub">
+              {fmt(afterheatTodayKwh, 1, "kWh")} i dag · Filter {filterText}
+            </div>
+          </button>
+        ) : (
+          <button type="button" className="kpi-tile" onClick={() => setZone("filter")}>
+            <div className="kpi-label">
+              <span>{afterheatKpiTitle(hw)}</span>
+              <Filter size={15} style={{ color: "var(--accent-amber)" }} />
+            </div>
+            <div className="kpi-value">
+              {filterSat !== null ? fmtInt(filterSat) : filterLife !== null ? fmtInt(filterLife) : "—"}
+              {(filterSat !== null || filterLife !== null) && <small>% {filterSat !== null ? "mættet" : "rest"}</small>}
+            </div>
+            <div className="kpi-sub">Indblæsning {fmtTemp(supplyTemp)}</div>
+          </button>
+        )}
       </section>
 
       {/* Main Cutaway + ControlDock grid */}
@@ -352,7 +370,7 @@ export function OverviewView({
           <div className="s-card-head">
             <div>
               <h2>Anlæg &amp; Luftstrømme</h2>
-              <p>Live-snit af HCH 5 MK1, bypass, HAC 1 varmeflade og 1-Wire vandkreds</p>
+              <p>{plantSubtitle(hw)}</p>
             </div>
             <span className="chip">
               {controller.actual_bypass === true || unit.bypass_active === true
@@ -411,7 +429,7 @@ export function OverviewView({
           controller={controller}
           csrf={csrf}
           onUpdated={onUpdated}
-          onOpenAfterheat={() => onNavigate("technique", "afterheat")}
+          onOpenAfterheat={hw.afterheat ? () => onNavigate("technique", "afterheat") : undefined}
         />
       </div>
 

@@ -4,6 +4,7 @@ import { fetchJson, postJson } from "../api";
 import { fmt, fmtInt, fmtTemp, fmtValve, num, relearnInfo, str, valveInfo, type Dict } from "../types";
 import { ValveGauge } from "./ValveGauge";
 import { ModelProgressLine } from "./ModelProgressLine";
+import { hardwareProfile } from "../hardware";
 import { ValveDetails, ValveTakeoverNotice } from "./ValveStatus";
 
 interface PerformanceRow {
@@ -258,6 +259,7 @@ export function AfterheatControlPanel({
   const currentLevel = num(controller.afterheat_level ?? now?.afterheat_level);
   const valveSrc = { ...(now ?? {}), ...controller } as Dict;
   const valveNow = valveInfo(valveSrc);
+  const hw = hardwareProfile(controller);
   const targetTemp = num(controller.afterheat_target ?? now?.afterheat_target);
   // The air the control steers by (own 1-Wire sensor when chosen, else HAC1's T2AH).
   const coilTemp = num(controller.actual_supply_air_temperature ?? now?.actual_supply_air_temperature ??
@@ -408,7 +410,7 @@ export function AfterheatControlPanel({
           </div>
         </div>
 
-        {valveNow.controller !== "hac1" && (
+        {hw.valve && valveNow.controller !== "hac1" && (
           <div style={{ marginBottom: 14 }}>
             <ValveGauge info={valveNow} />
             {valveNow.controller === "shelly" &&
@@ -422,7 +424,7 @@ export function AfterheatControlPanel({
           </div>
         )}
 
-        {(valveNow.shelly || valveNow.shellyConfigured) && (
+        {hw.valve && (valveNow.shelly || valveNow.shellyConfigured) && (
           <div style={{ marginBottom: 14 }}>
             <ValveDetails info={valveNow} controller={valveSrc} />
           </div>
@@ -659,7 +661,8 @@ export function AfterheatControlPanel({
         )}
       </article>
 
-      {/* Step scale table grouped by fan_percent */}
+      {/* Step scale table grouped by fan_percent (HAC 1-trin, kun med HAC 1) */}
+      {hw.hac1 && (
       <article className="s-card">
         <div className="s-card-head" style={{ flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "flex-start", gap: 11 }}>
@@ -767,6 +770,7 @@ export function AfterheatControlPanel({
           </div>
         )}
       </article>
+      )}
     </div>
   );
 }

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { fetchJson } from "../api";
 import { fmt, fmtValve, num, type Dict, type SensorChartKey } from "../types";
+import { hardwareProfile } from "../hardware";
 
 type HistoryRange = "6h" | "24h" | "7d" | "30d";
 type Sample = Record<string, number | null>;
@@ -243,10 +244,44 @@ function getSensorConfig(
         ],
       };
 
-    case "afterHeater":
+    case "afterHeater": {
+      const hw = hardwareProfile(controller);
+      if (!hw.afterheat) {
+        return {
+          title: "Indblæsning · luft til boligen",
+          note: "Temperaturen på luften, der blæses ind i boligen efter varmeveksleren.",
+          icon: <Thermometer size={18} style={{ color: "var(--accent-teal)" }} />,
+          liveValue:
+            num(controller.actual_supply_air_temperature) ??
+            num(unit.heating_coil_after_temperature) ??
+            num(unit.supply_temp),
+          primary: {
+            id: "supply_air_temperature",
+            key: "supply_air_temperature",
+            fallbackKey: "heating_coil_after_temperature",
+            label: "Indblæsning",
+            unit: "°C",
+            decimals: 1,
+            color: "var(--accent-teal)",
+          },
+          comparisons: [
+            {
+              id: "outdoor_temp",
+              key: "outdoor_temp",
+              label: "Udeluft T1",
+              unit: "°C",
+              decimals: 1,
+              color: "var(--accent-blue)",
+              dashed: true,
+            },
+          ],
+        };
+      }
       return {
         title: "Indblæsning · luft efter eftervarme",
-        note: "Endelig indblæsningstemperatur til boligen sammenholdt med mål og HAC 1 ventiltrin (0–10).",
+        note: hw.hac1
+          ? "Endelig indblæsningstemperatur til boligen sammenholdt med mål og HAC 1 ventiltrin (0–10)."
+          : "Endelig indblæsningstemperatur til boligen sammenholdt med mål og ventilens åbning.",
         icon: <Flame size={18} style={{ color: "var(--accent-amber)" }} />,
         liveValue:
           num(controller.actual_supply_air_temperature) ??
@@ -278,18 +313,23 @@ function getSensorConfig(
             decimals: 1,
             color: "var(--accent-teal)",
           },
-          {
-            id: "heating_coil_after_temperature",
-            key: "heating_coil_after_temperature",
-            label: "HAC1 (reserve)",
-            unit: "°C",
-            decimals: 1,
-            color: "var(--text-muted)",
-            dashed: true,
-          },
+          ...(hw.hac1
+            ? [
+                {
+                  id: "heating_coil_after_temperature",
+                  key: "heating_coil_after_temperature",
+                  label: "HAC1 (reserve)",
+                  unit: "°C",
+                  decimals: 1,
+                  color: "var(--text-muted)",
+                  dashed: true,
+                },
+              ]
+            : []),
         ],
-        showAfterheatLevel: true,
+        showAfterheatLevel: hw.valve,
       };
+    }
 
     case "frost": {
       const frostLimit = num(controller.frost_lock_coil_c) ?? 8;

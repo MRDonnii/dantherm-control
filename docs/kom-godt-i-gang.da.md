@@ -14,11 +14,19 @@ Denne guide tager dig fra en tom Raspberry Pi til et HCH5-anlæg, der styres lok
 
 ## 1. Det skal du bruge
 
-- Dantherm HCH5 MK1 med HAC1;
+- Dantherm HCH5 MK1, med eller uden HAC1 (se [Anlæg uden HAC 1](#anlæg-uden-hac-1));
 - Raspberry Pi 2B eller nyere med Raspberry Pi OS Bookworm (Debian 12 og Ubuntu 22.04/24.04 virker også);
 - en USB-RS485-adapter, helst galvanisk isoleret;
 - valgfrit: DS18B20-følere på Pi'ens GPIO4 til T2 før eftervarmefladen, eftervarmevandets frem/retur og loftrum;
 - valgfrit: en effektmåler på anlæggets forsyning (fx en Shelly) i Home Assistant.
+
+### Anlæg uden HAC 1
+
+Ikke alle HCH5 har eftervarmens styreboks HAC 1. Uden den er der ingen eftervarmeflade, ingen føler efter fladen og ingen ventil. Pi'en finder selv ud af det: Svarer HAC 1 ikke de første ca. 10 minutter, regnes anlægget som et anlæg uden eftervarme. Så spørger Pi'en ikke længere efter HAC 1 (kun en gang hvert 10. minut, hvis der monteres en senere), styrer ikke eftervarme og giver ingen advarsler om eftervarme eller frost i vandfladen. WebUI'en skjuler termostaten for eftervarme, ventilen, eftervarmedelen af anlægstegningen, eftervarmens kurver og fanen *Eftervarmens styring*. Ventilation, bypass, filter, Smart Auto og frikøling virker som før.
+
+Har HAC 1 svaret én gang, huskes det. Holder den op med at svare, vises det som en fejl ("HAC 1 svarer ikke længere"), og intet bliver skjult.
+
+Under **Indstillinger → Anlæggets udstyr** kan du se, hvad Pi'en har fundet, og selv vælge *Find selv* (anbefalet), *Ja* eller *Nej*.
 
 ## 2. Tilslut RS485
 

@@ -1,4 +1,5 @@
 import type { CSSProperties, KeyboardEvent } from "react";
+import { hardwareProfile } from "../hardware";
 import {
   fmt,
   fmtInt,
@@ -363,6 +364,11 @@ export function UnitCutaway({
       ? flowTemp - returnTemp
       : num(controller.water_delta_t);
   const atticTemp = resolveAtticTemp(controller);
+  const hw = hardwareProfile(controller);
+  // Loftrummet er en 1-Wire-føler: vis den, når den måler, eller når der er 1-Wire-følere.
+  const showAttic = atticTemp !== null || hw.waterSensors;
+  // Genvinding, blæsere, elforbrug og RS485 er der altid.
+  const footerTiles = 4 + (hw.waterSensors ? 1 : 0) + (showAttic ? 1 : 0);
 
   const recoveryPct =
     num(controller.supply_recovery_percent) ?? num(unit.heat_recovery_efficiency);
@@ -464,6 +470,8 @@ export function UnitCutaway({
   const supplyStreamPath = bypassOpen
     ? "M 16 333 L 204 333 C 216 333, 218 220, 224 104 L 440 104 C 452 104, 456 126, 466 126 L 672 126"
     : "M 16 333 L 210 333 C 238 333, 256 294, 281 269 L 383 175 C 408 150, 428 126, 466 126 L 672 126";
+  // Uden varmeflade løber indblæsningen lige ind i boligen.
+  const supplyPath = hw.afterheat ? supplyStreamPath : supplyStreamPath.replace(/L 672 126$/, "L 806 126");
   const extractStreamPath =
     "M 806 333 L 456 333 C 428 333, 408 294, 383 269 L 281 175 C 256 150, 236 126, 202 126 L 16 126";
 
@@ -488,7 +496,7 @@ export function UnitCutaway({
           viewBox="0 0 920 416"
           className="cutaway-svg"
           role="img"
-          aria-label="Interaktiv teknisk principskitse af Dantherm HCH 5 MK1, HAC 1 eftervarmeflade og 1-Wire vandkreds"
+          aria-label={`Interaktiv teknisk principskitse af Dantherm HCH 5 MK1${hw.afterheat ? (hw.hac1 ? ", HAC 1 eftervarmeflade" : ", eftervarmeflade") : ""}${hw.waterSensors ? " og 1-Wire vandkreds" : ""}`}
         >
         <defs>
           <pattern id="dtGrid" width="24" height="24" patternUnits="userSpaceOnUse">
@@ -549,6 +557,7 @@ export function UnitCutaway({
         >
           DANTHERM HCH 5 MK1 · MODSTRØMSVEKSLER
         </text>
+        {hw.afterheat && (
         <text
           x="720"
           y="24"
@@ -558,8 +567,9 @@ export function UnitCutaway({
           letterSpacing="0.06em"
           fill="var(--text-muted)"
         >
-          HAC 1 + 1-WIRE
+          {hw.hac1 ? "HAC 1" : "VARMEFLADE"}{hw.waterSensors ? " + 1-WIRE" : ""}
         </text>
+        )}
         <text
           x="856"
           y="24"
@@ -599,13 +609,14 @@ export function UnitCutaway({
         <rect
           x="574"
           y="103"
-          width="98"
+          width={hw.afterheat ? 98 : 232}
           height="46"
           fill="var(--unit-chamber-fill)"
           stroke="var(--unit-shell-stroke)"
           strokeWidth="1.4"
         />
         {/* T2AH Supply into house */}
+        {hw.afterheat && (
         <rect
           x="766"
           y="103"
@@ -615,6 +626,8 @@ export function UnitCutaway({
           stroke="var(--unit-shell-stroke)"
           strokeWidth="1.4"
         />
+        )}
+
         {/* T3 Extract from house */}
         <rect
           x="574"
@@ -727,7 +740,7 @@ export function UnitCutaway({
 
         {/* Soft glowing base duct streams + animated dashes */}
         <path
-          d={supplyStreamPath}
+          d={supplyPath}
           fill="none"
           stroke="url(#dtSupplyStreamGrad)"
           strokeWidth="10"
@@ -735,7 +748,7 @@ export function UnitCutaway({
           strokeLinecap="round"
         />
         <path
-          d={supplyStreamPath}
+          d={supplyPath}
           fill="none"
           stroke="url(#dtSupplyStreamGrad)"
           strokeWidth="3.2"
@@ -744,6 +757,8 @@ export function UnitCutaway({
           style={streamStyle}
         />
 
+        {hw.afterheat && (
+        <>
         <path
           d="M 764 126 L 808 126"
           fill="none"
@@ -761,6 +776,8 @@ export function UnitCutaway({
           className={streamClass}
           style={streamStyle}
         />
+        </>
+        )}
 
         <path
           d={extractStreamPath}
@@ -797,7 +814,7 @@ export function UnitCutaway({
         {!paused && (
           <>
             <circle r="2.8" fill="var(--accent-cyan)" opacity="0.92">
-              <animateMotion dur={flowSpeed * 2.2 + "s"} repeatCount="indefinite" path={supplyStreamPath} />
+              <animateMotion dur={flowSpeed * 2.2 + "s"} repeatCount="indefinite" path={supplyPath} />
             </circle>
             <circle r="2.8" fill="var(--accent-purple)" opacity="0.88">
               <animateMotion dur={flowSpeed * 2.4 + "s"} repeatCount="indefinite" path={extractStreamPath} />
@@ -1208,6 +1225,8 @@ export function UnitCutaway({
           </g>
         </g>
 
+        {hw.afterheat && (
+        <>
         {/* 1-WIRE T2 Probe between HCH 5 and HAC 1 */}
         <line
           x1="623"
@@ -1232,7 +1251,11 @@ export function UnitCutaway({
           chartKey="beforeHeater"
           onOpenChart={onOpenChart}
         />
+        </>
+        )}
 
+        {hw.hac1 && (
+        <>
         {/* T-frost water-side sensor pill (cleanly routed outside water box & pipes) */}
         <path
           d="M 667 228 L 667 182 L 682 182 L 682 164"
@@ -1255,7 +1278,11 @@ export function UnitCutaway({
           chartKey="frost"
           onOpenChart={onOpenChart}
         />
+        </>
+        )}
 
+        {hw.afterheat && (
+        <>
         {/* ZONE 4: HAC 1 AFTERHEAT COIL + 0-10V ACTUATOR VALVE */}
         <g {...zoneProps("afterheat", "Eftervarmeflade HAC 1 og 0-10V ventil")}>
           {/* Motorized 0-10V valve actuator mounted on top */}
@@ -1362,7 +1389,7 @@ export function UnitCutaway({
             fontWeight="700"
             fill="var(--text-secondary)"
           >
-            HAC 1 FLADE
+            {hw.hac1 ? "HAC 1 FLADE" : "VARMEFLADE"}
           </text>
           {/* Copper-tube finned coil */}
           {[0, 1, 2, 3, 4, 5, 6].map(i => (
@@ -1395,7 +1422,11 @@ export function UnitCutaway({
             {afterheatW !== null ? `${Math.round(afterheatW)} W` : afterheatActive ? "Aktiv" : "Standby"}
           </text>
         </g>
+        </>
+        )}
 
+        {hw.waterSensors && (
+        <>
         {/* ZONE 5: 1-WIRE WATER LOOP (clean pipes between y=168 and y=198, ZERO text crossings) */}
         <g {...zoneProps("water", "1-Wire vandkreds fremløb, retur og afkøling")}>
           {/* Orange flow riser UP into coil */}
@@ -1612,6 +1643,8 @@ export function UnitCutaway({
             <MiniChartIcon x={778} y={279} color="var(--accent-teal)" />
           </g>
         </g>
+        </>
+        )}
 
         {/* ZONE 6: INDOOR / HOUSE */}
         <g {...zoneProps("indoor", "Indeklima og rum i boligen")}>
@@ -1776,7 +1809,7 @@ export function UnitCutaway({
 
       </svg>
       <div className="cutaway-footer" aria-label="Nøgletal i stor skrift">
-        <div className="cutaway-footer-grid">
+        <div className={`cutaway-footer-grid tiles-${footerTiles}`}>
           <FooterTile
             label="Genvinding"
             value={fmtInt(recoveryPct, "%")}
@@ -1795,6 +1828,7 @@ export function UnitCutaway({
             accent="var(--accent-purple)"
             onClick={() => onOpenChart("fans")}
           />
+          {hw.waterSensors && (
           <FooterTile
             label="Vand afkøling"
             value={waterDelta !== null ? `${fmt(waterDelta, 1)} K` : "—"}
@@ -1802,12 +1836,15 @@ export function UnitCutaway({
             accent="var(--accent-amber)"
             onClick={() => onOpenChart("waterDelta")}
           />
+          )}
+          {showAttic && (
           <FooterTile
             label="Loftrum"
             value={fmtTemp(atticTemp)}
             sub="1-Wire føler"
             accent="var(--accent-cyan)"
           />
+          )}
           <FooterTile
             label="Elforbrug"
             value={fmtInt(unitPowerW, "W")}
@@ -1817,7 +1854,7 @@ export function UnitCutaway({
           <div className={`cutaway-tile cutaway-bus${rs485Healthy ? "" : " warn"}`}>
             <span className="cutaway-tile-label">{rs485Healthy ? "RS485 · Aktiv" : "RS485 · Tjek bus"}</span>
             <span className="cutaway-bus-line" aria-hidden="true">
-              <b>HCH 5</b><i /><b>HAC 1</b><i /><b>Pi</b>
+              <b>HCH 5</b><i />{hw.hac1 && (<><b>HAC 1</b><i /></>)}<b>Pi</b>
             </span>
           </div>
         </div>
@@ -1967,7 +2004,8 @@ export function UnitCutaway({
         {/* Card 2: HAC 1 Afterheater, Water Loop & Telemetry */}
         <div className="mobile-subcard">
           <div className="mobile-subcard-head">
-            <span>2 · HAC 1 Eftervarme &amp; Vandkreds</span>
+            <span>{!hw.afterheat ? "2 · Indblæsning & Bolig" : hw.hac1 ? "2 · HAC 1 Eftervarme & Vandkreds" : "2 · Eftervarme & Vandkreds"}</span>
+            {hw.afterheat && (
             <span style={{ color: afterheatActive ? "var(--accent-amber)" : "var(--text-muted)" }}>
               {valve.controller === "starting"
                 ? "Shelly tager over"
@@ -1979,7 +2017,9 @@ export function UnitCutaway({
                     ? `Trin ${afterheatLevel ?? 0}/10 · ${afterheatW !== null ? fmtInt(afterheatW, "W") : "Aktiv"}`
                     : "Slukket"}
             </span>
+            )}
           </div>
+          {hw.afterheat && (
           <div
             className="mobile-hac-bar"
             role="button"
@@ -1996,7 +2036,7 @@ export function UnitCutaway({
             }}
           >
             <div>
-              <div className="mobile-pill-label">HAC 1 Varmeflade · 0–10 V</div>
+              <div className="mobile-pill-label">{hw.hac1 ? "HAC 1 Varmeflade · 0–10 V" : "Varmeflade · 0–10 V"}</div>
               <div className="mobile-pill-value" style={{ color: afterheatActive ? "var(--accent-amber)" : "var(--text-primary)" }}>
                 {valveDrives || afterheatValvePct !== null ? `${valveShownText} ventil` : "Klar"}
                 {afterheatW !== null ? ` · ${fmtInt(afterheatW, "W")}` : ""}
@@ -2006,15 +2046,20 @@ export function UnitCutaway({
               {afterheatActive ? "Varmer" : "Standby"}
             </span>
           </div>
+          )}
           <div className="mobile-pill-grid">
+            {hw.afterheat && (
             <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-cyan)" }} onClick={() => onOpenChart("beforeHeater")}>
               <span className="mobile-pill-label">T2 Før flade</span>
               <span className="mobile-pill-value">{fmtTemp(t2Temp)}</span>
             </button>
+            )}
             <button type="button" className="mobile-pill" style={{ borderColor: afterheatActive ? "var(--accent-amber)" : "var(--accent-teal)" }} onClick={() => onOpenChart("afterHeater")}>
               <span className="mobile-pill-label">Indblæsning</span>
               <span className="mobile-pill-value">{fmtTemp(supplyTemp)}</span>
             </button>
+            {hw.waterSensors && (
+            <>
             <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-amber)" }} onClick={() => onOpenChart("flowWater")}>
               <span className="mobile-pill-label">Vand Fremløb</span>
               <span className="mobile-pill-value">{fmtTemp(flowTemp)}</span>
@@ -2027,10 +2072,14 @@ export function UnitCutaway({
               <span className="mobile-pill-label">ΔT Afkøling</span>
               <span className="mobile-pill-value">{waterDelta !== null ? `${fmt(waterDelta, 1)} K` : "—"}</span>
             </button>
+            </>
+            )}
+            {hw.hac1 && (
             <button type="button" className="mobile-pill" style={{ borderColor: frostTemp !== null && frostTemp < 8 ? "var(--accent-red)" : "var(--accent-cyan)" }} onClick={() => onOpenChart("frost")}>
               <span className="mobile-pill-label">T-frost Vand</span>
               <span className="mobile-pill-value">{fmtTemp(frostTemp)}</span>
             </button>
+            )}
             <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-purple)" }} onClick={() => onOpenChart("extract")}>
               <span className="mobile-pill-label">T3 Udsugning</span>
               <span className="mobile-pill-value">{fmtTemp(extractTemp)}</span>
@@ -2041,7 +2090,7 @@ export function UnitCutaway({
             </button>
           </div>
           <div className="mobile-status-strip">
-            <span>Loftrum: <strong>{fmtTemp(atticTemp)}</strong></span>
+            {showAttic && <span>Loftrum: <strong>{fmtTemp(atticTemp)}</strong></span>}
             <span style={{ color: rs485Healthy ? "var(--accent-teal)" : "var(--accent-amber)" }}>
               {rs485Healthy ? "RS485 Aktiv" : "RS485 Tjek"}
             </span>

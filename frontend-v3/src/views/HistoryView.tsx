@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { fetchJson } from "../api";
 import { fmt, fmtInt, num, str, type Dict } from "../types";
+import { hardwareProfile } from "../hardware";
 
 type HistoryRange = "6h" | "24h" | "7d" | "30d";
 type Sample = Record<string, number | null>;
@@ -683,6 +684,7 @@ function SyncChartPanel({
 }
 
 export function HistoryView({ controller }: { controller: Dict }) {
+  const hw = hardwareProfile(controller);
   const [range, setRange] = useState<HistoryRange>("24h");
   const [samples, setSamples] = useState<Sample[]>([]);
   const [fullState, setFullState] = useState<Dict>({});
@@ -912,7 +914,9 @@ export function HistoryView({ controller }: { controller: Dict }) {
             Historik & Tidslinje
           </h2>
           <p style={{ margin: "3px 0 0", fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-            Synkroniserede målinger for temperatur, luftkvalitet, eftervarme og blæserdrift
+            {hw.afterheat
+              ? "Synkroniserede målinger for temperatur, luftkvalitet, eftervarme og blæserdrift"
+              : "Synkroniserede målinger for temperatur, luftkvalitet og blæserdrift"}
             {samples.length > 0 && ` · ${fmtInt(samples.length)} målepunkter`}
             {recordingState && ` · logning: ${recordingState === "active" ? "aktiv" : recordingState}`}
           </p>
@@ -965,8 +969,9 @@ export function HistoryView({ controller }: { controller: Dict }) {
         </div>
       )}
 
-      {/* 4 Synchronized Chart Panels */}
+      {/* 4 Synchronized Chart Panels (3 uden eftervarme) */}
       <div
+        className="history-chart-grid"
         style={{
           display: "grid",
           gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 520px), 1fr))",
@@ -976,7 +981,7 @@ export function HistoryView({ controller }: { controller: Dict }) {
         <SyncChartPanel
           id="temps"
           title="Temperaturer (°C)"
-          subtitle="Indblæsning, eftervarmemål, udsugning, udeluft og afkast"
+          subtitle={hw.afterheat ? "Indblæsning, eftervarmemål, udsugning, udeluft og afkast" : "Indblæsning, udsugning, udeluft og afkast"}
           icon={<Thermometer size={17} style={{ color: "var(--accent-blue)" }} />}
           samples={samples}
           range={range}
@@ -992,14 +997,18 @@ export function HistoryView({ controller }: { controller: Dict }) {
               unit: "°C",
               color: "var(--accent-blue)",
             },
-            {
-              key: "afterheat_target",
-              fallbackKey: "afterheat_setpoint",
-              label: "Mål",
-              unit: "°C",
-              color: "var(--accent-amber)",
-              dashed: true,
-            },
+            ...(hw.afterheat
+              ? [
+                  {
+                    key: "afterheat_target",
+                    fallbackKey: "afterheat_setpoint",
+                    label: "Mål",
+                    unit: "°C",
+                    color: "var(--accent-amber)",
+                    dashed: true,
+                  },
+                ]
+              : []),
             {
               key: "extract_temp",
               label: "Udsugning",
@@ -1056,10 +1065,17 @@ export function HistoryView({ controller }: { controller: Dict }) {
           ]}
         />
 
+        {(hw.valve || hw.waterSensors) && (
         <SyncChartPanel
           id="water"
-          title="Eftervarme & Vandkreds"
-          subtitle="Ventilåbning (0–100 % med én decimal) samt fremløbs- og returtemperatur"
+          title={hw.waterSensors ? "Eftervarme & Vandkreds" : "Eftervarme"}
+          subtitle={
+            hw.valve && hw.waterSensors
+              ? "Ventilåbning (0–100 % med én decimal) samt fremløbs- og returtemperatur"
+              : hw.valve
+                ? "Ventilåbning (0–100 % med én decimal)"
+                : "Fremløbs- og returtemperatur"
+          }
           icon={<Flame size={17} style={{ color: "var(--accent-amber)" }} />}
           samples={samples}
           range={range}
@@ -1070,22 +1086,22 @@ export function HistoryView({ controller }: { controller: Dict }) {
           activeChart={activeChart}
           onHover={handleHover}
           series={[
-            {
+            ...(hw.valve ? [{
               key: "afterheat_valve_percent",
               label: "Ventilåbning",
               unit: "%",
               color: "var(--accent-amber)",
               decimals: 1,
               fill: true,
-              axis: "right",
-            },
-            {
+              axis: "right" as const,
+            }] : []),
+            ...(hw.waterSensors ? [{
               key: "flow_temperature",
               label: "Fremløb",
               unit: "°C",
               color: "var(--accent-red)",
               decimals: 1,
-              axis: "left",
+              axis: "left" as const,
             },
             {
               key: "return_temperature",
@@ -1093,10 +1109,11 @@ export function HistoryView({ controller }: { controller: Dict }) {
               unit: "°C",
               color: "var(--accent-cyan)",
               decimals: 1,
-              axis: "left",
-            },
+              axis: "left" as const,
+            }] : []),
           ]}
         />
+        )}
 
         <SyncChartPanel
           id="fans"

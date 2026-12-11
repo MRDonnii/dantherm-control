@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { fetchJson, postJson } from "../api";
 import { fmt, fmtInt, fmtTemp, num, str, type AuthState, type Dict } from "../types";
+import { hardwareProfile } from "../hardware";
 import { AccessHaPanel } from "../components/AccessHaPanel";
 import { UpdatesPanel } from "../components/UpdatesPanel";
 
@@ -327,6 +328,7 @@ export function SystemView({
   const haAge = num(controller.ha_link_age_seconds ?? unit.ha_link_age_seconds);
   const haBadge = HA_LINK_LABELS[haState] ?? { label: haState === "unknown" ? "Ukendt" : haState, color: "var(--text-secondary)", bg: "var(--bg-elevated)" };
 
+  const hw = hardwareProfile(controller);
   const onewireSensors = (Array.isArray(controller.onewire_sensors) ? controller.onewire_sensors : []) as OneWireSensor[];
   const piTemp = num(unit.pi_cpu_temperature ?? controller.pi_cpu_temperature ?? unit.system_cpu_temperature);
   const piMem = num(unit.pi_memory_used_percent ?? controller.pi_memory_used_percent ?? unit.system_memory_used_percent);
@@ -546,7 +548,11 @@ export function SystemView({
                 </div>
                 <div>
                   <h2>7-dages Sundhedsrapport</h2>
-                  <p>Temperaturpræcision, reguleringsskift og driftshændelser den seneste uge</p>
+                  <p>
+                    {hw.afterheat
+                      ? "Temperaturpræcision, reguleringsskift og driftshændelser den seneste uge"
+                      : "Blæserskift og driftshændelser den seneste uge"}
+                  </p>
                 </div>
               </div>
               <button
@@ -586,6 +592,8 @@ export function SystemView({
                 )}
 
                 <div className="kv-list">
+                  {hw.afterheat && (
+                  <>
                   <div className="kv-row">
                     <span>Spredning (standardafvigelse)</span>
                     <strong>{fmt(totalReport?.error_sd, 2, "K")}</strong>
@@ -598,6 +606,8 @@ export function SystemView({
                     <span>Eftervarme skift pr. time</span>
                     <strong>{fmt(totalReport?.level_changes_per_hour, 1)}</strong>
                   </div>
+                  </>
+                  )}
                   <div className="kv-row">
                     <span>Blæser skift i alt</span>
                     <strong>{fmtInt(totalReport?.fan_changes)}</strong>
@@ -754,7 +764,7 @@ export function SystemView({
                   {onewireSensors.map(sensor => {
                     const roleText = sensor.role ? (ONEWIRE_ROLE_LABELS[sensor.role] ?? sensor.role) : "Føler";
                     const displayName = sensor.name?.trim() || roleText;
-                    const suggested = sensor.id === str(controller.onewire_after_coil_suggestion);
+                    const suggested = hw.afterheat && sensor.id === str(controller.onewire_after_coil_suggestion);
                     return (
                       <div
                         key={sensor.id}

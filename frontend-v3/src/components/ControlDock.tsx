@@ -25,6 +25,7 @@ import {
 import { ValveTakeoverNotice } from "./ValveStatus";
 import { ValveGauge } from "./ValveGauge";
 import { ModelProgressLine } from "./ModelProgressLine";
+import { hardwareProfile } from "../hardware";
 
 interface ControlDockProps {
   unit: Dict;
@@ -69,6 +70,7 @@ export function ControlDock({ unit, controller, csrf, onUpdated, onOpenAfterheat
   );
 
   // Afterheat thermostat
+  const hw = hardwareProfile(controller);
   const frostLockActive = controller.frost_lock_active === true;
   const frostFloor = Math.ceil(num(controller.frost_lock_min_setpoint_c) ?? 18);
   const minSetpoint = frostLockActive ? Math.max(10, Math.min(35, frostFloor)) : 10;
@@ -83,7 +85,7 @@ export function ControlDock({ unit, controller, csrf, onUpdated, onOpenAfterheat
   const afterheatLevel = num(controller.afterheat_level);
   const valve = valveInfo(controller);
   // Ventilbjælken under termostaten: når Shelly'en styrer/tager over, eller når HAC1's åbning kendes.
-  const showValveBar = valve.controller !== "hac1" || valve.pct !== null;
+  const showValveBar = hw.valve && (valve.controller !== "hac1" || valve.pct !== null);
   const afterheatPowerW = num(controller.afterheat_power_w);
   const afterheatAlgoLabel = str(controller.afterheat_algorithm_label);
   const afterheatActive =
@@ -141,7 +143,7 @@ export function ControlDock({ unit, controller, csrf, onUpdated, onOpenAfterheat
       <div className="s-card-head" style={{ marginBottom: 0 }}>
         <div>
           <h2>Styring &amp; Hurtig-tilstande</h2>
-          <p>Direkte kontrol af ventilation, eftervarme og sær-tilstande</p>
+          <p>{hw.afterheat ? "Direkte kontrol af ventilation, eftervarme og sær-tilstande" : "Direkte kontrol af ventilation og sær-tilstande"}</p>
         </div>
         {busy && (
           <span className="chip" style={{ fontSize: "0.73rem" }}>
@@ -232,6 +234,7 @@ export function ControlDock({ unit, controller, csrf, onUpdated, onOpenAfterheat
       </div>
 
       {/* Eftervarme-termostat */}
+      {hw.afterheat && (
       <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
         <div
           style={{
@@ -256,11 +259,11 @@ export function ControlDock({ unit, controller, csrf, onUpdated, onOpenAfterheat
           >
             {showValveBar
               ? valveDriverShort(valve)
-              : afterheatLevel !== null ? `HAC 1 trin ${fmtInt(afterheatLevel)}/10` : "HAC 1"}
+              : !hw.hac1 ? "" : afterheatLevel !== null ? `HAC 1 trin ${fmtInt(afterheatLevel)}/10` : "HAC 1"}
             {afterheatPowerW !== null ? ` · ${fmtInt(afterheatPowerW, "W")}` : ""}
           </span>
         </div>
-        {valve.takeover && <ValveTakeoverNotice info={valve} compact />}
+        {hw.valve && valve.takeover && <ValveTakeoverNotice info={valve} compact />}
 
         <div className="thermo-row">
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
@@ -323,6 +326,7 @@ export function ControlDock({ unit, controller, csrf, onUpdated, onOpenAfterheat
 
         {showValveBar && <ValveGauge info={valve} dock note={valveDockNote(valve, controller)} />}
       </div>
+      )}
 
       {/* Hurtig-tilstande */}
       <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>

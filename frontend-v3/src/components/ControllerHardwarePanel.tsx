@@ -26,6 +26,7 @@ import {
 } from "./ControllerFormHelpers";
 import { StepsView } from "./FanCommissioningGuide";
 import { sameSteps, sixFromCommissioning, storedSix } from "../fanCommissioning";
+import { hardwareProfile } from "../hardware";
 
 const HARDWARE_NUMERIC_KEYS = new Set<string>([
   "afterheat_pi_band",
@@ -113,6 +114,7 @@ export function ControllerHardwarePanel({
   const valve = valveInfo(controller, { afterheat_valve_pulse_period_s: numVal("afterheat_valve_pulse_period_s", 120) });
   const valveDrives = valve.controller !== "hac1";
   const crack = crackTestInfo(controller);
+  const hw = hardwareProfile(controller);
   const [crackBusy, setCrackBusy] = useState(false);
   const [crackError, setCrackError] = useState("");
   const sendCrackTest = async (action: "start" | "stop") => {
@@ -169,6 +171,9 @@ export function ControllerHardwarePanel({
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       <ControllerSaveStatus visible={saveOk && !hasUnsaved} />
 
+      {/* 1–2: kun når anlægget har eftervarme */}
+      {hw.afterheat && (
+      <>
       {/* 1. Eftervarmens regulator */}
       <SectionCard
         title="Eftervarmens regulator"
@@ -631,6 +636,8 @@ export function ControllerHardwarePanel({
           </div>
         </div>
       </SectionCard>
+      </>
+      )}
 
       {/* 3. Blæsertrin & Luftbalance */}
       <SectionCard
@@ -797,6 +804,7 @@ export function ControllerHardwarePanel({
               />
             </label>
 
+            {hw.afterheat && (
             <label className="switch-row">
               <div>
                 <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Ingen eftervarme under frikøling</div>
@@ -810,6 +818,7 @@ export function ControllerHardwarePanel({
                 onChange={e => setField("cooling_afterheat_hold_enabled", e.target.checked)}
               />
             </label>
+            )}
           </div>
 
           <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
@@ -922,7 +931,9 @@ export function ControllerHardwarePanel({
               <small>
                 {t2Suggested !== null
                   ? `Foreslået korrektion: ${fmt(t2Suggested, 2, "K")} ud fra sammenligning med T2AH uden varme.`
-                  : "Justerer T2 før eftervarmefladen i genvindingsberegningen."}
+                  : hw.afterheat
+                    ? "Justerer T2 før eftervarmefladen i genvindingsberegningen."
+                    : "Justerer T2 (luften efter veksleren) i genvindingsberegningen."}
               </small>
             </div>
           </div>

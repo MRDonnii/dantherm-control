@@ -67,7 +67,7 @@ To let weather humidity inform ventilation, also enable humidity smart control a
 
 ## Hardware
 
-- Dantherm HCH5 MK1 with HAC1, or an **HCH5 MKII** (beta, see [HCH5 MKII](#hch5-mkii-beta));
+- Dantherm HCH5 MK1 with or without a HAC1 afterheat controller (see [Units without a HAC1](#units-without-a-hac1)), or an **HCH5 MKII** (beta, see [HCH5 MKII](#hch5-mkii-beta));
 - Raspberry Pi 2B or newer with Raspberry Pi OS Bookworm, Debian 12 or Ubuntu 22.04/24.04;
 - a Linux-supported USB-RS485 adapter (preferably galvanically isolated), bus settings `19200 8E1`;
 - optional DS18B20 1-Wire sensors on the Pi's GPIO4 (T2, afterheat water, loft);
@@ -77,6 +77,16 @@ To let weather humidity inform ventilation, also enable humidity smart control a
 Turn off the ventilation unit and the adapter before changing RS485 wiring. Connect A to A and B to B, do not add termination blindly and never use an M-Bus adapter. The Danish page [Tilslutning af RS485](docs/rs485-tilslutning.da.md) has the full wiring and mounting guide. On an HCH5 MK1 the bus is the green 6-pole terminal on the outside of the cabinet (`12V 0V ⏚ D+ D- T`): A goes into `D+`, B into `D-`, see the [wiring illustration](docs/rs485-terminal.svg).
 
 For **active control**, disconnect the original HCP4 from the RS485 control path so the Pi can become master. If an HCP4 is connected and writes to the bus, the Pi yields immediately and blocks its own writes.
+
+## Units without a HAC1
+
+Not every HCH5 has the HAC1 afterheat controller (Modbus slave `0x40`). Without it there is no afterheat coil, no T2AH or coil frost sensor and no valve level, and usually no 1-Wire water sensors or Shelly valve. HCH5 Control finds this out by itself (1.14.0-beta.29):
+
+- **Auto (default):** a HAC1 that has answered once on this installation is remembered as installed. If it later stops answering it is shown as a **fault** (alarm `hac1_lost`), never hidden. If it has never answered during 10 minutes of a healthy bus, the installation is treated as having no afterheat. That decision is saved, so a restart does not search again, and slave `0x40` is then only probed once every 10 minutes (one try, kept out of the bus statistics), so a HAC1 fitted later is found by itself.
+- **Override:** under **Indstillinger → Anlæggets udstyr** an installer can choose *Find selv* (auto), *Ja* or *Nej* (setting `afterheat_installed`: `auto`/`yes`/`no`). With *Nej* slave `0x40` is never polled.
+- **Without afterheat** the gateway does not poll or write the HAC1 (no T1..T5 block, no setpoint, no T2 feed), and the controller runs no afterheat control, model, Shelly valve or frost lock and raises no afterheat or coil-frost alarms. Fans, bypass, filter, Smart Auto, free cooling and the unit's own frost reduction work as before; room temperature falls back to the comfort rooms, Home Assistant or T3, never the HAC1.
+- **The WebUI** hides the afterheat thermostat, valve gauge, model line, the HAC1 part of the plant view, afterheat history, the *Eftervarmens styring* tab and the afterheat settings. 1-Wire water sensors and the Shelly valve are only hidden when they were never set up.
+- The profile is in the state as `hw_afterheat`, `hw_hac1`, `hw_water_sensors`, `hw_afterheat_valve`, each with a Danish `*_text`, and `hw_profile_text` (see [docs/CONTROLLER_API.md](docs/CONTROLLER_API.md#hardware-profile)).
 
 ## HCH5 MKII (beta)
 

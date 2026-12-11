@@ -26,6 +26,7 @@ import {
   valveShortText,
 } from "../types";
 import { ValveDetails, ValveTakeoverNotice } from "./ValveStatus";
+import { hardwareProfile } from "../hardware";
 
 interface InspectorDrawerProps {
   zone: InspectorZone;
@@ -167,7 +168,7 @@ function zoneMeta(
           : { text: "Eftervarme i dvale", bg: "var(--accent-teal-soft)", color: "var(--accent-teal)" };
 
     return {
-      title: "Eftervarmeflade (HAC 1)",
+      title: hardwareProfile(controller).hac1 ? "Eftervarmeflade (HAC 1)" : "Eftervarmeflade",
       subtitle: "Vandbåren varmeflade efter veksleren",
       explanation:
         (valveInfo(controller).controller !== "hac1"
@@ -241,7 +242,10 @@ export function InspectorDrawer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [zone, onClose]);
 
+  const hw = hardwareProfile(controller);
   if (zone === null) return null;
+  // Dele, som anlægget ikke har, har ingen inspektør.
+  if ((zone === "afterheat" && !hw.afterheat) || (zone === "water" && !hw.waterSensors)) return null;
 
   const meta = zoneMeta(zone, unit, controller);
   const rooms = zone === "indoor" ? extractRooms(controller) : [];
@@ -445,7 +449,11 @@ export function InspectorDrawer({
                       : "Lukket (varmeveksling)"
                   }
                 />
-                <ZoneRow label="Udeluft (T1) → Før flade (T2)" value={`${fmtTemp(outdoorTemp)} → ${fmtTemp(t2Temp)}`} />
+                {hw.afterheat ? (
+                  <ZoneRow label="Udeluft (T1) → Før flade (T2)" value={`${fmtTemp(outdoorTemp)} → ${fmtTemp(t2Temp)}`} />
+                ) : (
+                  <ZoneRow label="Udeluft (T1) → Indblæsning (T2)" value={`${fmtTemp(outdoorTemp)} → ${fmtTemp(t2Temp ?? supplyTemp)}`} />
+                )}
                 <ZoneRow label="Udsugning (T3) → Afkast (T4)" value={`${fmtTemp(extractTemp)} → ${fmtTemp(exhaustTemp)}`} />
                 <ZoneRow
                   label="Froststatus i veksler"
@@ -517,7 +525,7 @@ export function InspectorDrawer({
                       : "—"
                   }
                 />
-                {valveInfo(controller).takeover && (
+                {hw.valve && valveInfo(controller).takeover && (
                   <div style={{ margin: "4px 0 8px" }}>
                     <ValveTakeoverNotice info={valveInfo(controller)} compact />
                   </div>
@@ -550,7 +558,7 @@ export function InspectorDrawer({
                     "Standard",
                   )}
                 />
-                {(valveInfo(controller).shelly || valveInfo(controller).shellyConfigured) && (
+                {hw.valve && (valveInfo(controller).shelly || valveInfo(controller).shellyConfigured) && (
                   <div style={{ marginTop: 10 }}>
                     <ValveDetails info={valveInfo(controller)} controller={controller} compact />
                   </div>
@@ -566,13 +574,15 @@ export function InspectorDrawer({
                   label="Afkøling over flade (ΔT)"
                   value={deltaWater !== null ? `${fmt(deltaWater, 1)} K` : "—"}
                 />
-                <ZoneRow
-                  label="Frostføler ved flade"
-                  value={fmtTemp(
-                    num(controller.actual_afterheat_frost_temperature) ??
-                      num(unit.heating_coil_frost_temperature),
-                  )}
-                />
+                {hw.hac1 && (
+                  <ZoneRow
+                    label="Frostføler ved flade"
+                    value={fmtTemp(
+                      num(controller.actual_afterheat_frost_temperature) ??
+                        num(unit.heating_coil_frost_temperature),
+                    )}
+                  />
+                )}
                 <ZoneRow
                   label="Loftrumstemperatur"
                   value={fmtTemp(controller.attic_temperature)}

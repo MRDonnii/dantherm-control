@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { postJson } from "../api";
 import { fmt, formatRemaining, num, str, type Dict } from "../types";
+import { hardwareProfile } from "../hardware";
 
 type PeriodMode = "set" | "min";
 
@@ -195,6 +196,7 @@ export function ScheduleView({
   csrf?: string | null;
   onUpdated: (next?: Dict) => void;
 }) {
+  const hw = hardwareProfile(controller);
   const maxLevel = useMemo(() => {
     if (controller.fan_step_count === 4 || controller.max_level === 4) return 4;
     if (controller.fan_step_count === 6 || controller.max_level === 6) return 6;
@@ -1002,7 +1004,9 @@ export function ScheduleView({
               Ferietilstand
             </h2>
             <p>
-              Kører anlægget stabilt på et lavere trin og kan automatisk sænke eftervarmens måltemperatur, når huset står tomt
+              {hw.afterheat
+                ? "Kører anlægget stabilt på et lavere trin og kan automatisk sænke eftervarmens måltemperatur, når huset står tomt"
+                : "Kører anlægget stabilt på et lavere trin, når huset står tomt"}
             </p>
           </div>
 
@@ -1095,6 +1099,8 @@ export function ScheduleView({
             <small>Tom = kører indtil du slår ferie fra</small>
           </div>
 
+          {hw.afterheat && (
+          <>
           <label className="switch-row">
             <div>
               <strong style={{ display: "block", fontSize: "0.86rem" }}>Sænk indblæsningstemperatur</strong>
@@ -1130,6 +1136,8 @@ export function ScheduleView({
               Sænker indblæsningen med {fmt(vacation.vacation_afterheat_drop_k, 1, "°C")} mens ferie er aktiv
             </small>
           </div>
+          </>
+          )}
         </div>
 
         {/* Quick vacation duration presets */}

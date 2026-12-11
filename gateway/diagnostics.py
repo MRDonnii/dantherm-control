@@ -72,6 +72,8 @@ ALARM_DELAYS = {
     # The sensor has already been constant for hours.
     "sensor_frozen": 0,
     "afterheat_status_stale": 120,
+    # A HAC 1 that answered before stays silent (hardware_profile waits 3 min already).
+    "hac1_lost": 120,
     "pi_disk_full": 300,
     "pi_undervoltage": 60,
     "history_paused": 1800,
@@ -104,6 +106,7 @@ ALARM_TEXT = {
     "level_not_followed": "Anlægget følger ikke det beordrede trin: ventilatorerne kører ikke som bestilt",
     "sensor_frozen": "En måler står stille på samme værdi i flere timer",
     "afterheat_status_stale": "Eftervarmens status opdateres ikke: styringen kan have en fejl",
+    "hac1_lost": "Eftervarmens styreboks (HAC 1) svarer ikke længere: tjek kablet og strømmen til HAC 1",
     "pi_disk_full": "Pi'ens disk er næsten fuld (90 % eller mere)",
     "pi_undervoltage": "Pi'en melder for lav spænding: tjek strømforsyningen",
     "history_paused": "Optagelsen af historik er sat på pause: tjek disken",
@@ -134,6 +137,7 @@ ALARM_SEVERITY = {
     "level_not_followed": "warning",
     "sensor_frozen": "info",
     "afterheat_status_stale": "info",
+    "hac1_lost": "warning",
     "pi_disk_full": "warning",
     "pi_undervoltage": "warning",
     "history_paused": "warning",
@@ -147,6 +151,9 @@ CLEAR_HOLD_MIN = 300.0
 CLEAR_HOLD_OWN = frozenset({"level_flapping", "watchdog_restarts", "afterheat_pilot_fallback",
                             "afterheat_rate_high", "sensor_frozen", "recovery_trend"})
 CLEAR_HOLD_LONG = {"recovery_trend": 3600.0}
+# Alarms that only concern the afterheat (coil, water, valve, HAC 1): never raised without one.
+AFTERHEAT_ONLY_ALARMS = ("afterheat_no_lift", "coil_frost", "afterheat_water_cold", "afterheat_pilot_fallback",
+                         "afterheat_rate_high", "afterheat_status_stale", "hac1_lost")
 FROST_WATCH_T4 = 3.0
 FROST_RISK_T4 = 0.5
 # Clean-filter reference: power per fan gear pair, learned this many hours
@@ -894,8 +901,13 @@ class Diagnostics:
                 and _num(s.get("balance_running_excess_percent")) < -OVERPRESSURE_PERCENT,
             "level_flapping": level_flapping,
             "watchdog_restarts": restarts >= WATCHDOG_RESTART_LIMIT,
+            "hac1_lost": s.get("hw_hac1") == "fault",
             **extra["conditions"],
         }
+        if s.get("hw_afterheat") == "no":
+            # No afterheat on this installation (hardware_profile): nothing of it can be wrong.
+            for code in AFTERHEAT_ONLY_ALARMS:
+                conditions[code] = False
         self.detail = extra["detail"]
         for code, holds in conditions.items():
             if holds:

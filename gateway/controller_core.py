@@ -41,6 +41,8 @@ from afterheat_valve import CRACK_TEST_ACTIONS as VALVE_CRACK_TEST_ACTIONS, CRAC
 from afterheat_valve import ValveSettings, ValveSupervisor, hac1_percent, shelly_percent
 from afterheat_water import WaterSide
 from afterheat_air_source import AIR_SOURCE_DEFAULT, AIR_SOURCES
+from hardware_profile import AFTERHEAT_INSTALLED_CHOICES, AFTERHEAT_INSTALLED_DEFAULT
+from hardware_profile import clean_choice as clean_installed_choice
 from shelly_valve import HOST_ERROR as SHELLY_HOST_ERROR, MAC_ERROR as SHELLY_MAC_ERROR
 from shelly_valve import ValveLink, clean_host as clean_shelly_host, clean_mac as clean_shelly_mac
 from afterheat_control import ALGORITHM_DEFAULT as AFTERHEAT_ALGORITHM_DEFAULT, ALGORITHMS as AFTERHEAT_ALGORITHMS
@@ -489,6 +491,12 @@ class ControllerState:
         # The air after the coil the Pi steers by (afterheat_air_source): HAC1's T2AH ("hac1") or
         # the own 1-Wire sensor with the role "after_coil" ("onewire", T2AH stays the cross-check).
         "afterheat_air_source": AIR_SOURCE_DEFAULT,
+        # Is there an afterheat (HAC 1) at all (hardware_profile): "auto" finds out by itself.
+        "afterheat_installed": AFTERHEAT_INSTALLED_DEFAULT,
+        # Set by the runtime only (never through the API): the HAC 1 answered once on this
+        # installation / auto found that it is not there. See hardware_profile.
+        "hac1_ever_seen": False,
+        "hac1_absent_confirmed": False,
         # Fireplace mode held by a stove sensor or an external switch.
         "fireplace_auto_enabled": False,
         "fireplace_auto_source": "",
@@ -910,6 +918,9 @@ class ControllerState:
             self.data["afterheat_algorithm"] = AFTERHEAT_ALGORITHM_DEFAULT
         if self.data.get("afterheat_air_source") not in AIR_SOURCES:
             self.data["afterheat_air_source"] = AIR_SOURCE_DEFAULT
+        self.data["afterheat_installed"] = clean_installed_choice(self.data.get("afterheat_installed"))
+        self.data["hac1_ever_seen"] = self.data.get("hac1_ever_seen") is True
+        self.data["hac1_absent_confirmed"] = self.data.get("hac1_absent_confirmed") is True
         self.data["balance_learned"] = self._clean_learned(self.data.get("balance_learned"))
         for key, low, high in self.ADVANCED_FLOATS:
             try:
@@ -1721,7 +1732,7 @@ class ControllerState:
         "afterheat_valve_min_percent", "afterheat_valve_max_percent", "afterheat_shelly_relay_min_w",
         "afterheat_shelly_ble", "afterheat_shelly_ble_mac",
         "afterheat_valve_pulse_enabled", "afterheat_valve_pulse_low_percent", "afterheat_valve_pulse_high_percent",
-        "afterheat_valve_pulse_period_s", "afterheat_air_source",
+        "afterheat_valve_pulse_period_s", "afterheat_air_source", "afterheat_installed",
         "afterheat_valve_motor_s_per_percent", "afterheat_valve_crack_percent", "afterheat_valve_crack_test",
         "afterheat_model_relearn",
         "afterheat_room_integral_minutes", "afterheat_room_max_step", "afterheat_room_weighted",
@@ -1791,6 +1802,7 @@ class ControllerState:
         "afterheat_valve_crack_test": "Shelly: find ventilens åbningspunkt",
         "afterheat_model_relearn": "Eftervarme: lær forfra",
         "afterheat_air_source": "Luft efter flade måles med",
+        "afterheat_installed": "Eftervarme monteret",
     }
     # The valve settings: saving any of them also lifts a "Slået fra til næste gem" (afterheat_valve).
     VALVE_KEYS = frozenset(VALVE_SETTING_DEFAULTS)
@@ -1903,6 +1915,10 @@ class ControllerState:
             if patch["afterheat_control_mode"] not in AFTERHEAT_CONTROL_MODES:
                 raise ControllerError("afterheat_control_mode skal være native eller pi")
             self.data["afterheat_control_mode"] = patch["afterheat_control_mode"]
+        if "afterheat_installed" in patch:
+            if patch["afterheat_installed"] not in AFTERHEAT_INSTALLED_CHOICES:
+                raise ControllerError("Eftervarme monteret: vælg Find selv, Ja eller Nej")
+            self.data["afterheat_installed"] = patch["afterheat_installed"]
         if "afterheat_air_source" in patch:
             if patch["afterheat_air_source"] not in AIR_SOURCES:
                 raise ControllerError("Luft efter flade måles med: vælg HAC1 eller Egen føler (1-wire)")
@@ -2261,6 +2277,11 @@ class ControllerEngine:
         self.afterheat_valve = ValveSupervisor(
             state_path=Path(config_path).with_name("afterheat_valve_state.json") if config_path else None)
         self.water_side = WaterSide()  # the coil's water side (1.14.0-beta.20)
+        # False when the installation has no afterheat at all (hardware_profile, set by the runtime):
+        # no frost lock, no afterheat command to HAC1 and the Shelly valve stays off.
+        self.afterheat_hardware = True
+        # False when there is no HAC 1 (an afterheat may still be driven by the Shelly valve).
+        self.hac1_hardware = True
         # The fan level held for the opening-point measurement (see CRACK_FAN_HOLD_MAX_S): {"level", "since"}.
         self.crack_hold: dict[str, float] | None = None
         self.last_valve: dict[str, object] = {}
@@ -3664,7 +3685,8 @@ class ControllerEngine:
             self._update_winter(now)
             self._interval_now = interval_now
             try:
-                frost_lock = self._update_frost_lock(now)
+                # Without an afterheat there is no coil to protect: no frost lock.
+                frost_lock = self._update_frost_lock(now) if self.afterheat_hardware else False
             finally:
                 self._interval_now = None
             if frost_lock and d.get("cool_boost_until"):
@@ -3713,14 +3735,16 @@ class ControllerEngine:
             # still air, so the afterheat is switched off and restored afterwards.
             # The frost lock keeps it on whatever was chosen.
             fans_stopped = bool(flags.get("standby_active") or flags.get("bonfire_active"))
-            afterheat_on = frost_lock or (bool(d["afterheat_enabled"]) and not fans_stopped)
+            afterheat_on = self.afterheat_hardware and (
+                frost_lock or (bool(d["afterheat_enabled"]) and not fans_stopped))
             override = self._afterheat_override() if afterheat_on else None
             frost_floor = self.config.frost_lock_floor()
             # Optional: free cooling holds the afterheat down like Køl, so the bypass air is not heated again.
             free_cool_hold = bool(flags.get("cooling_active") and d.get("cooling_afterheat_hold_enabled"))
             cooling_down = bool(flags.get("cool_boost_active") or flags.get("night_cool_active") or free_cool_hold)
             locked = (
-                "eftervarmen er slukket" if not afterheat_on
+                "der er ingen eftervarme" if not self.afterheat_hardware
+                else "eftervarmen er slukket" if not afterheat_on
                 else "Køl" if flags.get("cool_boost_active")
                 else "natkøling" if flags.get("night_cool_active")
                 else "frikøling" if free_cool_hold
@@ -3960,6 +3984,9 @@ class ControllerEngine:
         return shelly if shelly is not None else hac1_percent(hac1_level, hac1_age)
 
     def _apply_afterheat(self, snapshot: dict[str, object]) -> None:
+        if not (self.afterheat_hardware and self.hac1_hardware):
+            # No HAC 1 on the bus (hardware_profile): slave 0x40 is never written.
+            return
         command = snapshot.get("afterheat_command")
         frost_lock = snapshot.get("afterheat_frost_lock") is True
         # Whole degrees normally; an override may carry 1/256 °C steps (HAC1 186 = sp*256).
@@ -3977,7 +4004,7 @@ class ControllerEngine:
     def apply(self) -> dict[str, object]:
         """Apply only changed desired values; arbitration is enforced below this layer."""
         snapshot = self.resolve()
-        self.want_valve()
+        self.want_valve(None if self.afterheat_hardware else "Ingen eftervarme på anlægget")
         frost_error: Exception | None = None
         if snapshot.get("afterheat_frost_lock") is True:
             # Frost: the afterheat goes first, so a failing write below can never skip it.

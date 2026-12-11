@@ -4,13 +4,7 @@ import { type Dict } from "../types";
 import { AfterheatControlPanel } from "../components/AfterheatControlPanel";
 import { ControllerHardwarePanel } from "../components/ControllerHardwarePanel";
 import { DiagnosticsAlarmsPanel } from "../components/DiagnosticsAlarmsPanel";
-
-type TechniqueTab = "afterheat" | "hardware" | "diagnostics";
-
-function normalizeTechniqueTab(tab?: string): TechniqueTab {
-  if (tab === "hardware" || tab === "diagnostics") return tab;
-  return "afterheat";
-}
+import { hardwareProfile, normalizeTechniqueTab, techniqueTabs, type TechniqueTab } from "../hardware";
 
 const TABS: { id: TechniqueTab; label: string; icon: typeof Flame }[] = [
   { id: "afterheat", label: "Eftervarmens styring", icon: Flame },
@@ -33,11 +27,16 @@ export function TechniqueView({
   tab?: string;
   onSelectTab?: (nextTab: string) => void;
 }) {
-  const [activeTab, setActiveTab] = useState<TechniqueTab>(() => normalizeTechniqueTab(tab));
+  const hw = hardwareProfile(controller);
+  const [activeTab, setActiveTab] = useState<TechniqueTab>(() => normalizeTechniqueTab(tab, hw));
+  const shownTab = normalizeTechniqueTab(activeTab, hw);
+  const tabs = TABS.filter(item => techniqueTabs(hw).includes(item.id));
+  // Før første svar fra gatewayen ved vi ikke, om der er eftervarme: vent med panelerne.
+  const ready = Object.keys(controller).length > 0;
 
   useEffect(() => {
-    setActiveTab(normalizeTechniqueTab(tab));
-  }, [tab]);
+    setActiveTab(normalizeTechniqueTab(tab, hw));
+  }, [tab, hw.afterheat]);
 
   const selectTab = (next: TechniqueTab) => {
     setActiveTab(next);
@@ -47,9 +46,9 @@ export function TechniqueView({
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       <nav className="subtab-bar" role="tablist" aria-label="Teknik og styring">
-        {TABS.map(item => {
+        {tabs.map(item => {
           const Icon = item.icon;
-          const isActive = activeTab === item.id;
+          const isActive = shownTab === item.id;
           return (
             <button
               key={item.id}
@@ -66,11 +65,11 @@ export function TechniqueView({
         })}
       </nav>
 
-      {activeTab === "afterheat" && <AfterheatControlPanel controller={controller} csrf={csrf} onUpdated={onUpdated} />}
-      {activeTab === "hardware" && (
+      {ready && shownTab === "afterheat" && <AfterheatControlPanel controller={controller} csrf={csrf} onUpdated={onUpdated} />}
+      {ready && shownTab === "hardware" && (
         <ControllerHardwarePanel controller={controller} csrf={csrf} onUpdated={onUpdated} />
       )}
-      {activeTab === "diagnostics" && (
+      {ready && shownTab === "diagnostics" && (
         <DiagnosticsAlarmsPanel unit={unit} controller={controller} csrf={csrf} />
       )}
     </section>

@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.14.0-beta.29
+- **Anlæg uden HAC 1:** Ikke alle HCH 5 har eftervarmens styreboks HAC 1. Uden den er der ingen eftervarmeflade, ingen føler efter fladen, ingen frostføler og ingen ventil, og som regel heller ingen vandfølere (1-Wire) eller Shelly-ventil. Før spurgte Pi'en alligevel efter HAC 1 flere gange i sekundet (med gentagelser, der optog bussen), prøvede at styre eftervarmen, og WebUI'en viste tomme felter og knapper til eftervarme. Nu finder Pi'en selv ud af, hvad anlægget har:
+  - Har HAC 1 svaret én gang på installationen, huskes det. Holder den op med at svare i 3 minutter, mens bussen ellers er sund, er det en **fejl**: alt bliver vist som før, og der kommer en ny advarsel, "Eftervarmens styreboks (HAC 1) svarer ikke længere", som også sendes på mail. Intet bliver skjult.
+  - Har HAC 1 aldrig svaret i ca. 10 minutter med sund bus, regnes anlægget som uden eftervarme. Det huskes over en genstart. Derefter spørges HAC 1 kun én gang hvert 10. minut (uden gentagelser, og det tæller ikke med i bussens tal), så en HAC 1, der monteres senere, bliver fundet af sig selv.
+  - Under **Indstillinger → Anlæggets udstyr** står, hvad Pi'en har fundet, og installatøren kan vælge *Find selv* (standard), *Ja* eller *Nej*. Ved *Nej* spørges HAC 1 aldrig.
+  - Uden eftervarme skriver Pi'en intet til HAC 1 (ingen temperaturer, intet setpunkt, ingen T2 til anlægget), og der køres ingen eftervarmestyring, model, Shelly-ventil eller frostlås. Advarslerne om eftervarme og frost i vandfladen kommer ikke. Ventilation, bypass, filter, Smart Auto, frikøling, natkøling og anlæggets egen frostsikring virker som før. Rumtemperaturen tages fra rummene, Home Assistant eller T3, aldrig fra HAC 1.
+  - En Shelly-ventil uden HAC 1 styrer stadig eftervarmen, men HAC 1 skrives ikke til. Vandfølere og ventil skjules kun, når de aldrig er sat op.
+  - **WebUI:** Uden eftervarme skjules termostaten for eftervarme, linjen om modellens indlæring, ventilmåleren, delen "HAC 1 Eftervarme & Vandkreds" af anlægstegningen, eftervarmen i feltet "Eftervarme & Filter" (der så kun hedder "Filter"), eftervarmens kurver, fanen *Eftervarmens styring* og indstillingerne for eftervarme. Siderne lukker pænt sammen, også på en telefon.
+  - Et anlæg med HAC 1, Shelly-ventil og 1-Wire-følere (som det, der er testet på) bliver fundet som det, det er, og intet ændres eller skjules.
+- Nye felter i `/api/controller/state` (også kompakt) og `/api/live`: `afterheat_installed`, `hw_hac1`, `hw_afterheat`, `hw_water_sensors`, `hw_afterheat_valve`, deres `*_text`, `hw_profile_text`, `hw_profile_source`, `hac1_ever_seen` og `hac1_absent_confirmed`, og diagnosekoden `hac1_lost` (se [docs/CONTROLLER_API.md](docs/CONTROLLER_API.md#hardware-profile)). Vejledning: [Anlæg uden HAC 1](docs/installation.da.md#anlæg-uden-hac-1).
 - **Registerliste:** Ny side [docs/REGISTERS.md](docs/REGISTERS.md) samler alle Modbus-registre for HCH5 MK1, HAC1 og HCH5 MKII, hvad de betyder, og om de er bekræftet live, kun sniffet, kun står i koden eller stadig er usikre.
 
 ## 1.14.0-beta.28

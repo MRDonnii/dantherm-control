@@ -207,6 +207,23 @@ State fields in `GET /api/controller/state`:
 | `actual_unit_frost_protection` / `actual_unit_frost_supply_percent` / `actual_unit_frost_source` | The unit's own exchanger frost reduction holds the supply back, the percent the real supply speed corresponds to, and which sign said it: `readback` (register 67 lowered), `status` (register 8 = 5, first since 1.14.0-beta.24) or `rpm` (the supply speed, the reserve while register 8 is missing or shows an unknown value). While it is on, the afterheat (law, coil model, pilot) uses that lower supply percent instead of the written one, and the opening-point measurement is refused/stopped |
 | `actual_unit_frost_status_flag` / `actual_unit_frost_by_rpm` / `actual_unit_frost_fan_fault` | Each sign on its own (1.14.0-beta.24): register 8 (`true` at 5, `false` at 2, `null` missing/unknown), the speed detector, and register 8 = 5 with the supply fan far below even the frost speed (a fan fault: not counted as frost reduction, so diagnostics still alarm) |
 
+## Hardware profile
+
+Since 1.14.0-beta.29 the state says which optional parts the installation has, so an HCH5 without a HAC1 (Modbus slave `0x40`) is not polled, steered or shown as if it had one. All fields are in both the full and the compact state (`?compact=1`) and in `/api/live`.
+
+| Field | Values |
+| --- | --- |
+| `afterheat_installed` | Setting, `auto` (default), `yes` or `no`; `POST /api/controller/config` with `{"afterheat_installed": "no"}` (admin/configure) |
+| `hw_hac1` | `yes`, `no`, `fault` (answered before on this installation, silent for 3 minutes on a healthy bus; alarm `hac1_lost`), `detecting` (auto: not answered yet, at most 10 minutes of healthy bus) |
+| `hw_afterheat` | `yes`, `no`, `detecting`. `no` only with `afterheat_installed: no`, or auto with no HAC1 found and no Shelly valve set up |
+| `hw_water_sensors` | `yes`, `no` (no 1-Wire sensor has the role `t2`, `after_coil`, `water_flow` or `water_return`, or no afterheat), `fault` (one of them does not answer) |
+| `hw_afterheat_valve` | `shelly` (`afterheat_actuator: shelly` with an address), `hac1`, `no` |
+| `hw_hac1_text`, `hw_afterheat_text`, `hw_water_sensors_text`, `hw_afterheat_valve_text`, `hw_profile_text` | Plain Danish text for each, and a summary |
+| `hw_profile_source` | `auto` or `manual` (the installer chose yes/no) |
+| `hac1_ever_seen` / `hac1_absent_confirmed` | Saved flags: the HAC1 answered once on this installation / auto decided it is not there. Not settable through the API |
+
+With `hw_afterheat: no` the controller writes nothing to the HAC1 and runs no afterheat control, model, Shelly valve or frost lock; `afterheat_command` is `null`, `afterheat_frost_lock` is `false`, and the afterheat alarms (`afterheat_no_lift`, `coil_frost`, `afterheat_water_cold`, `afterheat_pilot_fallback`, `afterheat_rate_high`, `afterheat_status_stale`, `hac1_lost`) are never raised. With `hw_hac1: no` the gateway only probes slave `0x40` once every 10 minutes (one try, not in `rs485_hac1_*`), and with `afterheat_installed: no` never. A Shelly valve without a HAC1 still drives the afterheat, but the HAC1 is not written.
+
 ## Master rule
 
 The user-facing temporary **OFF** control stops ventilation for a selected duration and then restores the prior operating state; it does not disable RS485 master arbitration. Pi becomes master automatically whenever the RS485 bus is healthy and HCP4 is absent. Any detected HCP4 FC06/FC16 activity immediately pauses Pi writes. During `unknown` arbitration state writes are blocked.

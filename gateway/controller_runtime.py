@@ -36,6 +36,7 @@ from weather_bridge import humidity_at_t1, validate_weather
 from room_quality import quality_rooms, age_observations
 from operating_context import afterheat_context
 from pi_health import PiHealth
+from hardware_profile import HardwareProfile
 from shelly_valve import ShellyValveDriver
 import unit_frost as unit_frost_signs
 from unit_frost import SupplyFrostDetector
@@ -191,6 +192,8 @@ class ControllerRuntime:
         self._frost_lock_logged: bool | None = None
         # Extra 1-Wire sensors (T2 before the coil, loft, ...), read in the background.
         self.onewire = OneWireExtras(lambda: self.config.data.get("onewire_roles") or {})
+        # Which optional parts exist (HAC 1, afterheat, water sensors, valve); see hardware_profile.
+        self.hardware_profile = HardwareProfile(self.config.data, self.config.save, self.config.lock)
         # Which after-coil air the Pi steers by: HAC1's T2AH or the own 1-Wire sensor (afterheat_air_source).
         self.air_source = AirSourceSelector()
         self.air_choice: AirChoice | None = None
@@ -272,6 +275,21 @@ class ControllerRuntime:
                 round(age, 1) if age is not None else None, "error": self.loop_error,
                 "failures": self.loop_failures}
 
+    def _update_hardware_profile(self) -> dict[str, object]:
+        try:
+            sensors = self.onewire.sensors()
+        except Exception:  # noqa: BLE001 - the profile never stops the measurements
+            sensors = []
+        fields = self.hardware_profile.update(
+            self.gateway_state, bus_healthy=self._bus_healthy(), onewire_sensors=sensors)
+        self.engine.afterheat_hardware = self.hardware_profile.afterheat_present
+        self.engine.hac1_hardware = self.hardware_profile.hac1 != "no"
+        return fields
+
+    def hac1_poll_mode(self) -> str:
+        """How the gateway polls slave 0x40: "full", "probe" (rarely, not counted) or "off"."""
+        return self.hardware_profile.hac1_poll_mode()
+
     def refresh_measurements(self) -> None:
         state = self._local_state()
         room = self._first(
@@ -331,6 +349,7 @@ class ControllerRuntime:
             **self._indoor_room_humidity(),
         })
         self.engine.set_afterheat_inputs(self._afterheat_inputs())
+        self._update_hardware_profile()
 
     # Raw T2AH readings this recent make the glitch-robust value HAC1 decides on.
     T2AH_RAW_WINDOW_SECONDS = 10.0
@@ -2037,6 +2056,7 @@ class ControllerRuntime:
                 if room.get("type") != "excluded"}),
             "afterheat_room_source_used": self.afterheat_room_source_used,
             "weather": self.weather_snapshot(),
+            **self.hardware_profile.fields(),
         })
         extract = self._safe_number(self._first(self._local_state(), "extract_temp", "extract_temperature"), -30, 60)
         # Standby and bonfire stop both fans: no air, so no air-side power.

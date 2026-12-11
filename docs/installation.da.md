@@ -18,7 +18,16 @@ WebUI-gatewayen åbner serieporten én gang. Home Assistant forbinder via TCP og
 - systemd og `apt`;
 - Python 3.11 eller nyere;
 - en Linux-understøttet USB-RS485-adapter;
-- Dantherm HCH5 MK1/HAC1. Ved normal aktiv Pi-styring frakobles HCP4 fra RS485-styrevejen. Hvis HCP4 er tilsluttet og skriver på bussen, giver Pi'en straks forrang og blokerer egne skriverier.
+- Dantherm HCH5 MK1, med eller uden HAC1 (se [Anlæg uden HAC 1](#anlæg-uden-hac-1)). Ved normal aktiv Pi-styring frakobles HCP4 fra RS485-styrevejen. Hvis HCP4 er tilsluttet og skriver på bussen, giver Pi'en straks forrang og blokerer egne skriverier.
+
+## Anlæg uden HAC 1
+
+Et HCH5 uden eftervarmens styreboks HAC 1 (Modbus-slave `0x40`) har ingen eftervarmeflade, ingen T2AH- eller frostføler og ingen ventil. Pi'en finder det selv:
+
+- Har HAC 1 svaret én gang på installationen, huskes det. Holder den op med at svare, vises det som en fejl med advarslen "HAC 1 svarer ikke længere", og intet skjules.
+- Har HAC 1 aldrig svaret i ca. 10 minutter, mens bussen er sund, regnes anlægget som uden eftervarme. Det huskes over en genstart. Pi'en spørger så kun HAC 1 én gang hvert 10. minut (tæller ikke med i bussens tal), så en HAC 1, der monteres senere, bliver fundet af sig selv.
+- Uden eftervarme spørger og skriver Pi'en ikke til HAC 1, styrer ingen eftervarme, ventil eller frostlås og giver ingen advarsler om eftervarme. Ventilation, bypass, filter, Smart Auto, frikøling og anlæggets egen frostsikring virker som før. WebUI'en skjuler det, der handler om eftervarme.
+- Under **Indstillinger → Anlæggets udstyr** kan installatøren vælge *Find selv* (anbefalet), *Ja* eller *Nej*. Ved *Nej* spørges HAC 1 aldrig.
 
 ## Tilslutning af RS485
 

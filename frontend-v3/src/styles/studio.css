@@ -2158,3 +2158,19 @@ button.cutaway-tile:hover {
 }
 .fc-check { display: flex; gap: 10px; align-items: flex-start; font-size: 0.86rem; font-weight: 600; cursor: pointer; }
 .fc-check input { margin-top: 3px; flex: 0 0 auto; }
+
+/* Anlæg uden eftervarme/1-Wire: færre nøgletal under tegningen, uden huller. */
+.cutaway-footer-grid.tiles-4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.cutaway-footer-grid.tiles-5 .cutaway-bus {
+  grid-column: span 2;
+}
+/* Et ulige antal brikker på mobilen: den sidste fylder hele rækken. */
+.mobile-pill-grid > .mobile-pill:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+/* Historik uden eftervarme: 3 grafer, den sidste fylder hele rækken i stedet for et hul. */
+.history-chart-grid > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}

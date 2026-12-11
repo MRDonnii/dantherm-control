@@ -21,6 +21,8 @@ import {
   useControllerConfigForm,
 } from "../components/ControllerFormHelpers";
 import { RoomsEditorPanel } from "../components/RoomsEditorPanel";
+import { HardwareProfileCard } from "../components/HardwareProfileCard";
+import { hardwareProfile } from "../hardware";
 
 type SettingsTab = "comfort" | "rooms" | "balancing" | "account";
 
@@ -138,6 +140,7 @@ export function SettingsView({
   const dryCo2Soft = boolVal("dry_co2_soft_enabled", false);
   const dryStepsEnabled = boolVal("dry_release_steps_enabled", false);
   const afterheatEnabled = boolVal("afterheat_enabled", true);
+  const hw = hardwareProfile(controller);
 
   const bathrooms = (Array.isArray(controller.bathroom_status) ? controller.bathroom_status : []) as BathroomStatusItem[];
 
@@ -172,7 +175,7 @@ export function SettingsView({
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
           <ControllerSaveStatus visible={saveOk && !hasUnsaved} />
 
-          {/* 1. Eftervarme & Luftkvalitet */}
+          {/* 1. Eftervarme (kun når den findes) & Luftkvalitet */}
           <div
             style={{
               display: "grid",
@@ -181,6 +184,7 @@ export function SettingsView({
               alignItems: "start",
             }}
           >
+            {hw.afterheat && (
             <SectionCard
               title="Eftervarme måltemperatur"
               subtitle="Ønsket indblæsningstemperatur fra varmefladen"
@@ -219,13 +223,20 @@ export function SettingsView({
                 </div>
               </div>
             </SectionCard>
+            )}
 
             <SectionCard
               title="Luftkvalitet & ventilationstrin"
               subtitle="Hvornår automatikken skruer op for frisk luft"
               icon={<Wind size={18} />}
             >
-              <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+              <div
+                className="form-grid"
+                style={{
+                  // Uden eftervarme fylder kortet hele bredden: seks felter på én række.
+                  gridTemplateColumns: `repeat(auto-fit, minmax(${hw.afterheat ? 180 : 160}px, 1fr))`,
+                }}
+              >
                 <div className="field">
                   <label htmlFor="set-co2">CO₂-grænse (ppm)</label>
                   <input
@@ -608,6 +619,9 @@ export function SettingsView({
               )}
             </div>
           </SectionCard>
+
+          {/* 4. Anlæggets udstyr (altid synlig, gemmes straks) */}
+          {hw.known && <HardwareProfileCard controller={controller} auth={auth} csrf={csrf} onUpdated={onUpdated} />}
 
           <ControllerSaveBar
             hasUnsaved={hasUnsaved}

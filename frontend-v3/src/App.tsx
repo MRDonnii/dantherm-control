@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { applyTheme, fetchLive, postJson, readThemeChoice } from "./api";
 import { fmtInt, fmtTemp, num, str, type AlarmItem, type AuthState, type Dict, type ThemeChoice, type ViewId } from "./types";
+import { hardwareProfile, studioSubtitle } from "./hardware";
 import { OverviewView } from "./views/OverviewView";
 import { HistoryView } from "./views/HistoryView";
 import { ScheduleView } from "./views/ScheduleView";
@@ -161,7 +162,8 @@ export function App() {
   const outdoor = num(controller.outdoor_temperature) ?? num(unit.outdoor_temp);
   const supply = num(controller.actual_supply_air_temperature) ?? num(unit.heating_coil_after_temperature) ?? num(unit.supply_temp);
   const level = num(controller.effective_level);
-  const frostLocked = controller.frost_lock_active === true;
+  const hw = hardwareProfile(controller);
+  const frostLocked = hw.afterheat && controller.frost_lock_active === true;
   const dryActive = controller.dry_protection_active === true || controller.dry_release_active === true;
   const decisionText = str(
     controller.effective_reason,
@@ -187,7 +189,7 @@ export function App() {
           </div>
           <div className="brand-title">
             <strong>Dantherm Control</strong>
-            <span>HCH 5 · HAC 1 Studio</span>
+            <span>{studioSubtitle(hw)}</span>
           </div>
         </div>
 
