@@ -3,6 +3,9 @@
 ## Unreleased
 - **Registerliste:** Ny side [docs/REGISTERS.md](docs/REGISTERS.md) samler alle Modbus-registre for HCH5 MK1, HAC1 og HCH5 MKII, hvad de betyder, og om de er bekræftet live, kun sniffet, kun står i koden eller stadig er usikre.
 
+## 1.14.0-beta.27
+- **Find ventilens åbningspunkt beholder resultatet, når luften bliver for varm til sidst:** Målingen den 11. december fandt, at vandet begynder at løbe mellem 12 og 13 % (12 %: luften blev ikke varmere, 13 %: 1,8 grader varmere). Bagefter blev luften for varm, og så blev hele målingen kasseret uden forslag. Har et trin allerede tydeligt varmet luften, slutter målingen nu med forslaget i stedet. Forslaget fra den måling (vandet løber fra ca. 12 %, varmestød mellem 11 og 13 %) er sat ind.
+
 ## 1.14.0-beta.26
 - **Mobilvisningen kunne skubbes fra side til side:** Linjen om eftervarmens indlæring under termostaten stod på én linje uden ombrydning. Når teksten var lang ("Næsten klar: styrer nu i normalt tempo · venter på at kunne tjekke sine gæt"), gjorde den panelet bredere end skærmen i Safari og iPhone-appen (517 px på en 393 px skærm). Nu ombrydes teksten på højst to linjer, og siden passer igen.
 - **Find ventilens åbningspunkt kan nu gennemføres om vinteren:** Målingen stoppede efter 6 minutter med "Frostsikring: luften efter fladen blev for kold", fordi luften efter fladen skulle holde sig over frostlåsens 18 °C plus 1 grad. Med lukket ventil falder luften mod luften fra veksleren (ca. 18-19 °C om vinteren), så målingen kunne aldrig blive færdig. Under målingen skal luften nu kun holde sig over 14 °C. Frostføleren på vandet og kravet om en varm flade gælder uændret.

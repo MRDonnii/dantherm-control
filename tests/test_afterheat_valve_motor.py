@@ -302,6 +302,23 @@ class CrackTestSequenceTests(unittest.TestCase):
                 self.assertAlmostEqual(s["gain_k_per_percent"], 0.8, delta=0.15)
                 self.assertLessEqual(s["pulse_high_percent"], 16)
 
+    def test_a_hard_warm_stop_after_a_clear_rise_keeps_the_result(self):
+        # 2026-12-11: 12 % silent, 13 % +1.8 K, then the supervisor's hard warm stop threw the result away.
+        test = CrackTest()
+        test.start(0.0, 0.0, 11.0, 16.0)
+        test.results = [{"percent": 12.0, "rise_k": -0.1, "return_k": 0.4, "settled": True, "full": True},
+                        {"percent": 13.0, "rise_k": 1.76, "return_k": 0.7, "settled": False, "full": True}]
+        self.assertTrue(test.end_hot("Luften blev for varm", 100.0))
+        self.assertEqual(test.status, DONE)
+        self.assertTrue(test.suggestion["text"].startswith("Luften blev for varm til flere trin."))
+        self.assertAlmostEqual(test.suggestion["crack_percent"], 12.0, delta=0.6)
+        # Without a clear rise yet it is an abort, as before.
+        test = CrackTest()
+        test.start(0.0, 0.0, 11.0, 16.0)
+        test.results = [{"percent": 12.0, "rise_k": 0.1, "settled": True, "full": True}]
+        self.assertFalse(test.end_hot("Luften blev for varm", 100.0))
+        self.assertEqual((test.status, test.reason), (ABORTED, "Luften blev for varm"))
+
     def test_model_dynamics_are_used_and_kept_in_range(self):
         test = CrackTest()
         test.start(0.0, 0.0, LOW, HIGH, dead_s=24.0, tau_s=39.0)

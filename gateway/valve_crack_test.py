@@ -290,6 +290,18 @@ class CrackTest:
             self.status, self.reason, self.ended_at = ABORTED, reason, wall
             self._clear()
 
+    def end_hot(self, reason: str, wall: float) -> bool:
+        """The air got too warm: with a step that already clearly passed water, the opening point is found,
+        so finish with the suggestion (1.14.0-beta.27: the measurement on 2026-12-11 found it between 12 and
+        13 % and was then thrown away). Without one: an abort as before. True when it finished."""
+        if self.status == RUNNING and any(isinstance(r.get("rise_k"), (int, float)) and r["rise_k"] > CRACK_RISE_K
+                                          for r in self.results):
+            self.end_note = "Luften blev for varm til flere trin"
+            self._done(wall)
+            return True
+        self.abort(reason, wall)
+        return False
+
     def check(self, clock: float, air_ok: bool) -> str | None:
         """Why the measurement must stop on its own (time, a missing sensor), or None."""
         if clock - self.since > TOTAL_MAX_S:

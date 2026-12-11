@@ -1869,8 +1869,12 @@ class ValveSupervisor:
             LOG.warning("Afterheat valve: opening-point measurement started (%d %% / %d %%)", s.pulse_low, s.pulse_high)
 
     def _crack_end(self, reason: str, wall: float) -> None:
-        self.crack_test.abort(reason, wall)
-        LOG.warning("Afterheat valve: opening-point measurement stopped (%s)", reason)
+        if reason == "Luften blev for varm" and self.crack_test.end_hot(reason, wall):
+            LOG.warning("Afterheat valve: opening-point measurement finished early (air too warm after the "
+                        "opening point was found)")
+        else:
+            self.crack_test.abort(reason, wall)
+            LOG.warning("Afterheat valve: opening-point measurement stopped (%s)", reason)
         # The law starts afresh at its next update (from resume_percent while the Pi still drives).
         if self.driving:
             self.law.reset(keep_motor=True)
