@@ -797,6 +797,9 @@ class Diagnostics:
             and extract_gear is not None and supply_gear is not None
             and s.get("standby_active") is not True and s.get("bonfire_active") is not True
             and not s.get("actual_bypass_travel_direction")
+            # The unit's own frost protection slows the supply fan below its gear: the power
+            # drop is not the filter (1.14.0-beta.36).
+            and s.get("actual_unit_frost_protection") is not True
         )
         pair = f"{int(extract_gear)}/{int(supply_gear)}" if steady else None
         if pair != self.filter_pair:

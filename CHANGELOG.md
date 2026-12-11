@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.14.0-beta.36
+- **Frostsikring er ikke et stoppet filter:** Når anlæggets egen frostsikring skruer ned for indblæsningen, bruger blæserne mindre strøm ved samme trin. Det blev læst som et filter, der stoppede til ("Ventilatorernes strøm ved samme gear afviger fra rene filtre"). Filterberegningen holder nu pause, mens frostsikringen kører.
+
 ## 1.14.0-beta.35
 - **Frostrisiko i veksleren er nu kun info:** Anlægget klarer selv frost i veksleren ved at skrue ned for indblæsningen. Beskeden om, at afkastluften (T4) er nær 0 °C, sendes derfor ikke længere som mail og gør ikke status gul. Den kan stadig ses under Diagnose. Frostfare i eftervarmefladen er uændret en kritisk alarm.
 

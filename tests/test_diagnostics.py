@@ -105,6 +105,21 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertEqual(d.filter_reference, {})
         self.assertIsNone(r["filter_power_ratio"])
 
+    def test_unit_frost_protection_is_not_a_clogged_filter(self):
+        d = Diagnostics()
+        t = T0
+        gears = {"actual_fan_extract_percent": 40, "actual_fan_supply_percent": 39}
+        for _ in range(40):
+            t += 10
+            d.update(winter(filter_hours_since_change=2, **gears), t)
+        # The unit's frost protection slows the supply fan: much less power at the same gears.
+        for _ in range(460):
+            t += 10
+            r = d.update(winter(filter_hours_since_change=900, unit_power_w=20.0,
+                                actual_unit_frost_protection=True, **gears), t)
+        self.assertIsNone(r["filter_power_change_percent"])
+        self.assertNotIn("filter_clogging", {a["code"] for a in r["diagnostics_alarms"]})
+
     def test_filter_reference_survives_a_restart(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "diagnostics.json"
