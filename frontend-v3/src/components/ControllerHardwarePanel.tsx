@@ -191,6 +191,8 @@ export function ControllerHardwarePanel({
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       <ControllerSaveStatus visible={saveOk && !hasUnsaved} />
 
+      {/* Kortene: én kolonne, to på en bred skærm (panel-flow, 1.14.0-beta.33) */}
+      <div className="panel-flow">
       {/* 1–2: kun når anlægget har eftervarme */}
       {hw.afterheat && (
       <>
@@ -1047,6 +1049,7 @@ export function ControllerHardwarePanel({
           )}
         </div>
       </SectionCard>
+      </div>
 
       <ControllerSaveBar
         hasUnsaved={hasUnsaved}

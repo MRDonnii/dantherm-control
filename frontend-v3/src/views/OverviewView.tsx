@@ -8,6 +8,8 @@ import {
   Leaf,
   Wind,
 } from "lucide-react";
+import type { CSSProperties } from "react";
+import { AnimatedNumber } from "../components/AnimatedNumber";
 import { ControlDock } from "../components/ControlDock";
 import { InspectorDrawer } from "../components/InspectorDrawer";
 import { SensorChartModal } from "../components/SensorChartModal";
@@ -26,6 +28,7 @@ import {
   type RoomStatusRow,
   type SensorChartKey,
   type ViewId,
+  valveInfo,
 } from "../types";
 
 interface OverviewViewProps {
@@ -208,6 +211,24 @@ function RoomStatusCard({
   );
 }
 
+/** Lille måler nederst i et nøgletal (0..1). Glider med transform, så den er billig at animere. */
+function KpiMeter({ value, color }: { value: number | null; color?: string }) {
+  const f = value === null ? 0 : Math.max(0, Math.min(1, value));
+  return (
+    <span className="kpi-meter" aria-hidden="true">
+      <i style={{ transform: `scaleX(${f.toFixed(3)})`, ...(color ? { background: color } : {}) }} />
+    </span>
+  );
+}
+
+const accent = (color: string) => ({ "--kpi-accent": color }) as CSSProperties;
+
+/** CO₂-farve: grøn under 800, gul under 1200, ellers rød. */
+function co2Color(ppm: number | null): string {
+  if (ppm === null || ppm < 800) return "var(--accent-teal)";
+  return ppm < 1200 ? "var(--accent-amber)" : "var(--accent-red)";
+}
+
 export function OverviewView({
   unit,
   controller,
@@ -264,6 +285,7 @@ export function OverviewView({
       )
     : num(controller.afterheat_setpoint);
   const afterheatTodayKwh = num(controller.afterheat_energy_today_kwh);
+  const valvePct = valveInfo(controller).pct;
   const filterSat = num(controller.filter_saturation_percent);
   const filterLife = num(controller.filter_life_percent) ?? num(unit.filter_life_percent);
   const filterText =
@@ -282,10 +304,10 @@ export function OverviewView({
     <>
       {/* Top 4 KPI tiles */}
       <section className="kpi-strip" aria-label="Nøgletal">
-        <button type="button" className="kpi-tile" onClick={() => setZone("fans")}>
+        <button type="button" className="kpi-tile" style={accent("var(--accent-blue)")} onClick={() => setZone("fans")}>
           <div className="kpi-label">
             <span>Blæser &amp; Luftmængde</span>
-            <Fan size={15} style={{ color: "var(--accent-blue)" }} />
+            <span className="kpi-icon"><Fan size={15} className={!standby && (supplyPct ?? 0) > 0 ? "kpi-fan-spin" : undefined} /></span>
           </div>
           <div className="kpi-value">
             {standby ? (
@@ -293,7 +315,7 @@ export function OverviewView({
             ) : level !== null ? (
               <>
                 Trin {fmtInt(level)}
-                {supplyAirflow !== null && <small>{fmtInt(supplyAirflow, "m³/h")}</small>}
+                {supplyAirflow !== null && <small><AnimatedNumber value={supplyAirflow} format={v => fmtInt(v, "m³/h")} /></small>}
               </>
             ) : (
               "—"
@@ -302,45 +324,48 @@ export function OverviewView({
           <div className="kpi-sub">
             Ind {fmtInt(supplyPct, "%")} · Ud {fmtInt(extractPct, "%")}
           </div>
+          <KpiMeter value={standby ? 0 : ((supplyPct ?? 0) + (extractPct ?? 0)) / 200} />
         </button>
 
-        <button type="button" className="kpi-tile" onClick={() => setZone("indoor")}>
+        <button type="button" className="kpi-tile" style={accent(co2Color(highestCo2))} onClick={() => setZone("indoor")}>
           <div className="kpi-label">
             <span>Indeklima (CO₂ &amp; Fugt)</span>
-            <Wind size={15} style={{ color: "var(--accent-teal)" }} />
+            <span className="kpi-icon"><Wind size={15} /></span>
           </div>
           <div className="kpi-value">
-            {fmtInt(highestCo2)}
+            <AnimatedNumber value={highestCo2} format={v => fmtInt(v)} />
             <small>ppm</small>
           </div>
           <div className="kpi-sub">
             Fugt {fmtInt(indoorRh, "%")}
             {driverRoom ? ` · ${driverRoom}` : ""}
           </div>
+          <KpiMeter value={highestCo2 === null ? null : (highestCo2 - 400) / 1000} />
         </button>
 
-        <button type="button" className="kpi-tile" onClick={() => setZone("exchanger")}>
+        <button type="button" className="kpi-tile" style={accent("var(--accent-cyan)")} onClick={() => setZone("exchanger")}>
           <div className="kpi-label">
             <span>Varmegenvinding</span>
-            <Leaf size={15} style={{ color: "var(--accent-cyan)" }} />
+            <span className="kpi-icon"><Leaf size={15} /></span>
           </div>
           <div className="kpi-value">
-            {fmtInt(recoveryPct)}
+            <AnimatedNumber value={recoveryPct} format={v => fmtInt(v)} />
             <small>%</small>
           </div>
           <div className="kpi-sub">
             {fmtInt(recoveredW, "W")} sparet nu · {fmt(recoveredTodayKwh, 1, "kWh")} i dag
           </div>
+          <KpiMeter value={recoveryPct === null ? null : recoveryPct / 100} />
         </button>
 
         {hw.afterheat ? (
-          <button type="button" className="kpi-tile" onClick={() => setZone("afterheat")}>
+          <button type="button" className="kpi-tile" style={accent("var(--accent-amber)")} onClick={() => setZone("afterheat")}>
             <div className="kpi-label">
               <span>{afterheatKpiTitle(hw)}</span>
-              <Flame size={15} style={{ color: "var(--accent-amber)" }} />
+              <span className="kpi-icon"><Flame size={15} className={afterheatEnabled && (valvePct ?? 0) > 0 ? "kpi-flame" : undefined} /></span>
             </div>
             <div className="kpi-value">
-              {fmtTemp(supplyTemp)}
+              <AnimatedNumber value={supplyTemp} format={v => fmtTemp(v)} />
               <small>
                 / {afterheatEnabled ? fmtTemp(afterheatSetpoint, 0) : "Fra"}
               </small>
@@ -348,18 +373,20 @@ export function OverviewView({
             <div className="kpi-sub">
               {fmt(afterheatTodayKwh, 1, "kWh")} i dag · Filter {filterText}
             </div>
+            <KpiMeter value={valvePct === null ? null : valvePct / 100} />
           </button>
         ) : (
-          <button type="button" className="kpi-tile" onClick={() => setZone("filter")}>
+          <button type="button" className="kpi-tile" style={accent("var(--accent-amber)")} onClick={() => setZone("filter")}>
             <div className="kpi-label">
               <span>{afterheatKpiTitle(hw)}</span>
-              <Filter size={15} style={{ color: "var(--accent-amber)" }} />
+              <span className="kpi-icon"><Filter size={15} /></span>
             </div>
             <div className="kpi-value">
               {filterSat !== null ? fmtInt(filterSat) : filterLife !== null ? fmtInt(filterLife) : "—"}
               {(filterSat !== null || filterLife !== null) && <small>% {filterSat !== null ? "mættet" : "rest"}</small>}
             </div>
             <div className="kpi-sub">Indblæsning {fmtTemp(supplyTemp)}</div>
+            <KpiMeter value={filterSat !== null ? filterSat / 100 : filterLife !== null ? filterLife / 100 : null} />
           </button>
         )}
       </section>

@@ -7,6 +7,17 @@
   - **Et valg bliver ikke overskrevet:** Har man valgt vand eller el, bliver det stående. Et gemt "vand" fra før bevares som valg. Et gemt "el" var kun standarden og bliver til *Automatisk*.
   - **Ærlig tekst ved elflade:** Står fladen som elflade, vises "Ikke i brug (elflade)" i stedet for en kontakt, der ikke gør noget.
   - Nyt felt `afterheat_coil_choice` (`auto`, `water`, `electric`) i `/api/controller/config` og `/api/controller/state`; `afterheat_coil` er nu den flade, styringen bruger, og tager også `auto`. Nyt felt `hw_water_coil_evidence`. Kun administratorer kan ændre det.
+- **Pænere WebUI med liv i tegningen (telefon, iPad og PC):**
+  - **Mobilen har hele anlægstegningen igen:** Siden 1.14.0-beta.5 viste en smal skærm kun en forenklet tegning af aggregatet og ingen tegning af eftervarmen, vandkredsen og boligen. Nu vises den rigtige tegning i to udsnit, der passer i bredden: aggregatet (veksler, bypass, filtre, blæsere) og eftervarmen med ventil, vandkreds og bolig. Temperaturerne i tegningen kan trykkes på som før.
+  - **Levende tegning:** Blæserne drejer efter de målte omdrejninger, luften flyder med flere lysende partikler i takt med blæserne, varmefladen gløder kraftigere, jo mere ventilen er åben, vandet i kredsen løber hurtigere med ventilen, og den varme luft efter fladen bliver orange.
+  - **Nøgletal:** Farvet glød, ikon i felt og en lille måler (blæsere, CO₂ med farve efter niveau, genvinding, ventil eller filter). Tallene glider blødt til nye værdier. Teksten under tallet ombrydes på mobilen i stedet for at blive skåret af.
+  - **Bløde overgange:** Sider, faner og kort glider let ind, når de vises.
+  - **Grafer:** Tegnes i deres rigtige bredde, så tal og streger er lige store på telefon og PC (før var aksernes tal meget små på mobilen). Bløde farveforløb under kurverne, og linjerne tegnes ind.
+  - **Bred skærm:** Teknik & Styring viser kortene i to kolonner fra 1360 punkter, og indholdet må fylde mere på meget store skærme.
+  - **Mobil:** Fanerne under Indstillinger, Teknik og System ligger side om side i stedet for under hinanden, tegningen går ud til kortets kanter, og den aktive knap i bundmenuen løfter sig.
+  - **Det skårne er tilbage:** Eftervarmens læretekst ved termostaten vises helt (før højst to linjer), og ventilens forklaring vises også på en smal skærm (før skjult).
+  - **Lange tekster uden mellemrum** gør ikke længere siden bredere end skærmen (topbjælken, kortenes overskrifter, værdilister).
+  - **Ydelse:** Kun lette animationer (CSS-transform/opacity og lidt SVG), ingen sløring bag kortene på mobilen. Alt står stille, når fanen er skjult, og ved "Reducer bevægelse" i telefonens indstillinger. Bundtet er kun ca. 3 kB større (gzip).
 - **Kom godt i gang** anbefaler ikke længere automatisk luftbalance (lad den være slået fra, så installatørens balance bruges, som i Første opsætning) og bruger Studio v3's navne på sider og knapper.
 
 ## 1.14.0-beta.32

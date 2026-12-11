@@ -286,7 +286,7 @@ export function AfterheatControlPanel({
   const scaleFans = (scale?.fans ?? []).filter(f => f.levels.some(l => l.minutes > 0));
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+    <div className="panel-flow">
       {/* Live status & algorithm decision */}
       <article className="s-card">
         <div className="s-card-head">

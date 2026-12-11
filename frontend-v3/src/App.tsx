@@ -19,6 +19,7 @@ import {
 import { applyTheme, fetchLive, postJson, readThemeChoice } from "./api";
 import { fmtInt, fmtTemp, num, str, type AlarmItem, type AuthState, type Dict, type ThemeChoice, type ViewId } from "./types";
 import { hardwareProfile, studioSubtitle } from "./hardware";
+import { installMotionPause } from "./motion";
 import { OverviewView } from "./views/OverviewView";
 import { HistoryView } from "./views/HistoryView";
 import { ScheduleView } from "./views/ScheduleView";
@@ -50,6 +51,8 @@ function tabFromHash(): string | undefined {
 
 export function App() {
   const [view, setView] = useState<ViewId>(viewFromHash);
+  // Animationer står stille, mens fanen er skjult (1.14.0-beta.33).
+  useEffect(() => installMotionPause(), []);
   const [tab, setTab] = useState<string | undefined>(tabFromHash);
   const [theme, setTheme] = useState<ThemeChoice>(readThemeChoice);
   const [unit, setUnit] = useState<Dict>({});

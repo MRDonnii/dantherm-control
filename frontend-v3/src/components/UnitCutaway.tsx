@@ -1,4 +1,5 @@
 import type { CSSProperties, KeyboardEvent } from "react";
+import { fanSpinDuration, useMediaQuery, useReducedMotion } from "../motion";
 import { hardwareProfile } from "../hardware";
 import {
   fmt,
@@ -19,13 +20,6 @@ interface UnitCutawayProps {
   activeZone: InspectorZone;
   onSelectZone: (zone: InspectorZone) => void;
   onOpenChart: (key: SensorChartKey) => void;
-}
-
-function fanSpinDuration(percent: number | null, paused: boolean): string {
-  if (paused || percent === null || percent <= 0) return "0s";
-  const clamped = Math.max(15, Math.min(100, percent));
-  const seconds = 2.0 - ((clamped - 15) / 85) * 1.4;
-  return `${seconds.toFixed(2)}s`;
 }
 
 function resolveAtticTemp(controller: Dict): number | null {
@@ -424,8 +418,11 @@ export function UnitCutaway({
   const streamClass = paused ? "air-stream paused" : "air-stream";
   const waterStreamClass = afterheatActive ? "water-stream" : "water-stream paused";
 
-  const supplyFanDur = fanSpinDuration(supplyPct, paused);
-  const extractFanDur = fanSpinDuration(extractPct, paused);
+  const supplyFanDur = fanSpinDuration(supplyPct, paused, supplyRpm);
+  const extractFanDur = fanSpinDuration(extractPct, paused, extractRpm);
+  const reducedMotion = useReducedMotion();
+  // Smal skærm: tegningen vises i to udsnit (aggregat og eftervarme/bolig) i stedet for et forenklet billede.
+  const narrow = useMediaQuery("(max-width: 720px)");
 
   const co2 = num(controller.max_room_co2) ?? num(unit.co2);
   const indoorRh =
@@ -480,6 +477,11 @@ export function UnitCutaway({
   const valveShown = valveDrives ? valve.effective : afterheatValvePct;
   const valveScale = valveDrives ? valve.zTop : 100;
   const valveFraction = valveShown !== null ? Math.max(0, Math.min(valveScale, valveShown)) / valveScale : 0;
+  // Hvor varm fladen ser ud (0..1): følger ventilens åbning, svagt men synligt ved små åbninger.
+  const heatRaw = valve.pct ?? afterheatValvePct ?? valveShown;
+  const heat = afterheatActive ? Math.max(0.2, Math.min(1, (heatRaw ?? 30) / 100 * 1.6)) : 0;
+  // Vandet løber hurtigere, jo mere ventilen er åben.
+  const waterStyle = { animationDuration: `${(2.6 - 1.9 * heat).toFixed(2)}s` } as CSSProperties;
   const valveShownText =
     valve.controller === "starting"
       ? "—"
@@ -489,17 +491,10 @@ export function UnitCutaway({
           ? fmtValve(valve.effective)
           : valve.text;
 
-  return (
-    <div className="cutaway-wrap">
-      <div className="cutaway-desktop">
-        <svg
-          viewBox="0 0 920 416"
-          className="cutaway-svg"
-          role="img"
-          aria-label={`Interaktiv teknisk principskitse af Dantherm HCH 5 MK1${hw.afterheat ? (hw.hac1 ? ", HAC 1 eftervarmeflade" : ", eftervarmeflade") : ""}${hw.waterSensors ? " og 1-Wire vandkreds" : ""}`}
-        >
+  const scene = (idp: string) => (
+    <>
         <defs>
-          <pattern id="dtGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+          <pattern id={`${idp}Grid`} width="24" height="24" patternUnits="userSpaceOnUse">
             <path
               d="M 24 0 L 0 0 0 24"
               fill="none"
@@ -507,33 +502,33 @@ export function UnitCutaway({
               strokeWidth="0.8"
             />
           </pattern>
-          <linearGradient id="dtShellGrad" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={`${idp}ShellGrad`} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="var(--unit-shell-fill)" />
             <stop offset="100%" stopColor="var(--unit-chamber-fill)" />
           </linearGradient>
-          <linearGradient id="dtExchangerGrad" x1="0" y1="0" x2="1" y2="0">
+          <linearGradient id={`${idp}ExchangerGrad`} x1="0" y1="0" x2="1" y2="0">
             <stop offset="0%" stopColor="var(--accent-cyan)" stopOpacity="0.24" />
             <stop offset="50%" stopColor="var(--accent-teal)" stopOpacity="0.18" />
             <stop offset="100%" stopColor="var(--accent-amber)" stopOpacity="0.22" />
           </linearGradient>
-          <linearGradient id="dtSupplyStreamGrad" x1="0" y1="0" x2="1" y2="0">
+          <linearGradient id={`${idp}SupplyStreamGrad`} x1="0" y1="0" x2="1" y2="0">
             <stop offset="0%" stopColor="var(--accent-cyan)" />
             <stop offset="55%" stopColor="var(--accent-teal)" />
             <stop offset="100%" stopColor="var(--accent-teal)" />
           </linearGradient>
-          <linearGradient id="dtExtractStreamGrad" x1="1" y1="0" x2="0" y2="0">
+          <linearGradient id={`${idp}ExtractStreamGrad`} x1="1" y1="0" x2="0" y2="0">
             <stop offset="0%" stopColor="var(--accent-teal)" />
             <stop offset="55%" stopColor="var(--accent-purple)" />
             <stop offset="100%" stopColor="var(--accent-blue)" />
           </linearGradient>
-          <radialGradient id="dtCoilAura" cx="50%" cy="50%" r="55%">
+          <radialGradient id={`${idp}CoilAura`} cx="50%" cy="50%" r="55%">
             <stop offset="0%" stopColor="var(--accent-amber)" stopOpacity="0.42" />
             <stop offset="100%" stopColor="var(--accent-amber)" stopOpacity="0" />
           </radialGradient>
         </defs>
 
         {/* Technical grid backdrop */}
-        <rect x="0" y="0" width="920" height="416" rx="16" fill="url(#dtGrid)" />
+        <rect x="0" y="0" width="920" height="416" rx="16" fill={`url(#${idp}Grid)`} />
 
         {/* Section Header Titles */}
         <text
@@ -646,7 +641,7 @@ export function UnitCutaway({
           width="480"
           height="358"
           rx="22"
-          fill="url(#dtShellGrad)"
+          fill={`url(#${idp}ShellGrad)`}
           stroke="var(--unit-shell-stroke)"
           strokeWidth="2"
         />
@@ -742,7 +737,7 @@ export function UnitCutaway({
         <path
           d={supplyPath}
           fill="none"
-          stroke="url(#dtSupplyStreamGrad)"
+          stroke={`url(#${idp}SupplyStreamGrad)`}
           strokeWidth="10"
           strokeOpacity="0.14"
           strokeLinecap="round"
@@ -750,7 +745,7 @@ export function UnitCutaway({
         <path
           d={supplyPath}
           fill="none"
-          stroke="url(#dtSupplyStreamGrad)"
+          stroke={`url(#${idp}SupplyStreamGrad)`}
           strokeWidth="3.2"
           strokeLinecap="round"
           className={streamClass}
@@ -782,7 +777,7 @@ export function UnitCutaway({
         <path
           d={extractStreamPath}
           fill="none"
-          stroke="url(#dtExtractStreamGrad)"
+          stroke={`url(#${idp}ExtractStreamGrad)`}
           strokeWidth="10"
           strokeOpacity="0.13"
           strokeLinecap="round"
@@ -790,7 +785,7 @@ export function UnitCutaway({
         <path
           d={extractStreamPath}
           fill="none"
-          stroke="url(#dtExtractStreamGrad)"
+          stroke={`url(#${idp}ExtractStreamGrad)`}
           strokeWidth="3"
           strokeLinecap="round"
           className={streamClass}
@@ -811,15 +806,34 @@ export function UnitCutaway({
         />
         {/* T3 Udsugning (bottom-right, flowing left into G4 filter) */}
         <polygon points="654,333 662,328 662,338" fill="var(--accent-purple)" opacity="0.9" />
-        {!paused && (
-          <>
-            <circle r="2.8" fill="var(--accent-cyan)" opacity="0.92">
-              <animateMotion dur={flowSpeed * 2.2 + "s"} repeatCount="indefinite" path={supplyPath} />
-            </circle>
-            <circle r="2.8" fill="var(--accent-purple)" opacity="0.88">
-              <animateMotion dur={flowSpeed * 2.4 + "s"} repeatCount="indefinite" path={extractStreamPath} />
-            </circle>
-          </>
+        {!paused && !reducedMotion && (
+          <g className="air-particles" aria-hidden="true">
+            {[0, 1, 2, 3].map(i => (
+              <g key={`s${i}`}>
+                <circle r="5.5" fill="var(--accent-cyan)" opacity="0.16">
+                  <animateMotion dur={`${(flowSpeed * 5).toFixed(2)}s`} begin={`${(-i * flowSpeed * 1.25).toFixed(2)}s`} repeatCount="indefinite" path={supplyPath} />
+                </circle>
+                <circle r="2.4" fill="var(--accent-cyan)" opacity="0.95">
+                  <animateMotion dur={`${(flowSpeed * 5).toFixed(2)}s`} begin={`${(-i * flowSpeed * 1.25).toFixed(2)}s`} repeatCount="indefinite" path={supplyPath} />
+                </circle>
+              </g>
+            ))}
+            {[0, 1, 2, 3].map(i => (
+              <g key={`e${i}`}>
+                <circle r="5.5" fill="var(--accent-purple)" opacity="0.15">
+                  <animateMotion dur={`${(flowSpeed * 5.6).toFixed(2)}s`} begin={`${(-i * flowSpeed * 1.4).toFixed(2)}s`} repeatCount="indefinite" path={extractStreamPath} />
+                </circle>
+                <circle r="2.4" fill="var(--accent-purple)" opacity="0.92">
+                  <animateMotion dur={`${(flowSpeed * 5.6).toFixed(2)}s`} begin={`${(-i * flowSpeed * 1.4).toFixed(2)}s`} repeatCount="indefinite" path={extractStreamPath} />
+                </circle>
+              </g>
+            ))}
+            {hw.afterheat && afterheatActive && [0, 1].map(i => (
+              <circle key={`w${i}`} r="2.6" fill="var(--accent-amber)" opacity={0.5 + 0.5 * heat}>
+                <animateMotion dur={`${(flowSpeed * 0.9).toFixed(2)}s`} begin={`${(-i * flowSpeed * 0.45).toFixed(2)}s`} repeatCount="indefinite" path="M 766 126 L 808 126" />
+              </circle>
+            ))}
+          </g>
         )}
 
         {/* ZONE 1A: INTAKE FILTER (F7, bottom-left before exchanger) */}
@@ -919,7 +933,7 @@ export function UnitCutaway({
           {/* Diamond Counter-Flow Core */}
           <polygon
             points="332,128 434,222 332,316 230,222"
-            fill="url(#dtExchangerGrad)"
+            fill={`url(#${idp}ExchangerGrad)`}
             stroke="var(--accent-teal)"
             strokeOpacity="0.72"
             strokeWidth="1.8"
@@ -1371,15 +1385,17 @@ export function UnitCutaway({
             {...zoneHighlight("afterheat", "var(--accent-amber)")}
           />
           {afterheatActive && (
-            <rect
-              x="674"
-              y="94"
-              width="90"
-              height="70"
-              rx="10"
-              fill="url(#dtCoilAura)"
-              className="coil-glow-active"
-            />
+            <g style={{ opacity: 0.3 + 0.7 * heat }}>
+              <rect
+                x="674"
+                y="94"
+                width="90"
+                height="70"
+                rx="10"
+                fill={`url(#${idp}CoilAura)`}
+                className="coil-glow-active"
+              />
+            </g>
           )}
           <text
             x="719"
@@ -1401,7 +1417,9 @@ export function UnitCutaway({
               height="36"
               rx="2"
               fill={afterheatActive ? "var(--accent-amber)" : "var(--accent-orange)"}
-              fillOpacity={afterheatActive ? 0.88 : 0.34}
+              fillOpacity={afterheatActive ? 0.55 + 0.4 * heat : 0.34}
+              className={afterheatActive ? "coil-tube-hot" : undefined}
+              style={afterheatActive ? { animationDelay: `${(i * 0.18).toFixed(2)}s` } : undefined}
             />
           ))}
           <path
@@ -1448,6 +1466,7 @@ export function UnitCutaway({
             strokeOpacity="0.55"
             strokeWidth="1.4"
             className={waterStreamClass}
+            style={waterStyle}
           />
           <polygon points="702,170 698,178 706,178" fill="var(--accent-orange)" />
 
@@ -1470,6 +1489,7 @@ export function UnitCutaway({
             strokeOpacity="0.55"
             strokeWidth="1.4"
             className={waterStreamClass}
+            style={waterStyle}
           />
           <polygon points="740,196 736,188 744,188" fill="var(--accent-blue)" />
 
@@ -1807,6 +1827,20 @@ export function UnitCutaway({
           </g>
         )}
 
+    </>
+  );
+
+  return (
+    <div className="cutaway-wrap">
+      {!narrow && (
+      <div className="cutaway-desktop">
+        <svg
+          viewBox="0 0 920 416"
+          className="cutaway-svg motion-svg"
+          role="img"
+          aria-label={`Interaktiv teknisk principskitse af Dantherm HCH 5 MK1${hw.afterheat ? (hw.hac1 ? ", HAC 1 eftervarmeflade" : ", eftervarmeflade") : ""}${hw.waterSensors ? " og 1-Wire vandkreds" : ""}`}
+        >
+          {scene("dtD")}
       </svg>
       <div className="cutaway-footer" aria-label="Nøgletal i stor skrift">
         <div className={`cutaway-footer-grid tiles-${footerTiles}`}>
@@ -1860,8 +1894,10 @@ export function UnitCutaway({
         </div>
       </div>
       </div>
+      )}
 
-      {/* MOBILE TWO-CARD VIEW (<= 720px) */}
+      {/* MOBILE: den samme tegning i to udsnit (<= 720px) */}
+      {narrow && (
       <div className="cutaway-mobile">
         {/* Card 1: HCH 5 MK1 Ventilation & Counter-Flow Exchanger */}
         <div className="mobile-subcard">
@@ -1872,114 +1908,12 @@ export function UnitCutaway({
             </span>
           </div>
           <svg
-            viewBox="90 38 496 372"
-            className="cutaway-svg"
+            viewBox="0 30 578 386"
+            className="cutaway-svg motion-svg"
             role="img"
-            aria-label="Mobil-oversigt af Dantherm HCH 5 MK1 veksler, filtre og blæsere"
+            aria-label="Dantherm HCH 5 MK1: veksler, bypass, filtre og blæsere"
           >
-            <rect
-              x="96"
-              y="44"
-              width="480"
-              height="358"
-              rx="20"
-              fill="var(--unit-shell-fill)"
-              stroke="var(--unit-shell-stroke)"
-              strokeWidth="2"
-            />
-            <rect
-              x="105"
-              y="53"
-              width="462"
-              height="340"
-              rx="15"
-              fill="none"
-              stroke="var(--border-subtle)"
-              strokeWidth="1.2"
-              strokeDasharray="5 3"
-            />
-            <path
-              d={
-                bypassOpen
-                  ? "M 96 333 L 204 333 C 216 333, 218 220, 224 104 L 440 104 C 452 104, 456 126, 466 126 L 576 126"
-                  : "M 96 333 L 210 333 C 238 333, 256 294, 281 269 L 383 175 C 408 150, 428 126, 466 126 L 576 126"
-              }
-              fill="none"
-              stroke="var(--accent-cyan)"
-              strokeWidth="4"
-              strokeLinecap="round"
-              className={streamClass}
-              style={streamStyle}
-            />
-            <path
-              d="M 576 333 L 456 333 C 428 333, 408 294, 383 269 L 281 175 C 256 150, 236 126, 202 126 L 96 126"
-              fill="none"
-              stroke="var(--accent-purple)"
-              strokeWidth="3.8"
-              strokeLinecap="round"
-              className={streamClass}
-              style={streamStyle}
-            />
-            <PleatedFilter
-              x={114}
-              y={290}
-              width={86}
-              height={86}
-              title="INDBLÆS · F7"
-              badge={filterBadgeText}
-              accent={filterAccent}
-              highlighted={zoneHighlight("filter", filterAccent)}
-              onSelect={() => onSelectZone(activeZone === "filter" ? null : "filter")}
-            />
-            <PleatedFilter
-              x={466}
-              y={290}
-              width={100}
-              height={86}
-              title="UDSUG · G4"
-              badge={filterBadgeText}
-              accent={filterAccent}
-              highlighted={zoneHighlight("filter", filterAccent)}
-              onSelect={() => onSelectZone(activeZone === "filter" ? null : "filter")}
-            />
-            <g {...zoneProps("exchanger", "Modstrømsveksler og bypass")}>
-              <polygon
-                points="332,128 434,222 332,316 230,222"
-                fill="var(--unit-chamber-fill)"
-                stroke="var(--accent-teal)"
-                strokeWidth="2"
-              />
-              <rect
-                x="277"
-                y="199"
-                width="110"
-                height="46"
-                rx="11"
-                fill="var(--bg-surface-solid)"
-                stroke="var(--accent-teal)"
-                strokeWidth="1.5"
-              />
-              <text x="332" y="216" textAnchor="middle" fontSize="9.5" fontWeight="680" fill="var(--text-secondary)">
-                GENVINDING
-              </text>
-              <text x="332" y="236" textAnchor="middle" fontSize="15" fontWeight="760" fill="var(--accent-teal)">
-                {fmtInt(recoveryPct, "%")}
-              </text>
-            </g>
-            <g {...zoneProps("fans", "Indblæsnings- og udsugningsblæser")}>
-              <rect x="112" y="84" width="90" height="86" rx="12" fill="var(--unit-chamber-fill)" {...zoneHighlight("fans", "var(--accent-purple)")} />
-              <ScrollFan cx={140} cy={127} r={16} duration={extractFanDur} paused={paused} color="var(--accent-purple)" outletSide="left" />
-              <text x="180" y="120" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="var(--text-secondary)">Udsug</text>
-              <text x="180" y="138" textAnchor="middle" fontSize="12.5" fontWeight="750" fill="var(--text-primary)">{fmtInt(extractPct, "%")}</text>
-
-              <rect x="466" y="84" width="100" height="86" rx="12" fill="var(--unit-chamber-fill)" {...zoneHighlight("fans", "var(--accent-blue)")} />
-              <ScrollFan cx={490} cy={127} r={17} duration={supplyFanDur} paused={paused} color="var(--accent-blue)" outletSide="right" />
-              <text x="540" y="120" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="var(--text-secondary)">Indblæs</text>
-              <text x="540" y="138" textAnchor="middle" fontSize="12.5" fontWeight="750" fill="var(--text-primary)">{fmtInt(supplyPct, "%")}</text>
-            </g>
-            <text x="332" y="376" textAnchor="middle" fontSize="10" fontWeight="650" fill={condensing ? "var(--accent-blue)" : "var(--text-muted)"}>
-              {condensing ? "Kondensafledning aktiv (< 8 °C)" : "Kondensbakke (tør)"}
-            </text>
+            {scene("dtA")}
           </svg>
           <div className="mobile-pill-grid">
             <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-cyan)" }} onClick={() => onOpenChart("outdoor")}>
@@ -2019,6 +1953,14 @@ export function UnitCutaway({
             </span>
             )}
           </div>
+          <svg
+            viewBox={hw.afterheat ? "572 0 348 416" : "612 0 308 416"}
+            className="cutaway-svg cutaway-svg-right motion-svg"
+            role="img"
+            aria-label={hw.afterheat ? "Eftervarmeflade, vandkreds og bolig" : "Indblæsning og bolig"}
+          >
+            {scene("dtB")}
+          </svg>
           {hw.afterheat && (
           <div
             className="mobile-hac-bar"
@@ -2047,48 +1989,6 @@ export function UnitCutaway({
             </span>
           </div>
           )}
-          <div className="mobile-pill-grid">
-            {hw.afterheat && (
-            <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-cyan)" }} onClick={() => onOpenChart("beforeHeater")}>
-              <span className="mobile-pill-label">T2 Før flade</span>
-              <span className="mobile-pill-value">{fmtTemp(t2Temp)}</span>
-            </button>
-            )}
-            <button type="button" className="mobile-pill" style={{ borderColor: afterheatActive ? "var(--accent-amber)" : "var(--accent-teal)" }} onClick={() => onOpenChart("afterHeater")}>
-              <span className="mobile-pill-label">Indblæsning</span>
-              <span className="mobile-pill-value">{fmtTemp(supplyTemp)}</span>
-            </button>
-            {hw.waterSensors && (
-            <>
-            <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-amber)" }} onClick={() => onOpenChart("flowWater")}>
-              <span className="mobile-pill-label">Vand Fremløb</span>
-              <span className="mobile-pill-value">{fmtTemp(flowTemp)}</span>
-            </button>
-            <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-blue)" }} onClick={() => onOpenChart("returnWater")}>
-              <span className="mobile-pill-label">Vand Retur (RLV 15)</span>
-              <span className="mobile-pill-value">{fmtTemp(returnTemp)}</span>
-            </button>
-            <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-teal)" }} onClick={() => onOpenChart("waterDelta")}>
-              <span className="mobile-pill-label">ΔT Afkøling</span>
-              <span className="mobile-pill-value">{waterDelta !== null ? `${fmt(waterDelta, 1)} K` : "—"}</span>
-            </button>
-            </>
-            )}
-            {hw.hac1 && (
-            <button type="button" className="mobile-pill" style={{ borderColor: frostTemp !== null && frostTemp < 8 ? "var(--accent-red)" : "var(--accent-cyan)" }} onClick={() => onOpenChart("frost")}>
-              <span className="mobile-pill-label">T-frost Vand</span>
-              <span className="mobile-pill-value">{fmtTemp(frostTemp)}</span>
-            </button>
-            )}
-            <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-purple)" }} onClick={() => onOpenChart("extract")}>
-              <span className="mobile-pill-label">T3 Udsugning</span>
-              <span className="mobile-pill-value">{fmtTemp(extractTemp)}</span>
-            </button>
-            <button type="button" className="mobile-pill" style={{ borderColor: "var(--accent-teal)" }} onClick={() => onOpenChart("indoor")}>
-              <span className="mobile-pill-label">Bolig CO₂ / RH</span>
-              <span className="mobile-pill-value">{fmtInt(co2, "ppm")} · {fmtInt(indoorRh, "%")}</span>
-            </button>
-          </div>
           <div className="mobile-status-strip">
             {showAttic && <span>Loftrum: <strong>{fmtTemp(atticTemp)}</strong></span>}
             <span style={{ color: rs485Healthy ? "var(--accent-teal)" : "var(--accent-amber)" }}>
@@ -2098,6 +1998,7 @@ export function UnitCutaway({
           </div>
         </div>
       </div>
+      )}
 
       <p
         style={{

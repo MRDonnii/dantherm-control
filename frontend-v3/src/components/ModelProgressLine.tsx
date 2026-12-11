@@ -44,17 +44,10 @@ export function ModelProgressLine({ controller, onOpen, full = false }: ModelPro
             style={{
               color: "var(--text-secondary)",
               minWidth: 0,
-              // Højst to linjer, der ombrydes. En linje med nowrap gjorde siden bredere end mobilen i Safari
-              // (teksten skubbede panelet ud), 1.14.0-beta.26.
-              ...(full
-                ? {}
-                : {
-                    overflow: "hidden",
-                    display: "-webkit-box",
-                    WebkitBoxOrient: "vertical" as const,
-                    WebkitLineClamp: 2,
-                    overflowWrap: "anywhere" as const,
-                  }),
+              // Hele teksten ombrydes (1.14.0-beta.33). Før blev den skåret til to linjer; en linje med
+              // nowrap gjorde siden bredere end mobilen i Safari (1.14.0-beta.26), derfor overflowWrap.
+              overflowWrap: "anywhere" as const,
+              whiteSpace: "normal" as const,
             }}
           >
             {detail}

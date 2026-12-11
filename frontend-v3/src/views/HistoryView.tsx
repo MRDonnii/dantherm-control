@@ -327,8 +327,22 @@ function SyncChartPanel({
 
   const visibleSeries = series.filter(s => !hidden[s.key]);
 
-  const width = 680;
-  const height = 210;
+  // Grafen tegnes i sin rigtige bredde, så tal og streger har samme størrelse på telefon og PC.
+  const [measured, setMeasured] = useState<number | null>(null);
+  const hasSamples = samples.length > 0;
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(entries => {
+      const w = Math.round(entries[0]?.contentRect.width ?? 0);
+      if (w > 0) setMeasured(prev => (prev !== null && Math.abs(prev - w) < 2 ? prev : w));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hasSamples]);
+  const width = measured !== null ? Math.max(260, Math.min(1600, measured)) : 680;
+  const height = width < 520 ? 200 : 230;
+  const gradId = `hg-${id}`;
   const padLeft = 44;
   const padRight = rightUnit ? 42 : 14;
   const padTop = 14;
@@ -519,6 +533,14 @@ function SyncChartPanel({
             role="img"
             aria-label={title}
           >
+            <defs>
+              {paths.filter(p => p.fillD).map(({ series: s }) => (
+                <linearGradient key={s.key} id={`${gradId}-${s.key}`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={s.color} stopOpacity={0.24} />
+                  <stop offset="100%" stopColor={s.color} stopOpacity={0.02} />
+                </linearGradient>
+              ))}
+            </defs>
             {/* Horizontal grid + left/right Y ticks */}
             {yTicksLeft.map((val, idx) => {
               const y = padTop + plotH - (idx / Math.max(1, yTicksLeft.length - 1)) * plotH;
@@ -586,10 +608,12 @@ function SyncChartPanel({
             {/* Series fills & lines */}
             {paths.map(({ series: s, d, fillD }) => (
               <g key={s.key}>
-                {fillD && <path d={fillD} fill={s.color} fillOpacity={0.14} />}
+                {fillD && <path d={fillD} fill={`url(#${gradId}-${s.key})`} />}
                 {d && (
                   <path
                     d={d}
+                    className={s.dashed ? undefined : "chart-line"}
+                    pathLength={s.dashed ? undefined : 1}
                     fill="none"
                     stroke={s.color}
                     strokeWidth={s.dashed ? 1.8 : 2.1}
@@ -994,6 +1018,7 @@ export function HistoryView({ controller }: { controller: Dict }) {
               key: "supply_air_temperature",
               fallbackKey: "heating_coil_after_temperature",
               label: "Indblæsning",
+              fill: true,
               unit: "°C",
               color: "var(--accent-blue)",
             },
@@ -1048,6 +1073,7 @@ export function HistoryView({ controller }: { controller: Dict }) {
               key: "max_room_co2",
               fallbackKey: "co2",
               label: "Højeste rum-CO₂",
+              fill: true,
               unit: "ppm",
               color: "var(--accent-teal)",
               decimals: 0,
