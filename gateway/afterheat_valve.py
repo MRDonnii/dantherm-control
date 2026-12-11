@@ -1303,6 +1303,8 @@ class ValveSupervisor:
         self.last_result: dict[str, object] = {}
         # The owner's measurement of where the valve starts to pass water (valve_crack_test, 1.14.0-beta.19).
         self.crack_test = CrackTest()
+        # Why the opening-point measurement cannot start now (None: it can, or it runs), 1.14.0-beta.25.
+        self.crack_blocked: str | None = None
         self.resume_percent: float | None = None  # the law's opening before the measurement
         self.closed_since: float | None = None  # the valve at `low` without a pulse since (clock)
         self.seat_leak = False
@@ -1502,8 +1504,10 @@ class ValveSupervisor:
         return percent, STOP_HOLD_S
 
     def hold_remaining(self, wall: float) -> float:
-        """Seconds the Shelly still holds the opening from before a planned stop (0: no hold)."""
-        return 0.0 if self.hold_until is None else max(0.0, self.hold_until - wall)
+        """Seconds the Shelly still holds the opening from before a planned stop (0: no hold); never more than
+        STOP_HOLD_S (1.14.0-beta.25: the Pi has no clock of its own, and a wall clock set back at boot made the
+        difference to the saved end hours long; the Shelly's own timer, not renewed in the hold, ends it anyway)."""
+        return 0.0 if self.hold_until is None else clamp(self.hold_until - wall, 0.0, float(STOP_HOLD_S))
 
     def _check_hold(self, inp: PilotInputs, s: ValveSettings, block: str | None, coil_warm: bool,
                     wall: float) -> None:
@@ -1518,6 +1522,8 @@ class ValveSupervisor:
         # reason to end the hold (1.14.0-beta.24; another master that is known does end it).
         undecided = block == NOT_MASTER and inp.master_pending
         saved = self.saved
+        if self.hold_until - wall > STOP_HOLD_S:
+            self.hold_until = wall + STOP_HOLD_S  # the wall clock was set back (see hold_remaining)
         if (self.driving or wall >= self.hold_until or self.state != STATE_HAC1
                 or saved is None or saved["key"] != self._saved_key(s)
                 or (block is not None and fresh and not undecided) or self.frost_hold_until is not None
@@ -1622,6 +1628,7 @@ class ValveSupervisor:
             stop = self._crack_stop_reason(inp, s, raw, frost, clock)
             if stop is not None:
                 self._crack_end(stop, wall)
+        self.crack_blocked = None if self.crack_test.running else self._crack_refusal(inp, s, raw, frost)
         result = None
         self.model_average = None
         self.model_lag = 0.0
@@ -1880,6 +1887,8 @@ class ValveSupervisor:
         view = self.crack_test.view()
         why = (f"Finder ventilens åbningspunkt · {view['step']}" if self.crack_test.running
                else "Målingen af ventilens åbningspunkt er færdig")
+        if self.crack_test.running and view.get("fan_hold_text"):
+            why = f"{why} · {view['fan_hold_text']}"
         return {"output_percent": out, "wanted_percent": None, "override": "crack_test", "why": why,
                 "continuous_percent": None, "limits": (float(s.pulse_low), float(s.pulse_high)),
                 "motor_position_percent": None if position is None else round(position, 1)}
@@ -1974,7 +1983,7 @@ class ValveSupervisor:
                                            if pulse and result.get("pulse_active") is True else None),
             "afterheat_valve_pulse_crack_percent": (num(result.get("pulse_crack_percent"))
                                                     if pulse and result.get("pulse_active") is True else None),
-            "afterheat_valve_crack_test": self.crack_test.view(),
+            "afterheat_valve_crack_test": {**self.crack_test.view(), "blocked_reason": self.crack_blocked},
             # Water passing the closed seat (1.14.0-beta.20): a note only (None while the Pi does not drive).
             "afterheat_valve_seat_leak": self.seat_leak if self.driving else None,
             "afterheat_valve_seat_leak_text": self.seat_leak_text if self.driving else None,

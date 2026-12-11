@@ -18,7 +18,7 @@ sys.path[:0] = [str(ROOT / "gateway"), str(ROOT / "tests")]
 
 import afterheat_control as ac  # noqa: E402
 from afterheat_actuators import AlgorithmControl, AlgorithmPilot  # noqa: E402
-from afterheat_control import (HAC1_SPEC, PRIOR_LIFT, REID_MIN_S, SEAT, CoilModel, interp, inverse,  # noqa: E402
+from afterheat_control import (FAN_EXP_PRIOR, HAC1_SPEC, PRIOR_LIFT, REID_MIN_S, SEAT, CoilModel, interp, inverse,  # noqa: E402
                                seat_levels)
 from afterheat_sim import SeatValvePlant, seat_model  # noqa: E402
 from afterheat_valve import ValveLaw, ValveSupervisor  # noqa: E402
@@ -44,7 +44,7 @@ def wandering_seat(model: CoilModel, minutes: float, *, sd=0.4, corr=45.0, seed=
     """The live situation: the averaged opening wanders (sd ``sd`` %, correlated over ``corr`` s, in the pulse
     law's 0.25 % steps) around ``mean`` % (or ``mean(minute)``); the coil answers after 50 s with lags 90/160 s; the sensor is noisy."""
     rng = random.Random(seed)
-    scale = (36.0 / FAN) ** 0.2 * (WATER - BEFORE) / 26.0
+    scale = (36.0 / FAN) ** FAN_EXP_PRIOR * (WATER - BEFORE) / 26.0
     wander, air, shown = 0.0, None, []
     for i in range(int(minutes * 60)):
         now = 1000.0 + i

@@ -68,7 +68,13 @@ SCALE_RANGE = (0.2, 5.0)
 # 2026-11-23..25 at 26, 36 and 50 % fan fit ~0.18 (the throttled water, not the air, limits
 # the heat: a level lifts nearly the same at any fan). 1.0 (all the heat into less air) made
 # the model expect ~40 % too much at 26 % and ~30 % too little at 50 %. Re-fitted with the lags.
-FAN_EXP_PRIOR = 0.2
+# 1.14.0-beta.25: the prior moved to 0.6. At the Shelly's seat the valve throttles the water, so the coil gives
+# about the same heat at any airflow and the lift follows the airflow (exponent ~1 on the air, ~0.4-0.6 on the
+# percent: the supply's speed is ~565 + 24 rpm a %). The live re-fits on the seat 2026-12-11 found 0.63, 0.81
+# and 0.99, and under beta.23 the unit's frost reduction (34 % written, ~15 % running) made every pulse warm the
+# air about twice what the model expected ((34/15) ** 0.85 = 2). The fan's part is now fitted on its own on the
+# minutes around fan changes (see REID_FAN_*): the overall fit cannot see it (few minutes move the fan).
+FAN_EXP_PRIOR = 0.6
 FAN_EXP_RANGE = (0.0, 1.2)
 # Prior lift (K at the reference) per level and the prior dynamics: the live RLV-2 fit 2026-11-25
 # (balancing valve at 2 turns, 36 % fan, water ~44 C over ~18 C air), with step 1 from the
@@ -131,6 +137,15 @@ LMS_TIME_S = 300.0
 # The model's own score: the air predicted CHECK_AHEAD_S ahead against what came, last hour.
 CHECK_AHEAD_S = 60.0
 CHECK_MEMORY_S = 3600.0
+# 1.14.0-beta.25: no check is scored for this long after the filter starts again (a restart, a gap, another
+# air sensor): its first minutes are the start's transient, not the model (two dead times, about a rising lag:
+# the heat in transit when the filter starts). The main cause live was the air sensor (afterheat_air_source
+# STARTUP_GRACE_S); a learned model's state word also needs enough checks (afterheat_actuators). Live 2026-12-11 06:15 the six
+# checks after the beta.24 restart (HAC1's sensor ~1.2 K under the own one for 5 min, then back) scored
+# 1.52 K and a learned model (342 min, 4 re-fits) showed "Usikker". The checks of the last hour are saved with
+# the model (at most CHECK_SAVE_MAX), so a restart no longer starts the score from nothing.
+CHECK_START_S = 120.0
+CHECK_SAVE_MAX = 120
 # Holdout-gated re-identification of the lag and the dead time.
 REID_EVERY_S = 30 * 60.0
 REID_BUFFER_S = 3 * 3600.0
@@ -165,6 +180,16 @@ REID_LIFT_RIDGE = 0.01
 # (K^2 residual per K^2 offset): free offsets left only the differences between the lifts in
 # use, and step 1 drifted off where step 0 was seldom used.
 REID_OFFSET_WEIGHT = 0.25
+# 1.14.0-beta.25: the fan's exponent, fitted on its own on the minutes around fan changes (the overall fit
+# hardly sees it: live 2026-12-11 06:06 holdout 0.218 -> 0.217 K with 0.99 against 0.81). A change counts at
+# REID_FAN_STEP_PERCENT between two logged rows; the window runs REID_FAN_BEFORE_S before to REID_FAN_AFTER_S
+# after it; at least REID_FAN_MIN_CHANGES changes. The rest of the model is held as it is. Adopted in full on
+# REID_REL_GAIN / REID_ABS_GAIN_K of those minutes, partly (REID_PARTIAL_SHARE) on REID_PARTIAL_GAIN.
+REID_FAN_STEP_PERCENT = 4.0
+REID_FAN_BEFORE_S = 120.0
+REID_FAN_AFTER_S = 480.0
+REID_FAN_MIN_CHANGES = 2
+REID_FAN_GRID = 0.1
 
 # Safety layer.
 # The comfort statistics' "under" share (afterheat_data, history) counts from this.
@@ -188,6 +213,8 @@ LOWER_DEEPENS_K = 0.05
 RATE_AHEAD_TICKS = 2
 PINGPONG_CHANGES = 3
 PINGPONG_HOLD_TICKS = 4
+# 1.14.0-beta.25: the guard fired every ~5 min all night (live 2026-12-11, one log line each): noted at most this often.
+PINGPONG_LOG_EVERY_S = 3600.0
 WARM_BIAS_K = 0.3
 WARM_BIAS_RANGE_K = (0.0, 1.0)
 FROST_MARGIN_K = 0.2
@@ -442,6 +469,11 @@ class CoilModel:
         # Open-loop checks (due at, predicted air) and the errors seen (when, K).
         self.checks: deque[tuple[float, float]] = deque()
         self.check_errors: deque[tuple[float, float]] = deque()
+        # No check is scored before this (see CHECK_START_S); the air sensor last seen (see observe); the state
+        # word last judged on enough checks (afterheat_actuators.MODEL_VERDICT_MIN_CHECKS), kept over a restart.
+        self.check_from: float | None = None
+        self.source: str | None = None
+        self.verdict: str | None = None
         self.samples = 0
         self.last_scale = 1.0
 
@@ -514,14 +546,22 @@ class CoilModel:
 
     # --------------------------------------------------------- filter/learn
     def observe(self, now: float, air: float, output: float, fan: float | None, water: float | None,
-                air_in: float | None, lag: float = 0.0) -> None:
+                air_in: float | None, lag: float = 0.0, source: str | None = None) -> None:
         """One measurement (any rate): log the output, advance and correct the filter, learn.
 
         ``lag`` (s, 1.14.0-beta.21): the output is a mean whose middle lies this long ago (the Shelly's
         opening averaged over a pulse period, afterheat_valve): it is logged at that time (never before the
-        last logged output), so the dead time stays the coil's own and not the coil's less half a period."""
+        last logged output), so the dead time stays the coil's own and not the coil's less half a period.
+        ``source`` (1.14.0-beta.25): which sensor measured ``air`` ("hac1" / "onewire"); when it changes the
+        filter starts again from the new reading (the two sensors differ by up to ~1.5 K: the step is no
+        heat) and the next CHECK_START_S are not scored."""
         if num(air) is None or num(output) is None:
             return
+        if isinstance(source, str):
+            if self.source is not None and source != self.source and self.x is not None:
+                LOG.info("Afterheat model: air sensor %s -> %s, the filter starts again", self.source, source)
+                self.x = None
+            self.source = source
         if num(air_in) is not None and -30 < float(air_in) < 50:
             self.air_in_last = float(air_in)
         at = now - clamp(num(lag) or 0.0, 0.0, DEAD_RANGE_S[1])
@@ -544,6 +584,9 @@ class CoilModel:
             self.offset = clamp(air - base - scale * self.lift_at(self.output_at(now - self.dead)),
                                 -OFFSET_LIMIT_K, OFFSET_LIMIT_K)
             self.updated = now
+            # The start's transient is not the model's error (see CHECK_START_S); predictions from before go.
+            self.check_from = now + CHECK_START_S
+            self.checks.clear()
         else:
             t = start = self.updated
             while t < now - 1e-6:
@@ -590,12 +633,12 @@ class CoilModel:
         """Score the model: the air it said CHECK_AHEAD_S ago against the air now."""
         while self.checks and self.checks[0][0] <= now + 1.0:
             due, predicted = self.checks.popleft()
-            if now - due <= 10.0:
+            if now - due <= 10.0 and (self.check_from is None or due - CHECK_AHEAD_S >= self.check_from - 1.0):
                 self.check_errors.append((now, air - predicted))
         while self.check_errors and now - self.check_errors[0][0] > CHECK_MEMORY_S:
             self.check_errors.popleft()
         if not self.checks or now - (self.checks[-1][0] - CHECK_AHEAD_S) >= CHECK_AHEAD_S:
-            if self.x is not None:
+            if self.x is not None and (self.check_from is None or now >= self.check_from - 1.0):
                 path = self.simulate(now, [self.output_at(now)], OutputSpec(period=CHECK_AHEAD_S, apply_delay_s=0.0),
                                      scale, base, step_s=15.0)
                 self.checks.append((now + CHECK_AHEAD_S, path[-1]))
@@ -879,10 +922,9 @@ class CoilModel:
         ranges = {"tau_up": TAU_RANGE_S, "tau_down": TAU_RANGE_S, "dead": DEAD_RANGE_S, "gain": (0.5, 2.0),
                   "fan_exp": FAN_EXP_RANGE}
         factors = (0.7, 0.85, 1.0, 1.18, 1.4)
+        # The fan's exponent is fitted on its own (see REID_FAN_STEP_PERCENT, _refit_fan), not here: the free run
+        # on all minutes hardly sees it and moved it on noise.
         keys = ["tau_up", "tau_down", "dead"]
-        fans = [row[5] for row in rows]
-        if max(fans) - min(fans) >= 8.0:
-            keys.append("fan_exp")  # (only identifiable when the fan has moved in the buffer)
         lift = self.table()
 
         def fit(p: dict[str, float], segments: list[list], trial: list[float]) -> float:
@@ -905,6 +947,7 @@ class CoilModel:
                     if value < best - 1e-6:
                         best, params = value, trial
         lift = self._fit_lift(training, params, lift)
+        fan = self._refit_fan(rows, start)
         prior = fit(start, holdout, self.table())
         fitted = fit(params, holdout, lift)
         finite = math.isfinite(prior) and math.isfinite(fitted)
@@ -914,20 +957,19 @@ class CoilModel:
                           "accepted": 1.0 if accepted else (0.5 if partly else 0.0),
                           **{k: round(v, 3) for k, v in params.items()},
                           **{f"lift{node}": round(lift[node], 2) for node in range(1, 4)},
-                          **({"lift_seat": round(lift[SEAT], 2)} if self.seat is not None else {})}
+                          **({"lift_seat": round(lift[SEAT], 2)} if self.seat is not None else {}),
+                          **(fan or {})}
         if partly:
             share = REID_PARTIAL_SHARE
             self.tau_up *= (params["tau_up"] / self.tau_up) ** share
             self.tau_down *= (params["tau_down"] / self.tau_down) ** share
             self.dead *= (params["dead"] / self.dead) ** share
-            self.fan_exp += share * (params["fan_exp"] - self.fan_exp)
             self._set_table([old + share * (new - old) for old, new in zip(self.table(), lift)])
             LOG.info("Afterheat model moved toward a re-fit: tau up %.0f s, down %.0f s, dead time %.0f s, "
                      "fan exponent %.2f, lift 1-3 %s K (holdout %.2f -> %.2f K)", self.tau_up, self.tau_down,
                      self.dead, self.fan_exp, "/".join(f"{v:.1f}" for v in self.lift[1:4]), prior, fitted)
         if accepted:
             self.tau_up, self.tau_down, self.dead = params["tau_up"], params["tau_down"], params["dead"]
-            self.fan_exp = params["fan_exp"]
             self._set_table([clamp(value * params["gain"], 0.0, LIFT_MAX_K) for value in lift])
             self.reid_accepted += 1
             LOG.info("Afterheat model re-fitted: tau up %.0f s, down %.0f s, dead time %.0f s, fan exponent %.2f, "
@@ -935,7 +977,59 @@ class CoilModel:
                      "/".join(f"{v:.1f}" for v in self.lift[1:4]), prior, fitted)
         if accepted or partly:
             self._monotone(1)
+        if fan is not None and fan["fan_accepted"] > 0:
+            before = self.fan_exp
+            share = 1.0 if fan["fan_accepted"] >= 1.0 else REID_PARTIAL_SHARE
+            self.fan_exp = clamp(self.fan_exp + share * (fan["fan_exp_fit"] - self.fan_exp), *FAN_EXP_RANGE)
+            LOG.info("Afterheat model: fan exponent %.2f -> %.2f (around fan changes %.2f -> %.2f K)", before,
+                     self.fan_exp, fan["fan_rmse_prior"], fan["fan_rmse_fitted"])
+        self.reid_last["fan_exp"] = round(self.fan_exp, 3)
         return self.reid_last
+
+    def _fan_segments(self, rows: list[tuple]) -> list[list]:
+        """The logged rows around each change of the fan (see REID_FAN_STEP_PERCENT), one segment per change."""
+        changes = [b[0] for a, b in zip(rows, rows[1:])
+                   if abs(b[5] - a[5]) >= REID_FAN_STEP_PERCENT and b[0] - a[0] <= 3 * REID_SAMPLE_S]
+        windows: list[list[float]] = []
+        for at in changes:
+            if windows and at - REID_FAN_BEFORE_S <= windows[-1][1]:
+                windows[-1][1] = at + REID_FAN_AFTER_S  # (a change close after another: one window)
+            else:
+                windows.append([at - REID_FAN_BEFORE_S, at + REID_FAN_AFTER_S])
+        segments = []
+        for start, end in windows:
+            segments.extend(self._segments([row for row in rows if start <= row[0] <= end]))
+        return segments if len(changes) >= REID_FAN_MIN_CHANGES else []
+
+    def _refit_fan(self, rows: list[tuple], params: dict[str, float]) -> dict[str, float] | None:
+        """The fan's exponent that predicts the minutes around fan changes best, the rest held as in use.
+
+        Returns the trial (fan_exp_fit, fan_rmse_prior / fan_rmse_fitted on those minutes, fan_accepted 1 / 0.5 /
+        0 as in ``reidentify``) or None without enough fan changes in the buffer."""
+        segments = self._fan_segments(rows)
+        if not segments:
+            return None
+        table = self.table()
+
+        def rmse(value: float) -> float:
+            result = self._rmse(segments, params["tau_up"], params["tau_down"], params["dead"], 1.0, value, table)
+            return math.inf if result is None else result
+
+        low, high = FAN_EXP_RANGE
+        grid = [round(low + i * REID_FAN_GRID, 3) for i in range(int(round((high - low) / REID_FAN_GRID)) + 1)]
+        best = min(grid, key=rmse)
+        for value in (best - REID_FAN_GRID / 2, best + REID_FAN_GRID / 2):
+            value = clamp(value, low, high)
+            if rmse(value) < rmse(best) - 1e-6:
+                best = value
+        prior, fitted = rmse(self.fan_exp), rmse(best)
+        if not (math.isfinite(prior) and math.isfinite(fitted)):
+            return None
+        accepted = fitted <= (1 - REID_REL_GAIN) * prior and prior - fitted >= REID_ABS_GAIN_K
+        partly = not accepted and fitted <= (1 - REID_PARTIAL_GAIN) * prior
+        return {"fan_exp_fit": round(best, 3), "fan_rmse_prior": round(prior, 3), "fan_rmse_fitted": round(fitted, 3),
+                "fan_accepted": 1.0 if accepted else (0.5 if partly else 0.0),
+                "fan_segments": float(len(segments))}
 
     # ----------------------------------------------------------- prediction
     def steady(self, output: float, scale: float, base: float) -> float:
@@ -983,6 +1077,9 @@ class CoilModel:
                 "reid_accepted": self.reid_accepted, "reid_tried": self.reid_tried,
                 "offset": round(self.offset, 3), "air_in": self.air_in_last, "samples": self.samples,
                 "reid_last": self.reid_last, "lift_fit": True,
+                # The minute-ahead checks of the last hour and the state word on them (1.14.0-beta.25).
+                "checks": [[round(t, 1), round(e, 3)] for t, e in list(self.check_errors)[-CHECK_SAVE_MAX:]],
+                "verdict": self.verdict,
                 "seat": ([self.seat[0], self.seat[1], round(self.seat_lift, 4)] if self.seat is not None else None)}
 
     @classmethod
@@ -1027,6 +1124,14 @@ class CoilModel:
             model.reid_last = {str(k): float(v) for k, v in last.items()}
         air_in = num(data.get("air_in"))
         model.air_in_last = air_in if air_in is not None and -30 < air_in < 50 else None
+        checks = data.get("checks")
+        if isinstance(checks, list):
+            for item in checks[-CHECK_SAVE_MAX:]:
+                if (isinstance(item, (list, tuple)) and len(item) == 2 and num(item[0]) is not None
+                        and num(item[1]) is not None and abs(float(item[1])) < 50):
+                    model.check_errors.append((float(item[0]), float(item[1])))
+        verdict = data.get("verdict")
+        model.verdict = verdict if verdict in ("ready", "uncertain") else None
         return model
 
 
@@ -1066,6 +1171,9 @@ class SafetyLayer:
     hold_output: float | None = None
     hold_until: float | None = None
     overrides: deque = field(default_factory=deque)
+    # The ping-pong note in the log (1.14.0-beta.25): at most once per PINGPONG_LOG_EVERY_S, with the count.
+    pingpong_logged_at: float | None = None
+    pingpong_unlogged: int = 0
 
     def reset(self) -> None:
         self.changes.clear()
@@ -1095,8 +1203,11 @@ class SafetyLayer:
             warm = air is not None and target is not None and air - target > warm_bias
             self.hold_output = min(output, previous) if warm else max(output, previous)
             self.hold_until = now + PINGPONG_HOLD_TICKS * period
-            LOG.info("Afterheat safety: output went back and forth every tick; %s kept for %d ticks",
-                     self.hold_output, PINGPONG_HOLD_TICKS)
+            self.pingpong_unlogged += 1
+            if self.pingpong_logged_at is None or not 0 <= now - self.pingpong_logged_at < PINGPONG_LOG_EVERY_S:
+                LOG.info("Afterheat safety: output went back and forth every tick %d time(s) since the last note; "
+                         "now %.2f kept for %d ticks", self.pingpong_unlogged, self.hold_output, PINGPONG_HOLD_TICKS)
+                self.pingpong_logged_at, self.pingpong_unlogged = now, 0
 
     def recent_changes(self, now: float) -> int:
         while self.changes and now - self.changes[0][0] > RATE_WINDOW_S:

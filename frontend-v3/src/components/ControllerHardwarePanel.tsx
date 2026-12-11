@@ -396,7 +396,7 @@ export function ControllerHardwarePanel({
               <button
                 type="button"
                 className="btn-secondary"
-                disabled={crackBusy || (!crack.running && !(shellyOn && valve.controller === "shelly"))}
+                disabled={crackBusy || (!crack.running && (!!crack.blockedReason || !(shellyOn && valve.controller === "shelly")))}
                 onClick={() => sendCrackTest(crack.running ? "stop" : "start")}
               >
                 {crack.running ? "Stop målingen" : "Find ventilens åbningspunkt"}
@@ -419,6 +419,12 @@ export function ControllerHardwarePanel({
             <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
               Ventilen åbner lidt ad gangen (1 % mere hvert minut eller to), mens luften efter fladen måles med egen føler. Så ses det, hvor vandet begynder at løbe, og hvor meget varmere luften bliver for hver % over det. Virker kun, når Shellyen styrer ventilen, og det ikke fryser. Intet ændres af sig selv: du vælger selv at bruge forslaget og gemme.
             </div>
+            {!crack.running && crack.blockedReason && (
+              <div style={{ fontSize: "0.78rem", color: "var(--warning, #b7791f)" }}>Kan ikke startes nu: {crack.blockedReason}</div>
+            )}
+            {crack.running && crack.fanHoldText && (
+              <div style={{ fontSize: "0.78rem", color: "var(--text-primary)" }}>{crack.fanHoldText}</div>
+            )}
             {crack.text && (
               <div style={{ fontSize: "0.78rem", color: "var(--text-primary)" }}>
                 {crack.text}

@@ -28,6 +28,11 @@ AIR_RANGE_C = (-20.0, 60.0)  # outside: a faulty reading
 DISAGREE_K = 3.0             # the two readings this far apart ...
 DISAGREE_S = 120.0           # ... for this long: back to T2AH
 RETURN_S = 300.0             # healthy this long after a fall back: back to the own sensor
+# 1.14.0-beta.25: right after a start the own sensor has not been read yet. That is no fall back (which waits
+# RETURN_S before trusting it again): live 2026-12-11 06:15 every restart steered 5 min by T2AH, ~1.2 K under
+# the own sensor, and the coil model took the two steps for its own error. For this long after the first look
+# a missing reading only uses T2AH for that look.
+STARTUP_GRACE_S = 120.0
 
 # Suggesting a sensor for the after-coil role (never assigned without the owner).
 SUGGEST_TRACK_K = 1.5        # within this of T2AH
@@ -80,6 +85,8 @@ class AirSourceSelector:
         self.healthy_since: float | None = None
         self.fallback_reason: str | None = None
         self.fallbacks = 0
+        self.first_look: float | None = None
+        self.seen_own = False  # a fresh own reading has been seen since the start
 
     def reset(self) -> None:
         self.fallen_back = False
@@ -125,10 +132,17 @@ class AirSourceSelector:
         low = min(safety) if safety else None
         hac1_choice = dict(setting=setting, active="hac1", value=_num(hac1), age=_num(hac1_age), high=high, low=low,
                            onewire=own, onewire_age=own_age if own is not None else None)
+        if self.first_look is None:
+            self.first_look = now
+        if own is not None:
+            self.seen_own = True
         if setting != "onewire":
             self.reset()
             return AirChoice(reason=None, **hac1_choice)
         problem = self._problem(now, own, raw_own is not None and own_age is not None, t2ah)
+        if problem is not None and own is None and not self.seen_own and now - self.first_look < STARTUP_GRACE_S:
+            return AirChoice(reason="Egen føler er ikke læst endnu efter start: HAC1's føler bruges et øjeblik",
+                             **hac1_choice)
         if problem is not None:
             if not self.fallen_back:
                 self.fallbacks += 1

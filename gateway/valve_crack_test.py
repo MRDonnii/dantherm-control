@@ -237,6 +237,8 @@ class CrackTest:
         self.settled = False
         self.last_air_at: float | None = None
         self.key: tuple | None = None             # the settings the measurement started with
+        # The fan level the controller holds while this runs (controller_core._crack_fan_hold, 1.14.0-beta.25).
+        self.fan_hold_level: int | None = None
 
     @property
     def running(self) -> bool:
@@ -419,7 +421,10 @@ class CrackTest:
                 step = f"Trin {index + 1} af {len(steps)}: {_d(self.opening, 0)} % · {PHASE_WORDS['step']}"
         else:
             step = None
-        return {"status": self.status, "step": step, "reason": self.reason, "started_at": self.started_at,
+        hold = self.fan_hold_level if self.status == RUNNING else None
+        return {"status": self.status, "step": step,
+                "fan_hold_level": hold,
+                "fan_hold_text": None if hold is None else f"Blæseren holdes på trin {hold} under målingen", "reason": self.reason, "started_at": self.started_at,
                 "ended_at": self.ended_at, "low_percent": self.low or None, "high_percent": self.high or None,
                 "baseline_c": None if self.base_air is None else round(self.base_air, 2),  # (while running)
                 "results": [dict(r) for r in self.results], "suggestion": self.suggestion}

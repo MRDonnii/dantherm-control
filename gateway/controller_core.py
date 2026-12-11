@@ -75,6 +75,15 @@ from advanced_control import (
 AFTERHEAT_OUTDOOR_CUTOFF_C = 15.0
 
 VALID_MODES = {"local_auto", "smart_auto", "manual"}
+# 1.14.0-beta.25: the valve's opening-point measurement (owner-started, 20-40 min) needs a steady fan: in
+# Smart Auto the level moved too often for it to finish (live 2026-12-11 06:44 4 -> 3 stopped it after 100 s).
+# While it runs the automatic level stands on the level it started at, at most CRACK_FAN_HOLD_MAX_S. Only the
+# everyday automatic choices are held (CRACK_FAN_HOLD_SOURCES); the owner's own choices (manual, Quick Boost,
+# Køl, holiday, fireplace, standby, bonfire), cooling and night cooling go through, and so does a rise for
+# really poor air (HA's boost demand, a bathroom drying out, humidity or CO2 over the limit plus hysteresis).
+# A level that changes anyway stops the measurement as before ("Ventilatoren skiftede hastighed").
+CRACK_FAN_HOLD_MAX_S = 45 * 60
+CRACK_FAN_HOLD_SOURCES = frozenset({"local_auto", "ha_smart", "local_fallback", "night", "dry_protection"})
 VALID_DEMANDS = {"low", "normal", "high", "boost"}
 VALID_BYPASS = {"off", "on"}
 VALID_QUICK_BOOST_MINUTES = {0, 15, 30, 60}
@@ -2207,6 +2216,8 @@ class ControllerEngine:
         self.afterheat_valve = ValveSupervisor(
             state_path=Path(config_path).with_name("afterheat_valve_state.json") if config_path else None)
         self.water_side = WaterSide()  # the coil's water side (1.14.0-beta.20)
+        # The fan level held for the opening-point measurement (see CRACK_FAN_HOLD_MAX_S): {"level", "since"}.
+        self.crack_hold: dict[str, float] | None = None
         self.last_valve: dict[str, object] = {}
         self.current_auto_level: int | None = None
         self.last_level_change = 0.0
@@ -2432,6 +2443,43 @@ class ControllerEngine:
             self.auto_level_owner = owner
         self.current_auto_level = current
         return current, held
+
+    def _crack_fan_hold(self, level: int, source: str, reason: str, flags: dict[str, bool],
+                        now_ts: float) -> tuple[int, str]:
+        """Hold the fan level while the valve's opening-point measurement runs (see CRACK_FAN_HOLD_MAX_S)."""
+        test = getattr(self.afterheat_valve, "crack_test", None)
+        flags["crack_fan_hold_active"] = False
+        if test is None or not test.running:
+            self.crack_hold = None
+            if test is not None:
+                test.fan_hold_level = None
+            return level, reason
+        d = self.config.data
+        if self.crack_hold is None:
+            # The level the fan ran at when the measurement started (applied at the last look).
+            started = d.get("effective_level")
+            held = int(started) if isinstance(started, int) and not isinstance(started, bool) else int(level)
+            self.crack_hold = {"level": held, "since": now_ts}
+        held = int(self.crack_hold["level"])
+        if (not 0 <= now_ts - float(self.crack_hold["since"]) <= CRACK_FAN_HOLD_MAX_S or d["mode"] == "manual"
+                or source not in CRACK_FAN_HOLD_SOURCES or (level > held and self._air_urgent())):
+            test.fan_hold_level = None
+            return level, reason
+        test.fan_hold_level = held
+        if level != held:
+            flags["crack_fan_hold_active"] = True
+            reason = f"{reason}; blæseren holdes på trin {held} under målingen af ventilens åbningspunkt"
+        return held, reason
+
+    def _air_urgent(self) -> bool:
+        """The air needs more now, whatever holds the level: HA's boost demand, a bathroom drying out, or the
+        unit's own humidity or CO2 over its limit plus hysteresis."""
+        d = self.config.data
+        if d["mode"] == "smart_auto" and (d.get("ha_demand") == "boost" or d.get("ha_bathroom_drying")):
+            return True
+        rh, unit_co2 = self.measurements.get("rh"), self._unit_co2_input()
+        return bool((isinstance(rh, (int, float)) and rh > float(d["rh_setpoint"]) + float(d["rh_hysteresis"]))
+                    or (unit_co2 is not None and unit_co2[0] > int(d["co2_setpoint"]) + int(d["co2_hysteresis"])))
 
     def _stop_cooling(self, now_ts: float, reason: str) -> None:
         if self.cooling_active:
@@ -3615,6 +3663,7 @@ class ControllerEngine:
                 d["outdoor_daily_means"] = [list(day) for day in self.outdoor_history.days]
                 self.config.save()
             level, source, reason, effective_bypass, flags = self._automation_overlay(level, source, reason, now)
+            level, reason = self._crack_fan_hold(level, source, reason, flags, now)
             # With the fans stopped (standby or bonfire) the water coil would heat
             # still air, so the afterheat is switched off and restored afterwards.
             # The frost lock keeps it on whatever was chosen.

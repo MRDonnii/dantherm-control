@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "gateway"), str(ROOT / "tests")]
 
-from afterheat_air_source import (DISAGREE_S, ONEWIRE_STALE_S, RETURN_S, AirSourceSelector,  # noqa: E402
+from afterheat_air_source import (DISAGREE_S, ONEWIRE_STALE_S, RETURN_S, STARTUP_GRACE_S, AirSourceSelector,  # noqa: E402
                                   suggest_after_coil)
 from afterheat_valve import AIR_STEER_DOWN_C, UPDATE_S, ValveLaw  # noqa: E402
 from controller_core import ControllerError, ControllerState, HardwareAdapter  # noqa: E402
@@ -90,10 +90,34 @@ class SelectorTests(unittest.TestCase):
         for (own, age), words in cases:
             with self.subTest(words=words):
                 sel = AirSourceSelector()
-                choice = sel.select(0.0, "onewire", own, age, 22.0, 2.0)
+                sel.select(0.0, "hac1", None, None, 22.0, 2.0)  # running a while (past the start's grace)
+                choice = sel.select(STARTUP_GRACE_S, "onewire", own, age, 22.0, 2.0)
                 self.assertEqual((choice.active, choice.value), ("hac1", 22.0))
                 self.assertIn(words, choice.reason)
                 self.assertIn("HAC1's føler bruges", choice.reason)
+
+    def test_no_reading_yet_after_a_start_is_no_fall_back(self):
+        """1.14.0-beta.25: every restart steered 5 min by T2AH (~1.2 K under the own sensor): the own sensor
+        had simply not been read yet at the first look, which counted as a fall back (RETURN_S)."""
+        sel = AirSourceSelector()
+        first = sel.select(0.0, "onewire", None, None, 22.0, 2.0)
+        self.assertEqual(first.active, "hac1")
+        self.assertIn("ikke læst endnu", first.reason)
+        self.assertFalse(sel.fallen_back)
+        self.assertEqual(sel.fallbacks, 0)
+        later = sel.select(10.0, "onewire", 23.4, 1.0, 22.2, 2.0)
+        self.assertEqual((later.active, later.value), ("onewire", 23.4))  # at once, not after 5 min
+        # Once the own sensor has been seen, missing it is a real fall back again (also inside the grace).
+        gone = sel.select(20.0, "onewire", None, None, 22.2, 2.0)
+        self.assertEqual(gone.active, "hac1")
+        self.assertTrue(sel.fallen_back)
+        # ... and a sensor that never answers falls back once the grace is over.
+        sel = AirSourceSelector()
+        sel.select(0.0, "onewire", None, None, 22.0, 2.0)
+        self.assertFalse(sel.fallen_back)
+        late = sel.select(STARTUP_GRACE_S, "onewire", None, None, 22.0, 2.0)
+        self.assertIn("svarer ikke", late.reason)
+        self.assertTrue(sel.fallen_back)
 
     def test_disagreement_falls_back_after_two_minutes_and_returns_after_five_healthy(self):
         self.assertEqual(self.pick(0.0, own=26.0).active, "onewire")         # 4 K apart: not yet
@@ -313,6 +337,7 @@ class SupplyAirDisplayTests(unittest.TestCase):
 
     def test_falls_back_to_t2ah_when_stale_and_stays_while_returning(self):
         runtime = self.make_runtime("onewire")
+        runtime.air_source.first_look = time.monotonic() - STARTUP_GRACE_S - 1  # running a while (beta.25)
         runtime.onewire.readings = {AFTER: (23.1, time.monotonic() - ONEWIRE_STALE_S - 5)}
         runtime._afterheat_inputs()
         self.assertEqual(runtime.supply_air_display(), (22.0, "hac1_t2ah_fallback"))

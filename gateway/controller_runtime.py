@@ -404,11 +404,8 @@ class ControllerRuntime:
         the air for twice what passed, so every % of valve warmed the air about twice what it expected, and
         the law swung the air 22-26 °C every 5 min."""
         written = self._safe_number(self._first(state, "fan_supply_percent", "supply_fan_percent"), 0, 100)
-        held = state.get("unit_frost_supply_percent")
-        if (written is not None and state.get("unit_frost_protection") is True and isinstance(held, (int, float))
-                and not isinstance(held, bool) and 0 < float(held) < written):
-            return float(held)
-        return written
+        return unit_frost_signs.effective_supply_percent(written, state.get("unit_frost_protection") is True,
+                                                         state.get("unit_frost_supply_percent"))
 
     # Controller values kept in the gateway state for the history (dashboard_server.HISTORY_FIELDS).
     # HAC1's level and the user's target in both modes; the Pi's decision (whole and

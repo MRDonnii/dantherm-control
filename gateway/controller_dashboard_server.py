@@ -327,7 +327,8 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
     def afterheat_replay(self, settings: dict, seconds: int, patch: dict) -> dict:
         """Replay the Pi afterheat control on stored minutes; pure simulation (see control_replay)."""
         now = time.time()
-        rows = self.history.rows(seconds, (*SCALE_FIELDS, "afterheat_active"), now=now)
+        rows = self.history.rows(seconds, (*SCALE_FIELDS, "afterheat_active", "unit_frost_protection",
+                                           "unit_frost_supply_percent"), now=now)
         scale = afterheat_scale(self.history.rows(AFTERHEAT_REPLAY_SCALE_SECONDS, SCALE_FIELDS, now=now),
                                 AFTERHEAT_REPLAY_SCALE_SECONDS / 3600, self.t2_offset_k())
         pilot = getattr(getattr(self.controller_runtime, "engine", None), "afterheat_pilot", None)

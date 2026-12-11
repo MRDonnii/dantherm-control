@@ -66,6 +66,8 @@ ALARM_DELAYS = {
     "afterheat_pilot_fallback": 0,
     "afterheat_rate_high": 0,
     "fan_speed_mismatch": 600,
+    # 1.14.0-beta.25: the unit says frost (status code 5) but the supply runs far below even the frost speed.
+    "supply_fan_fault": 300,
     "level_not_followed": 600,
     # The sensor has already been constant for hours.
     "sensor_frozen": 0,
@@ -97,6 +99,8 @@ ALARM_TEXT = {
     "afterheat_pilot_fallback": "Eftervarmen er faldet tilbage til anlæggets egen styring 3 gange eller mere inden for 6 timer",
     "afterheat_rate_high": "Eftervarmen skifter trin meget ofte",
     "fan_speed_mismatch": "En ventilators omdrejninger passer ikke til trinnet: tjek ventilatoren",
+    "supply_fan_fault": ("Tilluftsblæseren kører langt langsommere end den skal, og det skyldes ikke anlæggets "
+                         "frostsikring: tjek blæseren"),
     "level_not_followed": "Anlægget følger ikke det beordrede trin: ventilatorerne kører ikke som bestilt",
     "sensor_frozen": "En måler står stille på samme værdi i flere timer",
     "afterheat_status_stale": "Eftervarmens status opdateres ikke: styringen kan have en fejl",
@@ -126,6 +130,7 @@ ALARM_SEVERITY = {
     "afterheat_pilot_fallback": "warning",
     "afterheat_rate_high": "info",
     "fan_speed_mismatch": "warning",
+    "supply_fan_fault": "warning",
     "level_not_followed": "warning",
     "sensor_frozen": "info",
     "afterheat_status_stale": "info",
@@ -639,7 +644,15 @@ class Diagnostics:
         quiet = (s.get("standby_active") is True or s.get("bonfire_active") is True
                  or bool(s.get("actual_bypass_travel_direction")) or s.get("fireplace") is True
                  or s.get("actual_fireplace") is True)
-        speed_bad, not_followed = self._fan_checks(s, now, unit_frost, quiet)
+        # Its own alarm (1.14.0-beta.25): the supply far below even the frost speed is a fan fault, not frost;
+        # the general speed check leaves the supply to it meanwhile.
+        fan_fault = s.get("actual_unit_frost_fan_fault") is True and not quiet
+        conditions["supply_fan_fault"] = fan_fault
+        if fan_fault:
+            rpm, expected = _num(s.get("actual_fan_supply_rpm")), _num(s.get("unit_frost_expected_supply_rpm"))
+            if rpm is not None and expected is not None:
+                detail["supply_fan_fault"] = f"{rpm:.0f} omdrejninger i minuttet, normalt omkring {expected:.0f}"
+        speed_bad, not_followed = self._fan_checks(s, now, unit_frost or fan_fault, quiet)
         conditions["fan_speed_mismatch"] = speed_bad
         conditions["level_not_followed"] = not_followed
         # Sensors that stand still: the unit's own, and CO2 / humidity in the rooms with control.

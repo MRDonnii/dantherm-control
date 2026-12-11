@@ -122,6 +122,18 @@ def supply_hold(supply_percent: object, supply_rpm: object,
     return {"expected_rpm": expected, "deficit": deficit, "percent": int(round(max(0.0, min(s_pct, raw))))}
 
 
+def effective_supply_percent(written: object, frost_active: object, held: object) -> float | None:
+    """The supply fan's percent as the air sees it: the percent written, or while the unit's frost reduction
+    holds the fan back the lower percent its real speed corresponds to (1.14.0-beta.24; shared with the
+    replays in 1.14.0-beta.25). ``frost_active`` may be a bool or the history's 0/1."""
+    value = _num(written)
+    low = _num(held)
+    active = frost_active is True or (not isinstance(frost_active, bool) and _num(frost_active) == 1)
+    if value is not None and active and low is not None and 0 < low < value:
+        return low
+    return value
+
+
 def combine(status_code: object, rpm_result: dict[str, object],
             hold: dict[str, float] | None) -> dict[str, object]:
     """The unit's frost reduction from both signs: register 8 first, the speed detector when it says nothing.

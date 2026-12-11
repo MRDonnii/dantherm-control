@@ -43,6 +43,9 @@ REUSE_DECISION_S = 20.0
 MODEL_LEARN_MINUTES = START_MODEL_MINUTES
 # Above this prediction error (K) a learned model is "uncertain".
 MODEL_UNCERTAIN_K = 0.5
+# 1.14.0-beta.25: the state word is judged anew only on this many checks (minutes); with fewer (after a restart
+# with the saved hour gone, or a new air sensor) the last word judged on enough checks stands.
+MODEL_VERDICT_MIN_CHECKS = 10
 FAULT_LIMIT = 3
 FAULT_PAUSE_S = 30 * 60.0
 # The MPC's hold setpoint (AlgorithmPilot._model_hold): the spread (K) of the air HAC1 reads
@@ -166,10 +169,11 @@ class AlgorithmControl:
         return self.paused_until is not None
 
     def observe(self, now: float, air: float | None, output: float | None, fan: float | None,
-                water: float | None, air_in: float | None, target: float | None, lag: float = 0.0) -> None:
+                water: float | None, air_in: float | None, target: float | None, lag: float = 0.0,
+                source: str | None = None) -> None:
         if num(air) is None or num(output) is None:
             return
-        self.model.observe(now, float(air), float(output), fan, water, air_in, lag)
+        self.model.observe(now, float(air), float(output), fan, water, air_in, lag, source=source)
         self.safety.observe(now, float(output), self.spec.period, air, target, self.tolerance["warm_bias_k"])
 
     def decide(self, view: ControlView, facts: SafetyFacts) -> tuple[Decision, SafetyResult] | None:
@@ -284,11 +288,31 @@ class AlgorithmControl:
             LOG.warning("Afterheat algorithm store not saved: %s", error)
 
     def status_summary(self) -> dict[str, object]:
-        """The model's state word: learning (under 30 min or no score yet), uncertain, ready."""
-        error = self.model.prediction_error()
-        if self.model.learned_s / 60 < MODEL_LEARN_MINUTES or error is None:
+        """The model's state word: learning (under 30 min or no score yet), uncertain, ready.
+
+        A learned model's word changes only on MODEL_VERDICT_MIN_CHECKS checks (1.14.0-beta.25): with fewer the
+        last word judged on enough stands (live 2026-12-11 six checks over a restart made a ready model "Usikker").
+        A model that really predicts badly still turns "uncertain" ten minutes later."""
+        model = self.model
+        if model.learned_s / 60 < MODEL_LEARN_MINUTES:
             return {"state": "learning"}
-        return {"state": "uncertain" if error > MODEL_UNCERTAIN_K else "ready"}
+        error = model.prediction_error()
+        verdict = getattr(model, "verdict", None)
+        if len(model.check_errors) < MODEL_VERDICT_MIN_CHECKS and verdict in ("ready", "uncertain"):
+            return {"state": verdict}
+        if error is None:
+            return {"state": "learning"}
+        state = "uncertain" if error > MODEL_UNCERTAIN_K else "ready"
+        if len(model.check_errors) >= MODEL_VERDICT_MIN_CHECKS:
+            model.verdict = state
+        return {"state": state}
+
+    def shown_error(self) -> float | None:
+        """The prediction error to show: None while too few checks to judge (the standing word is shown alone)."""
+        model = self.model
+        if len(model.check_errors) < MODEL_VERDICT_MIN_CHECKS and getattr(model, "verdict", None) is not None:
+            return None
+        return model.prediction_error()
 
     def learning_view(self) -> dict[str, object]:
         """How far the model has come, flat for the WebUI and HA (afterheat_model_*, 1.14.0-beta.23).
@@ -300,7 +324,7 @@ class AlgorithmControl:
         """
         model = self.model
         state = str(self.status_summary()["state"])
-        error = model.prediction_error()
+        error = self.shown_error()
         error = None if error is None else round(error, 2)
         learned_s = max(0.0, float(model.learned_s))
         observed_s = max(0.0, float(getattr(model, "observed_s", 0.0) or 0.0))
@@ -444,7 +468,7 @@ class AlgorithmPilot(AfterheatPilot):
         if valve is not None and isinstance(seat, (tuple, list)) and len(seat) == 2:
             self.control.model.set_seat(*seat)  # (kept when the pulses stop: the valve's seat stays where it is)
         self.control.observe(inp.now, self._raw(inp), output, inp.fan_supply, inp.water_flow,
-                             inp.before_heater, target, lag)
+                             inp.before_heater, target, lag, source=getattr(inp, "air_source", None))
         self.control.telemetry.sample(inp.now, self._raw(inp), target, output)
         # The model's view a minute and ten minutes ahead, once a tick (read-only, for the HA block).
         self.prediction = predict(self.control.model, inp.now)

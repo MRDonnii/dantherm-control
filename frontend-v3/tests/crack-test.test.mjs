@@ -59,3 +59,17 @@ test("stødets længde: Pi'ens egen, ellers andelen af perioden", () => {
   assert.equal(pulseOnSeconds({ ...p, duty: null }), null);
   assert.equal(pulseOnSeconds({ ...p, onS: 0 }), 0);
 });
+
+test("blokeringsårsag og blæserhold fra gatewayen", async () => {
+  const { unitFrostInfo } = await import("../src/types.ts");
+  const info = crackTestInfo({ afterheat_valve_crack_test: { blocked_reason: "Det fryser", fan_hold_level: 3, fan_hold_text: "Blæseren holdes på trin 3 under målingen" } });
+  assert.equal(info.blockedReason, "Det fryser");
+  assert.equal(info.fanHoldText, "Blæseren holdes på trin 3 under målingen");
+  assert.equal(info.fanHoldLevel, 3);
+  assert.equal(crackTestInfo({}).blockedReason, null);
+  assert.equal(unitFrostInfo({ actual_unit_frost_protection: true, actual_unit_frost_source: "rpm" }).sourceText, "ud fra blæserens omdrejninger");
+  assert.equal(unitFrostInfo({ actual_unit_frost_protection: true, actual_unit_frost_source: "status" }).sourceText, "anlæggets egen melding");
+  assert.equal(unitFrostInfo({ actual_unit_frost_source: "rpm" }).sourceText, null);
+  assert.equal(unitFrostInfo({ actual_unit_frost_fan_fault: true }).fanFault, true);
+  assert.equal(unitFrostInfo({}).fanFault, false);
+});

@@ -22,6 +22,7 @@ import {
   type InspectorZone,
   type ViewId,
   valveInfo,
+  unitFrostInfo,
   valveShortText,
 } from "../types";
 import { ValveDetails, ValveTakeoverNotice } from "./ValveStatus";
@@ -465,6 +466,10 @@ export function InspectorDrawer({
                 />
                 {typeof controller.unit_frost_protection_text === "string" && (
                   <ZoneRow label="Anlæggets frostsikring" value={controller.unit_frost_protection_text} />
+                )}
+                {unitFrostInfo(controller).sourceText && <ZoneRow label="Udløst af" value={unitFrostInfo(controller).sourceText ?? ""} />}
+                {unitFrostInfo(controller).fanFault && (
+                  <div style={{ fontSize: "0.78rem", color: "var(--warning, #b7791f)" }}>{unitFrostInfo(controller).faultText}</div>
                 )}
                 <ZoneRow
                   label="Udsugningsblæser"

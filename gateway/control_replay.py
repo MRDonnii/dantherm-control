@@ -8,6 +8,7 @@ import threading
 import time
 from pathlib import Path
 from controller_core import ControllerEngine, ControllerError, ControllerState, HardwareAdapter
+from unit_frost import effective_supply_percent
 
 REPLAY_SETTINGS = frozenset({"co2_setpoint", "rh_setpoint", "co2_hysteresis", "rh_hysteresis",
     "auto_step_co2", "auto_step_rh", "local_normal_level", "air_quality_max_level",
@@ -258,6 +259,14 @@ def _afterheat_patch(settings: dict, patch: dict) -> dict:
     return {"current": current, "proposed": proposed}
 
 
+def _supply_percent(row: dict) -> float:
+    """The supply fan as the coil saw it: during the unit's frost reduction the percent its real speed
+    corresponds to, as the live control uses it (controller_runtime._effective_supply_percent, 1.14.0-beta.25)."""
+    value = effective_supply_percent(_finite(row.get("fan_supply_percent")), row.get("unit_frost_protection"),
+                                     _finite(row.get("unit_frost_supply_percent")))
+    return float(row["fan_supply_percent"]) if value is None else value
+
+
 def _shelly_drove(row: dict, level: float) -> bool:
     """The Shelly drove the valve this minute (its opening is not HAC1's level x 10): not HAC1's control."""
     valve = _finite(row.get("afterheat_valve_percent"))
@@ -378,7 +387,7 @@ def replay_afterheat(settings: dict, rows: list[dict], patch: dict, reference_st
             level0 = int(round(first["afterheat_level"]))
 
             def heat(level: int, row: dict) -> float:
-                return cumulative[level] * heat_scale(float(row["fan_supply_percent"]), _finite(row.get("flow_temperature")),
+                return cumulative[level] * heat_scale(_supply_percent(row), _finite(row.get("flow_temperature")),
                                                       float(row["afterheat_target"]))
 
             actual_coil = _Coil(start, heat(level0, first), MODEL_DEAD_TIME_S, MODEL_LAG_S)
@@ -432,7 +441,7 @@ def replay_afterheat(settings: dict, rows: list[dict], patch: dict, reference_st
                             frost_lock=frozen, frost_floor=frost_floor,
                             level=run["level"], level_age=0.0, level_changed_at=run["changed_at"],
                             t2ah=air, t2ah_age=0.0, t2ah_raw=air,
-                            fan_supply=float(previous["fan_supply_percent"]), water_flow=_finite(previous.get("flow_temperature")),
+                            fan_supply=_supply_percent(previous), water_flow=_finite(previous.get("flow_temperature")),
                             outdoor=_finite(previous.get("outdoor_temp")), extract=_finite(previous.get("extract_temp")),
                             master=True, gain=gain, integral_minutes=integral,
                             band=run["band"], min_dwell_ticks=run["min_dwell_ticks"]))

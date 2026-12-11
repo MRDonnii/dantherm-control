@@ -547,6 +547,11 @@ export function crackTestInfo(controller: Dict): {
   pulseHigh: number | null;
   /** Forslaget kan bruges ("Brug forslaget"): målingen er færdig og gav åbnepunkt og et par til varmestødene. */
   canApply: boolean;
+  /** Hvorfor målingen ikke kan startes lige nu (fra gatewayen), ellers null. */
+  blockedReason: string | null;
+  /** Tekst om at blæseren holdes fast under målingen, ellers null. */
+  fanHoldText: string | null;
+  fanHoldLevel: number | null;
 } {
   const raw = (controller.afterheat_valve_crack_test ?? {}) as Dict;
   const status = str(raw.status) || "idle";
@@ -570,6 +575,21 @@ export function crackTestInfo(controller: Dict): {
     pulseLow,
     pulseHigh,
     canApply: status === "done" && crackPercent !== null && pulseLow !== null && pulseHigh !== null,
+    blockedReason: str(raw.blocked_reason) || null,
+    fanHoldText: str(raw.fan_hold_text) || null,
+    fanHoldLevel: num(raw.fan_hold_level),
+  };
+}
+
+/** Anlæggets egen frostsikring: hvad der udløste den, og om tilluftsblæseren kører forkert uden frost. */
+export function unitFrostInfo(controller: Dict): { sourceText: string | null; fanFault: boolean; faultText: string } {
+  const source = str(controller.actual_unit_frost_source);
+  const active = controller.actual_unit_frost_protection === true;
+  const sourceText = !active ? null : source === "status" ? "anlæggets egen melding" : source === "rpm" ? "ud fra blæserens omdrejninger" : null;
+  return {
+    sourceText,
+    fanFault: controller.actual_unit_frost_fan_fault === true,
+    faultText: "Tilluftsblæseren kører langt under det forventede, og det skyldes ikke frost",
   };
 }
 
