@@ -36,6 +36,7 @@ from room_quality import quality_rooms, age_observations
 from operating_context import afterheat_context
 from pi_health import PiHealth
 from shelly_valve import ShellyValveDriver
+import unit_frost as unit_frost_signs
 from unit_frost import SupplyFrostDetector
 
 # Plausible T5 (HRC2 room sensor) range; anything else means no HRC2.
@@ -375,7 +376,9 @@ class ControllerRuntime:
             "air_low": choice.low,
             # Which reading steers now ("onewire" only while the own sensor is healthy).
             "air_source": choice.active,
-            "fan_supply": self._safe_number(self._first(state, "fan_supply_percent", "supply_fan_percent"), 0, 100),
+            "fan_supply": self._effective_supply_percent(state),
+            # The unit's own frost reduction holds the supply back (register 8 or the speed; 1.14.0-beta.24).
+            "unit_frost": state.get("unit_frost_protection") is True,
             "water_flow": self.onewire.by_role("water_flow"),
             "water_return": self.onewire.by_role("water_return"),
             "district_supply": self._water_signal("heating_supply_c"),
@@ -384,7 +387,28 @@ class ControllerRuntime:
             "frost_sensor": self._safe_number(fresh_sensor_value(state, "heating_coil_frost_temperature"), -50, 100),
             # The air before the coil (a 1-Wire T2; the unit's own T2 register repeats T2AH).
             "master": self.master.writes_allowed(),
+            # The arbitrator has not decided yet (just after a start, or the bus is silent): no other master is
+            # known to drive, so the Shelly's hold from a planned stop stays (1.14.0-beta.24).
+            "master_pending": self.master.master == MasterArbitrator.UNKNOWN,
         }
+
+    def _master_pending(self) -> bool:
+        """No master decided yet (the start's observation, or a silent bus): HCP4 is not known to drive."""
+        return self.master.master == MasterArbitrator.UNKNOWN
+
+    def _effective_supply_percent(self, state: dict) -> float | None:
+        """The supply fan's percent as the afterheat sees the air: the percent written, or while the unit's frost
+        reduction holds the fan back, the lower percent its real speed corresponds to (1.14.0-beta.24).
+
+        Live 2026-12-11 the Pi wrote 34 % while the supply ran at ~910 rpm (about 15 %): the coil model took
+        the air for twice what passed, so every % of valve warmed the air about twice what it expected, and
+        the law swung the air 22-26 °C every 5 min."""
+        written = self._safe_number(self._first(state, "fan_supply_percent", "supply_fan_percent"), 0, 100)
+        held = state.get("unit_frost_supply_percent")
+        if (written is not None and state.get("unit_frost_protection") is True and isinstance(held, (int, float))
+                and not isinstance(held, bool) and 0 < float(held) < written):
+            return float(held)
+        return written
 
     # Controller values kept in the gateway state for the history (dashboard_server.HISTORY_FIELDS).
     # HAC1's level and the user's target in both modes; the Pi's decision (whole and
@@ -1946,6 +1970,10 @@ class ControllerRuntime:
             "actual_unit_frost_protection": self.gateway_state.get("unit_frost_protection") is True,
             "actual_unit_frost_supply_percent": self.gateway_state.get("unit_frost_supply_percent"),
             "actual_unit_frost_source": self.gateway_state.get("unit_frost_source"),
+            # Each sign on its own (1.14.0-beta.24): register 8 (True/False, None: missing or unknown), the speed.
+            "actual_unit_frost_status_flag": self.gateway_state.get("unit_frost_status"),
+            "actual_unit_frost_by_rpm": self.gateway_state.get("unit_frost_rpm") is True,
+            "actual_unit_frost_fan_fault": self.gateway_state.get("unit_frost_fan_fault") is True,
             "unit_frost_expected_supply_rpm": self.gateway_state.get("unit_frost_expected_supply_rpm"),
             "unit_frost_protection_text": self._unit_frost_text(),
             "actual_bypass": self._first(self.gateway_state, "bypass_active"),
@@ -2180,7 +2208,7 @@ class ControllerRuntime:
             self._evaluate_master()
             if not self.master.writes_allowed():
                 self.engine.resolve()
-                self.engine.want_valve("Pi er ikke master")
+                self.engine.want_valve("Pi er ikke master", keep_hold=self._master_pending())
                 self.last_tick_at = time.time()
                 return self.snapshot()
             self._reassert_drifted_outputs()
@@ -2258,17 +2286,23 @@ class ControllerRuntime:
         return text
 
     def _update_unit_frost(self, now: float | None = None) -> None:
-        """Recognise the unit's frost protection on the supply fan's rpm and report it with the readback one.
+        """Recognise the unit's frost reduction and report it with the readback one.
 
         The MK1 keeps register 67 at the Pi's value and only holds the motor back,
-        so the readback check in the gateway never sees it (2026-12-10). The
-        result goes into the shared state, so history, diagnostics and the
-        WebUI all see unit_frost_protection.
+        so the readback check in the gateway never sees it (2026-12-10). Register 8
+        (the unit's status word) says it first: 5 while the unit reduces the supply,
+        2 otherwise (confirmed 2026-12-11); the supply fan's speed (unit_frost.py) is
+        the reserve while register 8 is missing or unknown. The result goes into the
+        shared state, so history, diagnostics, the afterheat and the WebUI all see
+        unit_frost_protection (and which sign said it: unit_frost_source).
         """
         now = time.time() if now is None else now
         state = self.gateway_state
+        supply_percent = self._first(state, "fan_supply_percent", "supply_fan_percent")
+        supply_rpm = self._first(state, "fan_supply_rpm", "supply_fan_rpm")
         if state.get("gateway_mode") == "mk2_controller":
             result = self.unit_frost.reset()
+            combined = unit_frost_signs.combine(None, result, None)
         else:
             applied = self.engine.last_applied
             quiet = (applied.get("fireplace") is True or applied.get("standby") is True
@@ -2276,13 +2310,14 @@ class ControllerRuntime:
                      or bool(state.get("bypass_travel_direction")) or state.get("bypass_active") is True)
             local = self._local_state()
             result = self.unit_frost.update(
-                supply_percent=self._first(state, "fan_supply_percent", "supply_fan_percent"),
-                supply_rpm=self._first(state, "fan_supply_rpm", "supply_fan_rpm"),
+                supply_percent=supply_percent, supply_rpm=supply_rpm,
                 extract_percent=self._first(state, "fan_extract_percent", "extract_fan_percent"),
                 extract_rpm=self._first(state, "fan_extract_rpm", "extract_fan_rpm"),
                 t1=self._safe_number(self._first(local, "outdoor_temp", "outdoor_temperature"), -50, 60),
                 t4=self._safe_number(self._first(local, "exhaust_temp", "exhaust_temperature"), -50, 60),
                 quiet=quiet, rpm_ref=self.diagnostics.rpm_ref, now=now)
+            hold = unit_frost_signs.supply_hold(supply_percent, supply_rpm, self.diagnostics.rpm_ref)
+            combined = unit_frost_signs.combine(state.get("status_code"), result, hold)
         by_rpm = result["active"] is True
         if by_rpm != (state.get("unit_frost_rpm") is True):
             if by_rpm:
@@ -2290,14 +2325,30 @@ class ControllerRuntime:
                          state.get("fan_supply_rpm"), result["expected_rpm"], result["supply_percent"])
             else:
                 LOG.info("The unit's frost protection no longer holds the supply fan back")
+        held = combined["active"] is True
+        if held != (state.get("unit_frost_held") is True) or combined["source"] != state.get("unit_frost_held_source"):
+            if held:
+                LOG.info("Unit frost reduction on (%s): supply %s %% at %s rpm, about %s %%",
+                         "status code 5" if combined["source"] == "status" else "supply speed",
+                         supply_percent, supply_rpm, combined["supply_percent"])
+            elif state.get("unit_frost_held") is True:
+                LOG.info("Unit frost reduction over (status code %s)", state.get("status_code"))
+        if combined["fan_fault"] and state.get("unit_frost_fan_fault") is not True:
+            LOG.warning("Status code 5, but the supply fan runs far below even the frost speed (%s rpm): "
+                        "treated as a fan fault", supply_rpm)
         state["unit_frost_rpm"] = by_rpm
         state["unit_frost_rpm_percent"] = result["supply_percent"] if by_rpm else None
         state["unit_frost_expected_supply_rpm"] = result["expected_rpm"]
+        state["unit_frost_status"] = combined["status"]
+        state["unit_frost_fan_fault"] = combined["fan_fault"]
+        state["unit_frost_held"] = held
+        state["unit_frost_held_percent"] = combined["supply_percent"]
+        state["unit_frost_held_source"] = combined["source"]
         readback = state.get("unit_frost_readback") is True
-        state["unit_frost_protection"] = readback or by_rpm
+        state["unit_frost_protection"] = readback or held
         state["unit_frost_supply_percent"] = (
-            state.get("unit_frost_readback_percent") if readback else result["supply_percent"] if by_rpm else None)
-        state["unit_frost_source"] = "readback" if readback else "rpm" if by_rpm else None
+            state.get("unit_frost_readback_percent") if readback else combined["supply_percent"] if held else None)
+        state["unit_frost_source"] = "readback" if readback else combined["source"] if held else None
 
     def tick(self) -> None:
         self.refresh_measurements()
@@ -2316,7 +2367,7 @@ class ControllerRuntime:
         self._evaluate_master()
         if not self.master.writes_allowed():
             self._publish_history_values(self.engine.resolve())
-            self.engine.want_valve("Pi er ikke master")
+            self.engine.want_valve("Pi er ikke master", keep_hold=self._master_pending())
             self._note_frost_lock()
             self._note_valve_events()
             self.last_tick_at = time.time()

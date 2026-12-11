@@ -81,6 +81,31 @@ class SupervisorHoldTests(unittest.TestCase):
         self.assertLessEqual(second.command, 16.0)
         self.assertEqual(second.hold_remaining(self.t), 0.0)
 
+    def test_an_undecided_master_after_the_start_keeps_the_hold(self):
+        # Live 2026-12-11 00:04: the first ~10 s after the start the arbitrator had no master yet ("Pi er ikke
+        # master"); with HAC1 read fresh that ended the hold, the Shelly went off and HAC1's level 4 (40 %) reached
+        # the valve: the air after the coil rose 22.0 -> 25.6 °C.
+        _first, _hold = self.driving_then_stop()
+        self.t += 17.0
+        second = ValveSupervisor(self.path)
+        for _ in range(10):
+            self.t += 1.0
+            second.update(inputs(self.t, **{**LIVE, **WARM, "level": 4, "master": False, "master_pending": True}),
+                          PULSE, online(is_on=True), CoilModel())
+            self.assertEqual(second.state, "hac1")
+            self.assertGreater(second.hold_remaining(self.t), 0.0)
+        # The Pi becomes master: it goes on from the saved opening, no gap.
+        self.t += 1.0
+        second.update(inputs(self.t, **{**LIVE, **WARM, "level": 4}), PULSE, online(is_on=True), CoilModel())
+        self.assertEqual(second.law.start_source, "saved")
+        # Another master that is known (HCP4) ends the hold at once.
+        _first, _hold = self.driving_then_stop()
+        third = ValveSupervisor(self.path)
+        self.t += 1.0
+        third.update(inputs(self.t, **{**LIVE, **WARM, "level": 4, "master": False, "master_pending": False}),
+                     PULSE, online(is_on=True), CoilModel())
+        self.assertEqual(third.hold_remaining(self.t), 0.0)
+
     def test_frost_and_real_reasons_end_the_hold_at_once(self):
         cases = (("frost lock, cold coil", dict(frost_lock=True, before_heater=-5.0), PULSE),
                  ("frost sensor cold", dict(frost_sensor=5.0), PULSE),
@@ -189,6 +214,54 @@ class DriverHoldTests(unittest.TestCase):
         new = [c[0] for c in self.shelly.calls[calls:]]
         self.assertNotIn("off", new)
         self.assertEqual(self.shelly.brightness, 12.5)
+
+
+
+class RuntimeRestartTests(unittest.TestCase):
+    """The new process with the opening held from the planned stop (reproduces 2026-12-11 00:04)."""
+
+    def make_runtime(self):
+        import time
+        from controller_runtime import ControllerRuntime
+        from afterheat_valve import ValveSettings
+        from test_afterheat_valve_settings import SHELLY, hardware
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.shelly = FakeShelly("wifi")
+        self.shelly.on, self.shelly.brightness = True, 11.0  # left by the old process with its own 180 s timer
+        runtime = ControllerRuntime(gateway_state={}, hardware=hardware(), state_path=Path(temp.name) / "c.json",
+                                    valve_transport=lambda host, mac: [self.shelly])
+        runtime.config.configure(SHELLY)
+        valve = runtime.engine.afterheat_valve
+        now = time.time()
+        key = valve._saved_key(ValveSettings.from_config(runtime.config.data))
+        valve.saved = {"u": 12.3, "at": now - 17.0, "key": key, "low_drop": 0, "hold_until": now + 160.0}
+        valve.hold_until = now + 160.0
+        return runtime
+
+    def test_the_start_observation_does_not_switch_the_held_shelly_off(self):
+        runtime = self.make_runtime()
+        calls = len(self.shelly.calls)
+        for _ in range(5):  # the arbitrator observes the bus first: no master yet
+            runtime.tick()
+            runtime.valve_driver.run_pass()
+        wish = runtime.engine.valve_link.desired()
+        self.assertIsNone(wish.percent)
+        self.assertGreater(wish.hold_s, 0.0)
+        self.assertNotIn("off", [c[0] for c in self.shelly.calls[calls:]])
+        self.assertTrue(self.shelly.on)
+        self.assertEqual(self.shelly.brightness, 11.0)
+
+    def test_a_known_other_master_still_switches_it_off(self):
+        from master_arbitration import MasterArbitrator
+        runtime = self.make_runtime()
+        runtime.master.master = MasterArbitrator.HCP4
+        runtime._evaluate_master = lambda: None
+        runtime.tick()
+        runtime.valve_driver.run_pass()
+        runtime.valve_driver.run_pass()
+        self.assertEqual(runtime.engine.valve_link.desired().hold_s, 0.0)
+        self.assertEqual(self.shelly.calls[-1], ("off",))
 
 
 if __name__ == "__main__":

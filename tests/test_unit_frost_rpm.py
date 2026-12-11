@@ -211,3 +211,103 @@ def test_a_nearly_stopped_supply_fan_is_a_fault_not_frost_protection():
     detector = SupplyFrostDetector()
     result, _ = run(detector, ENTER_SECONDS + 60, supply_percent=40, supply_rpm=250)
     assert result["active"] is False
+
+
+# --- 1.14.0-beta.24: register 8 (status code) first, the speed as the reserve -----------------------------------
+from unit_frost import MAX_DEFICIT, STATUS_FROST, STATUS_NORMAL, combine, status_frost, supply_hold  # noqa: E402
+
+
+def test_status_code_values():
+    assert status_frost(STATUS_FROST) is True and status_frost(5.0) is True
+    assert status_frost(STATUS_NORMAL) is False
+    assert status_frost(None) is None and status_frost(7) is None and status_frost(True) is None
+    assert status_frost(5.5) is None
+
+
+def test_combine_status_first_rpm_as_reserve_and_the_fault_guard():
+    hold = supply_hold(34, 910, REFS)
+    assert hold["percent"] == 15 and 0.3 < hold["deficit"] < MAX_DEFICIT
+    rpm_on = {"active": True, "supply_percent": 14}
+    rpm_off = {"active": False, "supply_percent": None}
+    on = combine(5, rpm_off, hold)
+    assert (on["active"], on["source"], on["supply_percent"], on["status"]) == (True, "status", 15, True)
+    # Back to 2: over at once, while the speed detector still waits out its exit time.
+    off = combine(2, rpm_on, hold)
+    assert (off["active"], off["source"], off["supply_percent"], off["rpm"]) == (False, None, None, True)
+    # No code, or one not seen before: the speed decides.
+    for code in (None, 7):
+        res = combine(code, rpm_on, hold)
+        assert (res["active"], res["source"], res["supply_percent"]) == (True, "rpm", 14)
+    # A supply fan far below even the frost speed is a fault, also with code 5.
+    stalled = supply_hold(40, 250, REFS)
+    res = combine(5, rpm_off, stalled)
+    assert res["active"] is False and res["fan_fault"] is True
+
+
+def _frost_gateway(**extra):
+    gateway = {"fan_supply_percent": 34, "fan_supply_rpm": 910, "fan_extract_percent": 40,
+               "fan_extract_rpm": 1513, "outdoor_temp": -0.5, "exhaust_temp": 1.6}
+    gateway.update(extra)
+    return gateway
+
+
+def test_runtime_status_code_starts_and_ends_it_at_once(tmp_path):
+    # Live 2026-12-11 04:08: code 5 -> 2 in the same minute the supply speed came back; the speed detector
+    # needed ~2 min more. And after a restart the speed detector needs 3 min to start; code 5 is there at once.
+    gateway = _frost_gateway(status_code=5)
+    runtime = _runtime(tmp_path, gateway)
+    runtime.engine.last_applied["fan_pair"] = (40, 34)
+    runtime._update_unit_frost(1000.0)
+    assert gateway["unit_frost_protection"] is True and gateway["unit_frost_source"] == "status"
+    assert gateway["unit_frost_supply_percent"] == 15
+    assert gateway["unit_frost_rpm"] is False  # the speed alone would still wait
+    for t in range(10, int(ENTER_SECONDS) + 30, 10):
+        runtime._update_unit_frost(1000.0 + t)
+    assert gateway["unit_frost_rpm"] is True
+    snap = runtime.snapshot()
+    assert snap["actual_unit_frost_status_flag"] is True and snap["actual_unit_frost_by_rpm"] is True
+    assert snap["actual_unit_frost_source"] == "status"
+    # The unit lets go: code 2 and the speed back.
+    gateway.update(status_code=2, fan_supply_rpm=1372)
+    runtime._update_unit_frost(1300.0)
+    assert gateway["unit_frost_protection"] is False and gateway["unit_frost_supply_percent"] is None
+    assert gateway["unit_frost_source"] is None
+    assert runtime._effective_supply_percent(gateway) == 34
+
+
+def test_runtime_status_code_with_a_stalled_fan_is_a_fault(tmp_path):
+    gateway = _frost_gateway(status_code=5, fan_supply_percent=40, fan_supply_rpm=250)
+    runtime = _runtime(tmp_path, gateway)
+    runtime._update_unit_frost(1000.0)
+    assert gateway["unit_frost_protection"] is False and gateway["unit_frost_fan_fault"] is True
+
+
+def test_runtime_without_status_code_keeps_the_speed_detector(tmp_path):
+    gateway = _frost_gateway(fan_supply_percent=19, fan_supply_rpm=885)
+    runtime = _runtime(tmp_path, gateway)
+    runtime._update_unit_frost(1000.0)
+    assert gateway["unit_frost_protection"] is False
+    for t in range(10, int(ENTER_SECONDS) + 30, 10):
+        runtime._update_unit_frost(1000.0 + t)
+    assert gateway["unit_frost_protection"] is True and gateway["unit_frost_source"] == "rpm"
+
+
+def test_the_afterheat_sees_the_real_supply_while_the_unit_holds_it_back(tmp_path):
+    # Live 2026-12-11 00:10-01:10: 34 % written, ~910 rpm (about 15 %) real; the coil model took the written 34 %.
+    gateway = _frost_gateway(status_code=5)
+    runtime = _runtime(tmp_path, gateway)
+    runtime._update_unit_frost(1000.0)
+    assert runtime._effective_supply_percent(gateway) == 15.0
+    values = runtime._afterheat_inputs()
+    assert values["fan_supply"] == 15.0 and values["unit_frost"] is True
+
+
+def test_gateway_publishes_the_combined_hold():
+    update = dantherm_gateway.Gateway.update_unit_frost_protection
+    gw = _FakeGateway((40, 34))
+    gw.state.update(unit_frost_rpm=False, unit_frost_held=True, unit_frost_held_percent=15)
+    assert update(gw, (40, 34)) is False
+    assert gw.state["unit_frost_protection"] is True and gw.state["unit_frost_supply_percent"] == 15
+    gw.state.update(unit_frost_rpm=True, unit_frost_held=False, unit_frost_held_percent=None)
+    update(gw, (40, 34))
+    assert gw.state["unit_frost_protection"] is False  # code 2 wins over a lagging speed detector

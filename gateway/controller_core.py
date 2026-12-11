@@ -3500,13 +3500,14 @@ class ControllerEngine:
             level=values.get("level"), level_age=age("level_at"),
             level_changed_at=values.get("level_changed_at"),
             t2ah=values.get("t2ah"), t2ah_age=age("t2ah_at"), t2ah_raw=values.get("t2ah_raw"),
-            fan_supply=values.get("fan_supply"), water_flow=water, water_source=water_source,
+            fan_supply=values.get("fan_supply"), unit_frost=values.get("unit_frost") is True,
+            water_flow=water, water_source=water_source,
             water_return=values.get("water_return") if _is_number(values.get("water_return")) else None,
             before_heater=values.get("before_heater"), frost_sensor=values.get("frost_sensor"),
             air_high=values.get("air_high"), air_low=values.get("air_low"),
             air_source=values.get("air_source") if isinstance(values.get("air_source"), str) else None,
             outdoor=self.external.get("outdoor_temperature"), extract=self.external.get("extract_temp"),
-            master=values.get("master") is True,
+            master=values.get("master") is True, master_pending=values.get("master_pending") is True,
             cool_boost=bool(flags.get("cool_boost_active") or flags.get("night_cool_active")),
             free_cooling=bool(flags.get("cooling_active")),
             fans_stopped=fans_stopped, override=override,
@@ -3830,20 +3831,23 @@ class ControllerEngine:
             self._failure_counts[key] = 0
             self._retry_at.pop(key, None)
 
-    def want_valve(self, off_reason: str | None = None) -> None:
+    def want_valve(self, off_reason: str | None = None, keep_hold: bool = False) -> None:
         """Hand the Shelly valve's wish to the driver thread (memory only, never blocks on the network).
 
         With a host set the driver also keeps an eye on the Shelly while HAC1 drives, so the WebUI
         can show the connection before the Shelly is switched on. ``off_reason``: off whatever the
-        supervisor says (e.g. the Pi is not master).
+        supervisor says (e.g. the Pi is not master). ``keep_hold``: the opening left by a planned stop
+        stays all the same (1.14.0-beta.24: the master is not decided yet after a start, so nobody else
+        drives; before, the first 10 s after a restart switched the Shelly off and HAC1's 40 % reached the valve).
         """
         with self.lock:
             valve = self.afterheat_valve
             settings = ValveSettings.from_config(self.config.data)
             driving = valve.driving and off_reason is None and valve.command is not None
             # The opening left on the Shelly by a planned stop stays until the supervisor decides (not when
-            # the Pi is not master: then off as always).
-            hold_s = 0.0 if driving or off_reason is not None else valve.hold_remaining(time.time())
+            # another master drives: then off as always).
+            hold_s = (0.0 if driving or (off_reason is not None and not keep_hold)
+                      else valve.hold_remaining(time.time()))
             self.valve_link.want(
                 valve.command if driving else None, watchdog_s=valve.watchdog_s, renew_s=valve.renew_s,
                 host=settings.host, reason=off_reason or valve.reason, relay_min_w=settings.relay_min_w,

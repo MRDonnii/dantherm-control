@@ -524,7 +524,11 @@ class PilotInputs:
     t2ah: float | None = None
     t2ah_age: float | None = None
     t2ah_raw: float | None = None
+    # The supply fan's percent; while the unit's frost reduction holds the fan back, the lower percent its real
+    # speed corresponds to (controller_runtime._effective_supply_percent, 1.14.0-beta.24).
     fan_supply: float | None = None
+    # The unit's own frost reduction holds the supply back now (register 8 = 5, or the speed).
+    unit_frost: bool = False
     # The supply the coil gets (afterheat_water.WaterSide: the own coil sensor, else the district-heating
     # unit's supply less the pipe's loss, else the last coil reading for a while) and its source.
     water_flow: float | None = None
@@ -537,6 +541,8 @@ class PilotInputs:
     outdoor: float | None = None
     extract: float | None = None
     master: bool = False
+    # No master decided yet (just after a start): nobody else is known to drive the unit.
+    master_pending: bool = False
     cool_boost: bool = False
     free_cooling: bool = False
     fans_stopped: bool = False

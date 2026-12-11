@@ -36,9 +36,9 @@ Kolonnen **L/S** viser L = læses, S = skrives. Kilderne er filer i repoet, hvor
 | 3 / `0x0003` | FC04 | 1/100 °C | T4 afkast | L | Live + Sniffet | `dantherm_gateway.py`, `passivelink_parser.py` |
 | 4 / `0x0004` | FC04 | rå 0..255 | Bruges som fugt: RH % = rå × 100 / 255, målt ved følerens temperatur og omregnet til udsugningstemperaturen. Hedder også `heat_recovery_efficiency` i koden. Se *Ikke afklaret*. | L | Usikker | `dantherm_gateway.py`, `passivelink_parser.py` |
 | 5 / `0x0005` | FC04 | o/min | Udsugningsventilatorens omdrejninger | L | Sniffet | `dantherm_gateway.py`, `passivelink_parser.py` |
-| 6 / `0x0006` | FC04 | o/min | Indblæsningsventilatorens omdrejninger. Det eneste sted, hvor anlæggets egen frostsikring af veksleren ses på denne MK1: ved T4 omkring 1,5-3 °C holdes indblæsningen fx på ca. 885 o/min (ca. 14 %), uanset om Pi'en skriver 17 eller 29 % (set 2026-11-25, 2026-12-05 og 2026-12-10). Pi'en genkender det ud fra omdrejningerne (`unit_frost.py`). | L | Sniffet | `dantherm_gateway.py`, `passivelink_parser.py` |
+| 6 / `0x0006` | FC04 | o/min | Indblæsningsventilatorens omdrejninger. Det eneste sted, hvor anlæggets egen frostsikring af veksleren ses på denne MK1: ved T4 omkring 1,5-3 °C holdes indblæsningen fx på ca. 885 o/min (ca. 14 %), uanset om Pi'en skriver 17 eller 29 % (set 2026-11-25, 2026-12-05 og 2026-12-10). Pi'en genkender det på statuskoden i register 8 og, som reserve, ud fra omdrejningerne (`unit_frost.py`). | L | Sniffet | `dantherm_gateway.py`, `passivelink_parser.py` |
 | 7 / `0x0007` | FC04 | kode | Bypass-spjældets faktiske tilstand (ikke en position): `0` lukket, `64` åbner, `32` lukker, `255` åben. Kører ca. 180 s hver vej. | L | Live | `dantherm_gateway.py`, `passivelink_parser.py` |
-| 8 / `0x0008` | FC04 | rå | Statuskode. Betydning ikke afkodet, vises kun som diagnose. Normalt `2`; under frostsikringen 2026-12-10 læst som `5`. Ikke bekræftet, at det er frostsikringen (skiftet er ikke set live). | L | Usikker | `dantherm_gateway.py`, `passivelink_parser.py` |
+| 8 / `0x0008` | FC04 | rå | Statuskode. `2` = normal drift. `5` = anlæggets egen frostsikring skruer ned for tilluften, så veksleren ikke fryser til. Bekræftet live 2026-12-11: `5` hele natten, mens tilluften blev holdt nede, og tilbage til `2` i samme minut som tilluftens omdrejninger kom op igen (kl. 04:08); `2` i alle varme målinger fra september og oktober. Bruges siden 1.14.0-beta.24 som det første tegn på anlæggets frostsikring (omdrejningerne er reserven). Andre værdier er ikke set. | L | Live | `dantherm_gateway.py`, `passivelink_parser.py`, `unit_frost.py` |
 
 Register 0..3 og 4..8 læses som to blokke. Temperaturerne blev matchet mod HRC2-displayet 2026-07-15. Bypass-koderne blev tjekket mod det fysiske auto-bypass 2026-07-17, og koderne for åbner/lukker blev målt 2026-09-23.
 
@@ -193,7 +193,7 @@ Shelly-ventilstyringen (`shelly_valve.py`, `afterheat_valve.py`, `shelly_ble.py`
 
 **Ukendt eller kun delvist kendt**
 
-- Slave 1, FC04 register 8 (statuskode).
+- Slave 1, FC04 register 8 (statuskode): kun `2` og `5` kendes (se ovenfor).
 - Slave 1, register 76: kun værdierne `0` og `1` kendes.
 - Slave 1, register 143: koderne er udledt af rækkefølger, ikke af en beskrivelse.
 - Slave 1, register 1028..1029 og hele blokken 1032..1035.

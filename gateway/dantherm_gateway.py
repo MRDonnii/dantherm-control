@@ -1411,7 +1411,8 @@ class Gateway:
         """Log every change of FC04 reg 8 (unit status word) with the supply fan and T4.
 
         2026-12-10: it read 5 during the unit's exchanger frost reduction against 2 in all Sep/Oct
-        samples; the log (and the history column) show whether it is the frost flag or a winter flag.
+        samples; confirmed 2026-12-11 04:08 (5 -> 2 in the minute the supply speed came back). Since
+        1.14.0-beta.24 it is the first sign of the unit's frost reduction (unit_frost.status_frost).
         """
         previous = self.state.get("status_code")
         if code is None or previous is None or code == previous:
@@ -1870,8 +1871,9 @@ class Gateway:
         keeps the extract fan. That is the unit defrosting, not a failed write:
         the Pi shows it and leaves the unit alone. Some units lower register 67
         below the value the Pi wrote (seen here); the MK1 at hand keeps 67 and
-        holds only the motor speed back, which the controller sees on the rpm
-        (unit_frost.py, ``unit_frost_rpm``). Either counts.
+        holds only the motor speed back, which the controller sees on register 8
+        (status 5) or, as the reserve, on the rpm (unit_frost.py, ``unit_frost_held``;
+        before 1.14.0-beta.24 ``unit_frost_rpm``). Either counts.
         Returns True while the register readback shows it (only that explains
         a readback that differs from the write).
         """
@@ -1888,10 +1890,12 @@ class Gateway:
                 LOG.info("The unit's frost protection no longer lowers register 67")
         self.state["unit_frost_readback"] = readback
         self.state["unit_frost_readback_percent"] = actual[1] if readback else None
-        by_rpm = self.state.get("unit_frost_rpm") is True
-        self.publish("unit_frost_protection", readback or by_rpm)
-        self.publish("unit_frost_supply_percent",
-                     actual[1] if readback else self.state.get("unit_frost_rpm_percent") if by_rpm else None)
+        if "unit_frost_held" in self.state:
+            held, held_percent = self.state.get("unit_frost_held") is True, self.state.get("unit_frost_held_percent")
+        else:  # the controller has not judged yet (or an older state): the rpm detector alone
+            held, held_percent = self.state.get("unit_frost_rpm") is True, self.state.get("unit_frost_rpm_percent")
+        self.publish("unit_frost_protection", readback or held)
+        self.publish("unit_frost_supply_percent", actual[1] if readback else held_percent if held else None)
         return readback
 
     def write_pair(self, ser: serial.Serial, extract: int, supply: int):

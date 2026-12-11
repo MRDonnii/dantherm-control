@@ -82,6 +82,9 @@ FROST_GUARD_PERCENT = 20.0    # while the frost sensor is within FROST_GUARD_K o
 FROST_GUARD_K = 4.0
 FROST_RAISE_MARGIN_K = 0.2    # air under ceil(frost floor) + this: open 2 % more every update
 FROST_RAISE_PERCENT = 2.0
+# The opening-point measurement under the frost lock (1.14.0-beta.24): the colder after-coil reading must stay
+# this far over ceil(frost floor), or it stops (it holds `low`, closed, for up to 5 min first).
+CRACK_FROST_MARGIN_K = 1.0
 AIR_STEER_DOWN_C = 29.0       # the air after the coil: from here never open more ...
 AIR_MAX_C = 30.0              # ... and from here close every update
 AIR_TARGET_MAX_C = 28.0       # the law never aims higher than this
@@ -195,6 +198,7 @@ FROST_WATCHDOG_MAX_S = 60     # the Shelly's own timer under the frost lock
 STATE_HAC1, STATE_STARTING, STATE_SHELLY, STATE_COOLDOWN, STATE_LATCHED = (
     "hac1", "starting", "shelly", "cooldown", "latched")
 DRIVING_STATES = (STATE_STARTING, STATE_SHELLY)
+NOT_MASTER = "Pi er ikke master"
 
 # Settings (controller_core.ControllerState): key -> default.
 SETTING_DEFAULTS = {
@@ -1325,7 +1329,7 @@ class ValveSupervisor:
         if inp.free_cooling:
             return "Frikøling: HAC1 styrer ventilen"
         if not inp.master:
-            return "Pi er ikke master"
+            return NOT_MASTER
         if not AfterheatPilot._fresh(inp.level, inp.level_age) or not AfterheatPilot._fresh(inp.t2ah, inp.t2ah_age):
             return "Forældet måling"
         if self.frost_hold_until is not None:
@@ -1510,10 +1514,13 @@ class ValveSupervisor:
             return
         fresh = (AfterheatPilot._fresh(inp.level, inp.level_age)
                  and AfterheatPilot._fresh(inp.t2ah, inp.t2ah_age))
+        # Just after a start the master is not decided yet (about 10 s): nobody else drives, so that is no
+        # reason to end the hold (1.14.0-beta.24; another master that is known does end it).
+        undecided = block == NOT_MASTER and inp.master_pending
         saved = self.saved
         if (self.driving or wall >= self.hold_until or self.state != STATE_HAC1
                 or saved is None or saved["key"] != self._saved_key(s)
-                or (block is not None and fresh) or self.frost_hold_until is not None
+                or (block is not None and fresh and not undecided) or self.frost_hold_until is not None
                 or self.cold_hold_until is not None or (inp.frost_lock and not coil_warm)):
             self.hold_until = None
 
@@ -1764,6 +1771,31 @@ class ValveSupervisor:
     def _crack_key(s: ValveSettings) -> tuple:
         return s.actuator, s.host, s.pulse_low, s.pulse_high
 
+    def _crack_frost(self, inp: PilotInputs, s: ValveSettings, raw: float | None, frost: float | None,
+                     running: bool) -> str | None:
+        """The frost rules for the opening-point measurement (1.14.0-beta.24): the frost lock (on all winter)
+        allows it while the coil is warm on both sides and the frost sensor well above its limit; the
+        measurement only opens the valve above `low`, so every frost minimum still holds. Never during the
+        unit's own frost reduction: the reduced air would make the measurement wrong."""
+        if self.frost_hold_until is not None or self.cold_hold_until is not None:
+            return "Frostsikringen gik i gang" if running else "Ikke mens frostsikringen er i gang"
+        if inp.unit_frost:
+            return ("Anlæggets frostsikring skruer ned for tilluften: så passer målingen ikke" if running else
+                    "Ikke mens anlæggets frostsikring skruer ned for tilluften: så passer målingen ikke")
+        if inp.frost_lock and frost is None:
+            return "Frostføleren svarer ikke"
+        if frost is not None and frost <= s.coil_c + FROST_GUARD_K:
+            return "Frostføleren blev kølig" if running else "Ikke mens frostføleren er kølig"
+        if inp.frost_lock and not AfterheatPilot.coil_warm(inp):
+            return ("Frostsikring: varmefladen blev for kold" if running else
+                    "Ikke mens det fryser og varmefladen er kold")
+        if inp.frost_lock and raw is not None:
+            cold_air = _air_low(raw, num(inp.air_low))
+            if cold_air < math.ceil(float(inp.frost_floor)) + CRACK_FROST_MARGIN_K:
+                return ("Frostsikring: luften efter fladen blev for kold" if running else
+                        "Ikke mens luften efter fladen er tæt på frostgrænsen")
+        return None
+
     def _crack_refusal(self, inp: PilotInputs, s: ValveSettings, raw: float | None, frost: float | None) -> str | None:
         """Why the opening-point measurement may not start now, or None."""
         if s.actuator != "shelly" or inp.mode != "pi":
@@ -1772,10 +1804,9 @@ class ValveSupervisor:
             return "Shellyen styrer ikke ventilen lige nu"
         if inp.air_source != "onewire":
             return "Kræver at egen føler efter fladen er i brug og i orden"
-        if inp.frost_lock or self.frost_hold_until is not None or self.cold_hold_until is not None:
-            return "Ikke mens frostsikringen er i gang"
-        if frost is not None and frost <= s.coil_c + FROST_GUARD_K:
-            return "Ikke mens frostføleren er kølig"
+        frost_rule = self._crack_frost(inp, s, raw, frost, running=False)
+        if frost_rule is not None:
+            return frost_rule
         if inp.fans_stopped or (num(inp.fan_supply) is not None and float(inp.fan_supply) <= 0):
             return "Anlægget kører ikke"
         if raw is None or inp.target is None:
@@ -1791,10 +1822,9 @@ class ValveSupervisor:
             return self.handback_reason or self.reason or "Pi'en styrer ikke længere ventilen"
         if self._crack_key(s) != self.crack_test.key or inp.mode != "pi":
             return "Indstillingerne blev ændret"
-        if inp.frost_lock or self.frost_hold_until is not None or self.cold_hold_until is not None:
-            return "Frostsikringen gik i gang"
-        if frost is not None and frost <= s.coil_c + FROST_GUARD_K:
-            return "Frostføleren blev kølig"
+        frost_rule = self._crack_frost(inp, s, raw, frost, running=True)
+        if frost_rule is not None:
+            return frost_rule
         if inp.fans_stopped or (num(inp.fan_supply) is not None and float(inp.fan_supply) <= 0):
             return "Anlægget stoppede"
         fan, fan0 = num(inp.fan_supply), self.crack_test.fan

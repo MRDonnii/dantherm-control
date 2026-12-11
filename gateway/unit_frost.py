@@ -13,6 +13,15 @@ at that percent. Both fans of the HCH5 follow the same line (rpm = about
 556 + 24 x percent), so the line is fitted through the extract fan's learned
 speeds, which the frost protection never touches. The supply fan's own
 learned speed for the percent is used instead when it agrees with that line.
+
+Since 1.14.0-beta.24 the unit's own status word (FC04 register 8) is the first
+sign: it reads 2 in normal running and 5 while the unit reduces the supply for
+frost (live 2026-12-11: 5 all night during the reduction, back to 2 in the same
+minute the supply speed came back, 2 in all warm Sep/Oct samples). It ends the
+reduction at once, where the speed needs EXIT_SECONDS. The speed detector stays
+as the reserve while the register is missing or shows a value not seen before,
+and a supply fan far below even the held speed (MAX_DEFICIT) is a fault, never
+frost reduction, whatever the register says.
 """
 from __future__ import annotations
 
@@ -37,12 +46,24 @@ COLD_T1_C = 3.0
 WARM_T4_C = 6.0
 ENTER_SECONDS = 180.0
 EXIT_SECONDS = 120.0
+# FC04 register 8, the unit's status word (confirmed live 2026-12-11; docs/REGISTERS.md).
+STATUS_NORMAL = 2
+STATUS_FROST = 5
 
 
 def _num(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value)
+
+
+def status_frost(code: object) -> bool | None:
+    """Register 8 on the unit's frost reduction: True at STATUS_FROST, False at STATUS_NORMAL, None when it is
+    missing or shows another value (not seen yet: the speed detector judges then)."""
+    value = _num(code)
+    if value is None or not value.is_integer():
+        return None
+    return True if int(value) == STATUS_FROST else False if int(value) == STATUS_NORMAL else None
 
 
 def reference_line(rpm_ref: dict[str, dict[str, float]] | None) -> dict[str, float]:
@@ -83,6 +104,44 @@ def expected_supply_rpm(percent: float, line: dict[str, float],
                 and abs(value - on_line) / on_line <= EXTRACT_TOLERANCE):
             return value
     return on_line
+
+
+def supply_hold(supply_percent: object, supply_rpm: object,
+                rpm_ref: dict[str, dict[str, float]] | None) -> dict[str, float] | None:
+    """How far the supply fan runs below its normal speed now: the normal speed (rpm), the deficit (share of
+    it) and the percent the real speed corresponds to (never above the percent written). None without data."""
+    s_pct, s_rpm = _num(supply_percent), _num(supply_rpm)
+    if s_pct is None or s_rpm is None or s_pct <= 0 or s_rpm <= 0:
+        return None
+    line = reference_line(rpm_ref)
+    expected = expected_supply_rpm(s_pct, line, rpm_ref)
+    deficit = (expected - s_rpm) / expected if expected > 0 else 0.0
+    per_percent = float(line["rpm_per_percent"])
+    # Scaled to the supply fan's own normal speed at this percent.
+    raw = s_pct - (expected - s_rpm) / per_percent if per_percent > 0 else s_pct
+    return {"expected_rpm": expected, "deficit": deficit, "percent": int(round(max(0.0, min(s_pct, raw))))}
+
+
+def combine(status_code: object, rpm_result: dict[str, object],
+            hold: dict[str, float] | None) -> dict[str, object]:
+    """The unit's frost reduction from both signs: register 8 first, the speed detector when it says nothing.
+
+    ``active``: the unit holds the supply back; ``source``: "status" or "rpm" (None when not active);
+    ``supply_percent``: the percent the real supply speed corresponds to; ``status`` / ``rpm``: what each
+    sign says on its own; ``fan_fault``: register 8 says frost but the fan runs far below even that.
+    """
+    flag = status_frost(status_code)
+    by_rpm = rpm_result.get("active") is True
+    fault = flag is True and hold is not None and hold["deficit"] > MAX_DEFICIT
+    if flag is None:
+        active, source = by_rpm, "rpm" if by_rpm else None
+        percent = rpm_result.get("supply_percent") if by_rpm else None
+    else:
+        active = flag and not fault
+        source = "status" if active else None
+        percent = hold["percent"] if active and hold is not None else None
+    return {"active": active, "source": source, "supply_percent": percent, "status": flag, "rpm": by_rpm,
+            "fan_fault": fault}
 
 
 def polluted_supply_refs(rpm_ref: dict[str, dict[str, float]] | None,
@@ -161,10 +220,8 @@ class SupplyFrostDetector:
                 self.exit_since = None
         estimated = None
         if self.active:
-            per_percent = float(line["rpm_per_percent"])
-            # Scaled to the supply fan's own normal speed at this percent.
-            raw = s_pct - (expected - s_rpm) / per_percent if per_percent > 0 else s_pct
-            estimated = int(round(max(0.0, min(s_pct, raw))))
+            hold = supply_hold(s_pct, s_rpm, rpm_ref)
+            estimated = None if hold is None else hold["percent"]
         self.result = {
             "active": self.active,
             "supply_percent": estimated,
