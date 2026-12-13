@@ -17,8 +17,8 @@ import {
   Wrench,
 } from "lucide-react";
 import { applyTheme, fetchLive, postJson, readThemeChoice } from "./api";
-import { fmtInt, fmtTemp, num, str, type AlarmItem, type AuthState, type Dict, type ThemeChoice, type ViewId } from "./types";
-import { hardwareProfile, studioSubtitle } from "./hardware";
+import { fmtInt, fmtTemp, num, str, valveInfo, type AlarmItem, type AuthState, type Dict, type ThemeChoice, type ViewId } from "./types";
+import { afterheatDriverMode, hardwareProfile, studioSubtitle } from "./hardware";
 import { installMotionPause } from "./motion";
 import { OverviewView } from "./views/OverviewView";
 import { HistoryView } from "./views/HistoryView";
@@ -166,6 +166,8 @@ export function App() {
   const supply = num(controller.actual_supply_air_temperature) ?? num(unit.heating_coil_after_temperature) ?? num(unit.supply_temp);
   const level = num(controller.effective_level);
   const hw = hardwareProfile(controller);
+  const valve = valveInfo(controller);
+  const driverMode = afterheatDriverMode(valve);
   const frostLocked =
     hw.afterheat && (controller.afterheat_frost_lock === true || controller.frost_lock_active === true);
   const dryActive = controller.dry_protection_active === true || controller.dry_release_active === true;
@@ -193,7 +195,7 @@ export function App() {
           </div>
           <div className="brand-title">
             <strong>Dantherm Control</strong>
-            <span>{studioSubtitle(hw)}</span>
+            <span>{studioSubtitle(hw, driverMode)}</span>
           </div>
         </div>
 
@@ -259,6 +261,33 @@ export function App() {
             {supply !== null && (
               <span className="chip">
                 Indblæsning <strong>{fmtTemp(supply)}</strong>
+              </span>
+            )}
+            {hw.afterheat && hw.valve && (valve.known || valve.shellyConfigured) && (
+              <span
+                className={`chip${valve.takeover ? " amber" : ""}`}
+                style={
+                  valve.controller === "shelly" || valve.controller === "starting"
+                    ? { borderColor: "var(--accent-teal)", color: "var(--accent-teal)" }
+                    : undefined
+                }
+                title={
+                  valve.takeover
+                    ? valve.takeover.headline
+                    : valve.controller === "shelly"
+                      ? "Eftervarmefladen styres af din 0–10 V Shelly-styring"
+                      : valve.controller === "starting"
+                        ? "Din 0–10 V Shelly-styring er ved at overtage ventilen"
+                        : "Eftervarmefladen styres af HAC 1"
+                }
+              >
+                {valve.controller === "shelly"
+                  ? "0–10 V Shelly"
+                  : valve.controller === "starting"
+                    ? "0–10 V starter…"
+                    : valve.takeover
+                      ? "HAC 1 har overtaget"
+                      : "HAC 1 styrer"}
               </span>
             )}
             {frostLocked && (

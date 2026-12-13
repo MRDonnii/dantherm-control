@@ -562,7 +562,15 @@ export function UnitCutaway({
           letterSpacing="0.06em"
           fill="var(--text-muted)"
         >
-          {hw.hac1 ? "HAC 1" : "VARMEFLADE"}{hw.waterSensors ? " + 1-WIRE" : ""}
+          {valve.controller === "shelly"
+            ? "0–10 V SHELLY"
+            : valve.controller === "starting"
+              ? "0–10 V STARTER"
+              : valve.takeover
+                ? "HAC 1 (RESERVE)"
+                : hw.hac1
+                  ? "HAC 1"
+                  : "VARMEFLADE"}{hw.waterSensors ? " + 1-WIRE" : ""}
         </text>
         )}
         <text
@@ -1316,9 +1324,23 @@ export function UnitCutaway({
             textAnchor="middle"
             fontSize="8.5"
             fontWeight="680"
-            fill="var(--text-secondary)"
+            fill={
+              valve.controller === "shelly" || valve.controller === "starting"
+                ? "var(--accent-teal)"
+                : valve.takeover
+                  ? "var(--accent-amber)"
+                  : "var(--text-secondary)"
+            }
           >
-            0-10V AKTUATOR
+            {valve.controller === "shelly"
+              ? "0–10 V · SHELLY"
+              : valve.controller === "starting"
+                ? "0–10 V · STARTER"
+                : valve.takeover
+                  ? "0–10 V · HAC 1!"
+                  : hw.hac1
+                    ? "0–10 V · HAC 1"
+                    : "0–10 V AKTUATOR"}
           </text>
           <text
             x="720"
@@ -1405,7 +1427,13 @@ export function UnitCutaway({
             fontWeight="700"
             fill="var(--text-secondary)"
           >
-            {hw.hac1 ? "HAC 1 FLADE" : "VARMEFLADE"}
+            {valve.controller === "shelly" || valve.controller === "starting"
+              ? "SHELLY 0–10 V"
+              : valve.takeover
+                ? "HAC 1 RESERVE"
+                : hw.hac1
+                  ? "HAC 1 FLADE"
+                  : "VARMEFLADE"}
           </text>
           {/* Copper-tube finned coil */}
           {[0, 1, 2, 3, 4, 5, 6].map(i => (
@@ -1938,7 +1966,17 @@ export function UnitCutaway({
         {/* Card 2: HAC 1 Afterheater, Water Loop & Telemetry */}
         <div className="mobile-subcard">
           <div className="mobile-subcard-head">
-            <span>{!hw.afterheat ? "2 · Indblæsning & Bolig" : hw.hac1 ? "2 · HAC 1 Eftervarme & Vandkreds" : "2 · Eftervarme & Vandkreds"}</span>
+            <span>
+              {!hw.afterheat
+                ? "2 · Indblæsning & Bolig"
+                : valveDrives
+                  ? "2 · 0–10 V Shelly Eftervarme"
+                  : valve.takeover
+                    ? "2 · HAC 1 (Reserve) Eftervarme"
+                    : hw.hac1
+                      ? "2 · HAC 1 Eftervarme & Vandkreds"
+                      : "2 · Eftervarme & Vandkreds"}
+            </span>
             {hw.afterheat && (
             <span style={{ color: afterheatActive ? "var(--accent-amber)" : "var(--text-muted)" }}>
               {valve.controller === "starting"
@@ -1978,7 +2016,15 @@ export function UnitCutaway({
             }}
           >
             <div>
-              <div className="mobile-pill-label">{hw.hac1 ? "HAC 1 Varmeflade · 0–10 V" : "Varmeflade · 0–10 V"}</div>
+              <div className="mobile-pill-label">
+                {valveDrives
+                  ? "0–10 V Shelly · Varmeflade"
+                  : valve.takeover
+                    ? "HAC 1 har overtaget · Varmeflade"
+                    : hw.hac1
+                      ? "HAC 1 Varmeflade · 0–10 V"
+                      : "Varmeflade · 0–10 V"}
+              </div>
               <div className="mobile-pill-value" style={{ color: afterheatActive ? "var(--accent-amber)" : "var(--text-primary)" }}>
                 {valveDrives || afterheatValvePct !== null ? `${valveShownText} ventil` : "Klar"}
                 {afterheatW !== null ? ` · ${fmtInt(afterheatW, "W")}` : ""}

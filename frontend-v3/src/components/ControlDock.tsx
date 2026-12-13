@@ -261,7 +261,11 @@ export function ControlDock({ unit, controller, csrf, onUpdated, onOpenAfterheat
             }}
           >
             {showValveBar
-              ? valveDriverShort(valve)
+              ? valve.controller === "shelly"
+                ? "0–10 V · Shelly styrer"
+                : valve.controller === "starting"
+                  ? "0–10 V · Shelly tager over"
+                  : valveDriverShort(valve)
               : !hw.hac1 ? "" : afterheatLevel !== null ? `HAC 1 trin ${fmtInt(afterheatLevel)}/10` : "HAC 1"}
             {afterheatPowerW !== null ? ` · ${fmtInt(afterheatPowerW, "W")}` : ""}
           </span>

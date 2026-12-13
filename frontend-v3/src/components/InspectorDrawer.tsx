@@ -162,6 +162,7 @@ function zoneMeta(
       controller.afterheat_frost_lock === true || controller.frost_lock_active === true;
     const lockout = controller.actual_afterheat_outdoor_lockout === true;
     const heating = controller.actual_afterheat === true || unit.afterheat_active === true;
+    const valve = valveInfo(controller);
     const badge: ZoneBadge = frostLocked
       ? { text: "Frostlås holder varme aktiv", bg: "var(--accent-blue-soft)", color: "var(--accent-blue)" }
       : lockout
@@ -170,11 +171,22 @@ function zoneMeta(
           ? { text: "Eftervarme aktiv", bg: "var(--accent-amber-soft)", color: "var(--accent-amber)" }
           : { text: "Eftervarme i dvale", bg: "var(--accent-teal-soft)", color: "var(--accent-teal)" };
 
+    const title =
+      valve.controller === "shelly"
+        ? "Eftervarmeflade (0–10 V Shelly)"
+        : valve.controller === "starting"
+          ? "Eftervarmeflade (0–10 V Shelly starter)"
+          : valve.takeover
+            ? "Eftervarmeflade (HAC 1 har overtaget)"
+            : hardwareProfile(controller).hac1
+              ? "Eftervarmeflade (HAC 1)"
+              : "Eftervarmeflade";
+
     return {
-      title: hardwareProfile(controller).hac1 ? "Eftervarmeflade (HAC 1)" : "Eftervarmeflade",
+      title,
       subtitle: "Vandbåren varmeflade efter veksleren",
       explanation:
-        (valveInfo(controller).controller !== "hac1"
+        (valve.controller !== "hac1"
           ? "Varmefladen hæver indblæsningsluften fra T2 (før fladen) til målet, så luften føles behagelig i rummene om vinteren. " +
             "Pi'en styrer ventilen gennem Shelly'en med 0–10 V og korte varmestød. HAC1's trin bruges ikke."
           : "HAC 1 hæver indblæsningstemperaturen fra T2 (før flade) til T2AH (efter flade), så luften føles behagelig i rummene om vinteren. " +
@@ -198,7 +210,7 @@ function zoneMeta(
       title: "1-Wire Vandkreds & Frostsikring",
       subtitle: "Fremløb, retur og frostføler ved varmefladen",
       explanation:
-        "1-Wire følere måler vandets fremløbs- og returtemperatur ved HAC 1. Når udeluften eller frostføleren nærmer sig frysepunktet, aktiveres frostlås for at beskytte vandbatteriet mod frostsprængning.",
+        "1-Wire følere måler vandets fremløbs- og returtemperatur ved eftervarmefladen. Når udeluften eller frostføleren nærmer sig frysepunktet, aktiveres frostlås for at beskytte vandbatteriet mod frostsprængning.",
       badge,
       primaryTarget: "history",
       primaryLabel: "Se vandtemperaturer",

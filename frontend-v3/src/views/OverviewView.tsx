@@ -14,7 +14,7 @@ import { ControlDock } from "../components/ControlDock";
 import { InspectorDrawer } from "../components/InspectorDrawer";
 import { SensorChartModal } from "../components/SensorChartModal";
 import { UnitCutaway } from "../components/UnitCutaway";
-import { afterheatKpiTitle, hardwareProfile, plantSubtitle } from "../hardware";
+import { afterheatDriverMode, afterheatKpiTitle, hardwareProfile, plantSubtitle } from "../hardware";
 import {
   extractRooms,
   fmt,
@@ -286,7 +286,19 @@ export function OverviewView({
       )
     : num(controller.afterheat_setpoint);
   const afterheatTodayKwh = num(controller.afterheat_energy_today_kwh);
-  const valvePct = valveInfo(controller).pct;
+  const valve = valveInfo(controller);
+  const driverMode = afterheatDriverMode(valve);
+  const valvePct = valve.pct;
+  const driverBadgeText =
+    valve.controller === "shelly"
+      ? "0–10 V Shelly"
+      : valve.controller === "starting"
+        ? "0–10 V starter"
+        : valve.takeover
+          ? "HAC 1 har overtaget"
+          : hw.hac1
+            ? "HAC 1"
+            : null;
   const filterSat = num(controller.filter_saturation_percent);
   const filterLife = num(controller.filter_life_percent) ?? num(unit.filter_life_percent);
   const filterText =
@@ -372,6 +384,7 @@ export function OverviewView({
               </small>
             </div>
             <div className="kpi-sub">
+              {driverBadgeText ? `${driverBadgeText} · ` : ""}
               {fmt(afterheatTodayKwh, 1, "kWh")} i dag · Filter {filterText}
             </div>
             <KpiMeter value={valvePct === null ? null : valvePct / 100} />
@@ -398,7 +411,7 @@ export function OverviewView({
           <div className="s-card-head">
             <div>
               <h2>Anlæg &amp; Luftstrømme</h2>
-              <p>{plantSubtitle(hw)}</p>
+              <p>{plantSubtitle(hw, driverMode)}</p>
             </div>
             <span className="chip">
               {controller.actual_bypass === true || unit.bypass_active === true

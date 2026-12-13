@@ -79,15 +79,32 @@ export function hardwareProfile(controller: Dict | null | undefined): HardwarePr
   };
 }
 
+export type AfterheatDriverMode = "shelly" | "starting" | "takeover" | "hac1";
+
+/** Hvilken styring der faktisk driver eftervarmeventilen lige nu (til overskrifter og tegning). */
+export function afterheatDriverMode(valve: { controller?: string; takeover?: unknown } | null | undefined): AfterheatDriverMode {
+  if (!valve) return "hac1";
+  if (valve.controller === "shelly") return "shelly";
+  if (valve.controller === "starting") return "starting";
+  if (valve.takeover) return "takeover";
+  return "hac1";
+}
+
 /** Navnet under logoet. */
-export function studioSubtitle(hw: HardwareProfile): string {
+export function studioSubtitle(hw: HardwareProfile, driver?: AfterheatDriverMode): string {
+  if (hw.afterheat && (driver === "shelly" || driver === "starting")) return "HCH 5 · 0–10 V Shelly";
+  if (hw.afterheat && driver === "takeover") return "HCH 5 · HAC 1 (reserve)";
   return hw.hac1 ? "HCH 5 · HAC 1 Studio" : "HCH 5 Studio";
 }
 
 /** Undertitel på anlægsbilledet på forsiden. */
-export function plantSubtitle(hw: HardwareProfile): string {
+export function plantSubtitle(hw: HardwareProfile, driver?: AfterheatDriverMode): string {
   const parts = ["HCH 5 MK1", "bypass"];
-  if (hw.afterheat) parts.push(hw.hac1 ? "HAC 1 varmeflade" : "varmeflade");
+  if (hw.afterheat) {
+    if (driver === "shelly" || driver === "starting") parts.push("0–10 V Shelly-varmeflade");
+    else if (driver === "takeover") parts.push("HAC 1 (reserve)");
+    else parts.push(hw.hac1 ? "HAC 1 varmeflade" : "varmeflade");
+  }
   if (hw.waterSensors) parts.push("1-Wire vandkreds");
   const last = parts.pop();
   return `Live-snit af ${parts.join(", ")} og ${last}`;

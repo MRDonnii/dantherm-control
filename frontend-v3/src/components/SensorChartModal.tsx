@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { fetchJson } from "../api";
-import { fmt, fmtValve, num, type Dict, type SensorChartKey } from "../types";
+import { fmt, fmtValve, num, valveInfo, type Dict, type SensorChartKey } from "../types";
 import { hardwareProfile } from "../hardware";
 
 type HistoryRange = "6h" | "24h" | "7d" | "30d";
@@ -279,11 +279,15 @@ function getSensorConfig(
           ],
         };
       }
+      const valve = valveInfo(controller);
       return {
         title: "Indblæsning · luft efter eftervarme",
-        note: hw.hac1
-          ? "Endelig indblæsningstemperatur til boligen sammenholdt med mål og HAC 1 ventiltrin (0–10)."
-          : "Endelig indblæsningstemperatur til boligen sammenholdt med mål og ventilens åbning.",
+        note:
+          valve.controller !== "hac1"
+            ? "Endelig indblæsningstemperatur til boligen sammenholdt med mål og 0–10 V Shelly-ventilens åbning."
+            : hw.hac1
+              ? "Endelig indblæsningstemperatur til boligen sammenholdt med mål og HAC 1 ventiltrin (0–10)."
+              : "Endelig indblæsningstemperatur til boligen sammenholdt med mål og ventilens åbning.",
         icon: <Flame size={18} style={{ color: "var(--accent-amber)" }} />,
         liveValue:
           num(controller.actual_supply_air_temperature) ??

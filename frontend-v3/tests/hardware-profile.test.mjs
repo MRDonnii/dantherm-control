@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   AFTERHEAT_INSTALLED_CHOICES,
+  afterheatDriverMode,
   afterheatKpiTitle,
   hardwareProfile,
   normalizeTechniqueTab,
@@ -110,4 +111,23 @@ test("Teknik-faner: eftervarme-fanen falder bort uden eftervarme", () => {
   assert.equal(normalizeTechniqueTab(undefined, hwFull), "afterheat");
   assert.equal(normalizeTechniqueTab("afterheat", hwFull), "afterheat");
   assert.equal(normalizeTechniqueTab("noget", hwFull), "afterheat");
+});
+
+test("aktiv eftervarmestyring skifter teksterne mellem 0–10 V Shelly og HAC 1", () => {
+  const hwFull = hardwareProfile(full);
+  assert.equal(afterheatDriverMode({ controller: "shelly" }), "shelly");
+  assert.equal(afterheatDriverMode({ controller: "starting" }), "starting");
+  assert.equal(afterheatDriverMode({ controller: "hac1", takeover: { state: "cooldown" } }), "takeover");
+  assert.equal(afterheatDriverMode({ controller: "hac1", takeover: null }), "hac1");
+  assert.equal(studioSubtitle(hwFull, "shelly"), "HCH 5 · 0–10 V Shelly");
+  assert.equal(studioSubtitle(hwFull, "takeover"), "HCH 5 · HAC 1 (reserve)");
+  assert.equal(studioSubtitle(hwFull, "hac1"), "HCH 5 · HAC 1 Studio");
+  assert.equal(
+    plantSubtitle(hwFull, "shelly"),
+    "Live-snit af HCH 5 MK1, bypass, 0–10 V Shelly-varmeflade og 1-Wire vandkreds",
+  );
+  assert.equal(
+    plantSubtitle(hwFull, "takeover"),
+    "Live-snit af HCH 5 MK1, bypass, HAC 1 (reserve) og 1-Wire vandkreds",
+  );
 });

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.14.0-beta.40
+- **Tydelig visning af aktiv eftervarmestyring i Studio v3:** Overblik, topbar, sidebar, anlægstegning (desktop og mobil), termostat, inspektør og graf-popup skifter nu dynamisk overskrift og farve efter hvem der faktisk styrer eftervarmefladen lige nu — **`0–10 V Shelly`** (grøn/teal) når din egen 0–10 V-styring driver ventilen, **`HAC 1 (reserve)` / `HAC 1 har overtaget`** (rav advarsel) hvis HAC 1 har overtaget som reserve, og **`HAC 1`** når HAC 1 er valgt.
+
 ## 1.14.0-beta.39
 - **Stabil 1-Wire-læsning uden model-nulstillinger:** Ekstra DS18B20-følere læses nu i en fast 10-sekunders cyklus med tidsstempel efter hver måling, og en enkelt CRC-fejl bevarer den seneste friske måling i stedet for straks at droppe den. På delte 1-Wire-busser med flere følere forhindrer det hyppige korte udfald over 25 s, som tidligere nulstillede eftervarmemodellens filter.
 - **Frostsikring og blæserovervågning:** Anlæggets egen frostreduktion (statuskode 5) ved højere ønskede blæsertrin vurderes nu mod blæserens faktiske minimumshastighed i stedet for et fast procentunderskud, så høj boost i frostvejr ikke giver falsk blæserfejl. Samtidig fanges en helt stoppet indblæsningsblæser (`0 rpm`) under statuskode 5 nu altid som en fejl.
