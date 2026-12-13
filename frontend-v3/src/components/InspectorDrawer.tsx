@@ -158,7 +158,8 @@ function zoneMeta(
   }
 
   if (zone === "afterheat") {
-    const frostLocked = controller.frost_lock_active === true;
+    const frostLocked =
+      controller.afterheat_frost_lock === true || controller.frost_lock_active === true;
     const lockout = controller.actual_afterheat_outdoor_lockout === true;
     const heating = controller.actual_afterheat === true || unit.afterheat_active === true;
     const badge: ZoneBadge = frostLocked
@@ -187,7 +188,8 @@ function zoneMeta(
   }
 
   if (zone === "water") {
-    const frostLocked = controller.frost_lock_active === true;
+    const frostLocked =
+      controller.afterheat_frost_lock === true || controller.frost_lock_active === true;
     const badge: ZoneBadge = frostLocked
       ? { text: "Frostlås aktiv", bg: "var(--accent-blue-soft)", color: "var(--accent-blue)" }
       : { text: "Vandkreds normal", bg: "var(--accent-teal-soft)", color: "var(--accent-teal)" };
@@ -517,7 +519,7 @@ export function InspectorDrawer({
               <>
                 <ZoneRow
                   label="Mål / Indblæsning"
-                  value={`${controller.afterheat_enabled === false && controller.frost_lock_active !== true ? "Fra" : fmtTemp(controller.afterheat_setpoint, 1)} / ${fmtTemp(supplyTemp)}`}
+                  value={`${controller.afterheat_enabled === false && controller.afterheat_frost_lock !== true && controller.frost_lock_active !== true ? "Fra" : fmtTemp(controller.afterheat_setpoint, 1)} / ${fmtTemp(supplyTemp)}`}
                 />
                 <ZoneRow
                   label="Temperatur før flade (T2)"
@@ -597,8 +599,8 @@ export function InspectorDrawer({
                 <ZoneRow
                   label="Frostlås grænse"
                   value={
-                    controller.frost_lock_active === true
-                      ? `Aktiv (min. ${fmtTemp(num(controller.frost_lock_min_setpoint_c) ?? 18, 0)})`
+                    controller.afterheat_frost_lock === true || controller.frost_lock_active === true
+                      ? `Aktiv (min. ${fmtTemp(num(controller.afterheat_frost_lock_floor) ?? num(controller.frost_lock_min_setpoint_c) ?? 18, 0)})`
                       : "Ikke aktiv"
                   }
                 />

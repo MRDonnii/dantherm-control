@@ -184,38 +184,42 @@ export function AccessHaPanel({
   const [createdSsoKey, setCreatedSsoKey] = useState<string | null>(null);
   const [ssoCopied, setSsoCopied] = useState("");
 
+  const isAdmin = !auth.enabled || auth.role === "admin";
+
   const loadAll = useCallback(async () => {
-    setKeysLoading(true);
-    setSsoLoading(true);
+    setKeysLoading(isAdmin);
+    setSsoLoading(isAdmin);
     setKeysError("");
     setSsoError("");
 
     const [stateRes, keysRes, ssoRes, usersRes] = await Promise.allSettled([
       fetchJson<Dict>("/state.json", 5000),
-      fetchJson<KeyListingResponse>("/api/access/keys", 6000),
-      fetchJson<SsoStatus>("/api/auth/kontrolrum/status", 6000),
-      fetchJson<{ users?: UserRow[] }>("/api/users", 6000),
+      isAdmin ? fetchJson<KeyListingResponse>("/api/access/keys", 6000) : Promise.resolve(null),
+      isAdmin ? fetchJson<SsoStatus>("/api/auth/kontrolrum/status", 6000) : Promise.resolve(null),
+      isAdmin ? fetchJson<{ users?: UserRow[] }>("/api/users", 6000) : Promise.resolve(null),
     ]);
 
     if (stateRes.status === "fulfilled") setUnitState(stateRes.value);
-    if (keysRes.status === "fulfilled") {
-      setListing(keysRes.value);
-    } else {
-      setKeysError(keysRes.reason instanceof Error ? keysRes.reason.message : "Kunne ikke hente API-nøgler.");
-    }
-    if (ssoRes.status === "fulfilled") {
-      setSso(ssoRes.value);
-      setPeersInput((ssoRes.value.peers ?? []).join(", "));
-    } else {
-      setSsoError(ssoRes.reason instanceof Error ? ssoRes.reason.message : "Kunne ikke hente Kontrolrum-SSO.");
-    }
-    if (usersRes.status === "fulfilled") {
-      setUsers(usersRes.value.users ?? []);
+    if (isAdmin) {
+      if (keysRes.status === "fulfilled" && keysRes.value) {
+        setListing(keysRes.value);
+      } else if (keysRes.status === "rejected") {
+        setKeysError(keysRes.reason instanceof Error ? keysRes.reason.message : "Kunne ikke hente API-nøgler.");
+      }
+      if (ssoRes.status === "fulfilled" && ssoRes.value) {
+        setSso(ssoRes.value);
+        setPeersInput((ssoRes.value.peers ?? []).join(", "));
+      } else if (ssoRes.status === "rejected") {
+        setSsoError(ssoRes.reason instanceof Error ? ssoRes.reason.message : "Kunne ikke hente Kontrolrum-SSO.");
+      }
+      if (usersRes.status === "fulfilled" && usersRes.value) {
+        setUsers(usersRes.value.users ?? []);
+      }
     }
 
     setKeysLoading(false);
     setSsoLoading(false);
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
     void loadAll();

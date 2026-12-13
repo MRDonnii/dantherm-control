@@ -1335,14 +1335,14 @@ class ValveSupervisor:
             return "Frikøling: HAC1 styrer ventilen"
         if not inp.master:
             return NOT_MASTER
-        if not AfterheatPilot._fresh(inp.level, inp.level_age) or not AfterheatPilot._fresh(inp.t2ah, inp.t2ah_age):
+        if (inp.hac1_present and not AfterheatPilot._fresh(inp.level, inp.level_age)) or not AfterheatPilot._fresh(inp.t2ah, inp.t2ah_age):
             return "Forældet måling"
         if self.frost_hold_until is not None:
-            if clock >= self.frost_hold_until and frost is not None and frost >= s.coil_c + FROST_GUARD_K:
+            if clock >= self.frost_hold_until and (not inp.hac1_present or (frost is not None and frost >= s.coil_c + FROST_GUARD_K)):
                 self.frost_hold_until = None
             else:
                 return "Frostføleren er kold – HAC1 tager over"
-        if inp.frost_lock and frost is None:
+        if inp.frost_lock and inp.hac1_present and frost is None:
             return "Frostføleren svarer ikke"
         if self.cold_hold_until is not None:
             if clock >= self.cold_hold_until:
@@ -1519,7 +1519,7 @@ class ValveSupervisor:
         always end it at once: HAC1's frost logic drives then."""
         if self.hold_until is None:
             return
-        fresh = (AfterheatPilot._fresh(inp.level, inp.level_age)
+        fresh = ((not inp.hac1_present or AfterheatPilot._fresh(inp.level, inp.level_age))
                  and AfterheatPilot._fresh(inp.t2ah, inp.t2ah_age))
         # Just after a start the master is not decided yet (about 10 s): nobody else drives, so that is no
         # reason to end the hold (1.14.0-beta.24; another master that is known does end it).

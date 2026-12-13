@@ -3744,6 +3744,7 @@ class ControllerEngine:
             before_heater=values.get("before_heater"), frost_sensor=values.get("frost_sensor"),
             air_high=values.get("air_high"), air_low=values.get("air_low"),
             air_source=values.get("air_source") if isinstance(values.get("air_source"), str) else None,
+            hac1_present=self.hac1_hardware,
             outdoor=self.external.get("outdoor_temperature"), extract=self.external.get("extract_temp"),
             master=values.get("master") is True, master_pending=values.get("master_pending") is True,
             cool_boost=bool(flags.get("cool_boost_active") or flags.get("night_cool_active")),
@@ -3809,8 +3810,21 @@ class ControllerEngine:
             self._update_winter(now)
             self._interval_now = interval_now
             try:
-                # Without an afterheat there is no coil to protect: no frost lock.
-                frost_lock = self._update_frost_lock(now) if self.afterheat_hardware else False
+                # Without an afterheat there is no coil to protect: clear any stale frost lock.
+                if self.afterheat_hardware:
+                    frost_lock = self._update_frost_lock(now)
+                else:
+                    frost_lock = False
+                    self.frost_lock_active = False
+                    self.frost_lock_reason = None
+                    self.frost_release_since = None
+                    if d.get("frost_lock_latched") is True:
+                        d["frost_lock_latched"] = False
+                        d["updated_at"] = now
+                        try:
+                            self.config.save()
+                        except OSError:
+                            pass
             finally:
                 self._interval_now = None
             if frost_lock and d.get("cool_boost_until"):

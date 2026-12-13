@@ -64,6 +64,22 @@ class OneWireExtrasTests(unittest.TestCase):
         self.assertEqual(extras.by_role("attic", now=110.0), -3.25)
         self.assertIsNone(extras.by_role("t2", now=100.0 + 91))  # stale
 
+    def test_transient_crc_failure_keeps_last_fresh_reading_and_no_duplicate_water_role(self):
+        roles = {"28-0000000a0001": {"role": "after_coil", "name": ""}}
+        extras = OneWireExtras(lambda: roles, devices=self.bus, service_url=None)
+        extras.water_roles = {"28-000000cb29ab": "water_flow", "28-000000cc2944": "water_return"}
+        extras._water_sensor_ids = lambda: set(extras.water_roles)
+        extras.read_once(now=100.0)
+        self.assertEqual(extras.reading("after_coil", now=105.0), (19.45, 5.0))
+        # A single CRC glitch keeps the fresh value (with its real age) instead of dropping immediately.
+        (self.bus / "28-0000000a0001" / "w1_slave").write_text(reading(19450, crc_ok=False), encoding="ascii")
+        extras.read_once(now=110.0)
+        self.assertEqual(extras.reading("after_coil", now=112.0), (19.45, 12.0))
+        # Partial explicit water_flow assignment must not leave a duplicate water_flow role from the service.
+        roles["28-000000cc2944"] = {"role": "water_flow", "name": ""}
+        flow_ids = [s["id"] for s in extras.sensors(now=112.0) if s["role"] == "water_flow"]
+        self.assertEqual(flow_ids, ["28-000000cc2944"])
+
     def test_role_validation(self):
         self.assertEqual(clean_roles({"28-0000000A0001": {"role": "attic", "name": " Loft "}}), {"28-0000000a0001": {"role": "attic", "name": "Loft"}})
         for bad in ({"x": {"role": "t2"}}, {"28-01": {"role": "boss"}}, {"28-0000000a0001": {"role": "t2"}, "28-0000000a0002": {"role": "t2"}},

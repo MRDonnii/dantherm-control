@@ -19,6 +19,7 @@ import logging
 import socketserver
 import struct
 import threading
+import time
 from typing import Callable
 
 import mk2
@@ -107,6 +108,7 @@ class Mk2Bridge:
             self.publish("fan_extract_percent", self.last_pair[0])
             self.publish("fan_supply_percent", self.last_pair[1])
         self.publish("hac1_connected", True)
+        self.publish("hac1_last_answer_monotonic", time.monotonic())
         self.publish("bus_traffic", True)
         self.publish("bus_last_frame_age", 0)
         return True
@@ -158,15 +160,38 @@ class ReadOnlyModbusProxy:
         proxy = self
 
         class Handler(socketserver.BaseRequestHandler):
+            def _recv_exact(self, count: int) -> bytes | None:
+                chunks = bytearray()
+                while len(chunks) < count:
+                    part = self.request.recv(count - len(chunks))
+                    if not part:
+                        return None
+                    chunks.extend(part)
+                return bytes(chunks)
+
             def handle(self) -> None:
+                self.request.settimeout(30.0)
                 while True:
-                    header = self.request.recv(7)
-                    if len(header) < 7:
+                    try:
+                        header = self._recv_exact(7)
+                    except OSError:
+                        return
+                    if header is None:
                         return
                     tid, proto, length, unit_id = struct.unpack(">HHHB", header)
-                    pdu = self.request.recv(length - 1)
+                    if not 2 <= length <= 260:
+                        return
+                    try:
+                        pdu = self._recv_exact(length - 1)
+                    except OSError:
+                        return
+                    if pdu is None:
+                        return
                     reply = proxy.answer(pdu)
-                    self.request.sendall(struct.pack(">HHHB", tid, proto, len(reply) + 1, unit_id) + reply)
+                    try:
+                        self.request.sendall(struct.pack(">HHHB", tid, proto, len(reply) + 1, unit_id) + reply)
+                    except OSError:
+                        return
 
         self.transport = transport
         self.server = socketserver.ThreadingTCPServer((bind, int(port)), Handler, bind_and_activate=False)

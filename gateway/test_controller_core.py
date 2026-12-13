@@ -83,7 +83,7 @@ class ControllerTests(unittest.TestCase):
 
     def test_rejects_values_outside_the_dantherm_ranges(self):
         state, _ = self.make()
-        for bad in ({"extract": 45}, {"supply": 92, "extract": 92}, {"offset": 9}, {"offset": 31},
+        for bad in ({"extract": 45}, {"supply": 93, "extract": 93}, {"offset": 9}, {"offset": 31},
                     {"max_extract": 60}, {"max_supply": 101}):
             with self.assertRaises(ControllerError, msg=bad):
                 state.configure({"fan_settings": bad})

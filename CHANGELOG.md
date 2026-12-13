@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.14.0-beta.39
+- **Stabil 1-Wire-læsning uden model-nulstillinger:** Ekstra DS18B20-følere læses nu i en fast 10-sekunders cyklus med tidsstempel efter hver måling, og en enkelt CRC-fejl bevarer den seneste friske måling i stedet for straks at droppe den. På delte 1-Wire-busser med flere følere forhindrer det hyppige korte udfald over 25 s, som tidligere nulstillede eftervarmemodellens filter.
+- **Frostsikring og blæserovervågning:** Anlæggets egen frostreduktion (statuskode 5) ved højere ønskede blæsertrin vurderes nu mod blæserens faktiske minimumshastighed i stedet for et fast procentunderskud, så høj boost i frostvejr ikke giver falsk blæserfejl. Samtidig fanges en helt stoppet indblæsningsblæser (`0 rpm`) under statuskode 5 nu altid som en fejl.
+- **Studio v3 hurtigknapper & frostlås:** Quick Boost (15 min), Standby, Pejs/Brændeovn og Køl (Bypass) sender nu de rigtige felter og tillades for almindelige brugere; frostlås-badge, termostatlås og Køl-spærring læser nu den rigtige nøgle (`afterheat_frost_lock`) overalt i Studio v3.
+- **Studio v3 forbedringer:** Eftervarmepanelet bruger live-data frem for forældet engangs-fetch, ferietilstand sender kun eftervarme-felter ved ændring (løser 403 for brugere), grafer falder tilbage til anlæggets T2 uden HAC 1, 6-trins indregulering gemmer nu også måletrin 5 og 6, og 1-Wire-rollerne indsugning/afkast vises med korrekte navne under System.
+- **Shelly-ventil uden HAC 1 & MKII:** Shelly-ventilen kan nu overtage og styre uden HAC 1 på bussen (og skriver ikke længere til HAC 1 ved stop); MKII opdaterer nu HAC 1-svarstempel, har watchdog/eksklusiv serielport og hærdet Modbus-proxy.
+- **Trådsikkerhed, sikkerhed & admin-helper:** Rettet race condition i `weather_snapshot()` og omkring `BalanceCalibration`, ryddet aktiv frostlås når eftervarme slås fra, udeladt frostperioder fra `recovery_mismatch`, tilføjet manglende sikkerhedsnøgler i `API_ADMIN_ONLY_KEYS`, håndhævet scope-tjek i legacy API-nøgle-mode, rettet `/api/live` CSRF-fallback, øget timeout ved opdateringstjek og hærdet admin-helperen (tar-symlink-tjek, sikker cpufreq-læsning og negativ Content-Length).
+
 ## 1.14.0-beta.38
 - **Samme varmegenvinding overalt:** Grafen under Historik og i genvindingens popup viser nu det samme tal som overblikket, altså hvor meget den friske luft varmes op (indblæsningssiden). Før viste grafen afkastsiden, som lå omkring 90 %. Ældre punkter i grafen er stadig afkastsiden.
 

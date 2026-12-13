@@ -1025,7 +1025,11 @@ export function ScheduleView({
               type="button"
               className="btn-primary"
               disabled={!vacationDirty || busySection === "vacation"}
-              onClick={() =>
+              onClick={() => {
+                const vacationAfterheatChanged =
+                  hw.afterheat &&
+                  (vacation.vacation_afterheat_enabled !== serverVacation.vacation_afterheat_enabled ||
+                    vacation.vacation_afterheat_drop_k !== serverVacation.vacation_afterheat_drop_k);
                 void saveConfig(
                   "vacation",
                   {
@@ -1033,12 +1037,16 @@ export function ScheduleView({
                     vacation_level: vacation.vacation_level,
                     vacation_from: vacation.vacation_enabled ? fromLocalInput(vacation.vacation_from) : null,
                     vacation_until: vacation.vacation_enabled ? fromLocalInput(vacation.vacation_until) : null,
-                    vacation_afterheat_enabled: vacation.vacation_afterheat_enabled,
-                    vacation_afterheat_drop_k: vacation.vacation_afterheat_drop_k,
+                    ...(vacationAfterheatChanged
+                      ? {
+                          vacation_afterheat_enabled: vacation.vacation_afterheat_enabled,
+                          vacation_afterheat_drop_k: vacation.vacation_afterheat_drop_k,
+                        }
+                      : {}),
                   },
                   vacation.vacation_enabled ? "Ferietilstand er gemt." : "Ferietilstand er gemt (slået fra).",
-                )
-              }
+                );
+              }}
             >
               <Save size={15} />
               {busySection === "vacation" ? "Gemmer…" : "Gem ferietilstand"}

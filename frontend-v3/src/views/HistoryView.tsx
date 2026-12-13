@@ -31,6 +31,7 @@ interface EventsResponse {
 interface SeriesConfig {
   key: string;
   fallbackKey?: string;
+  fallbackKeys?: string[];
   label: string;
   unit: string;
   color: string;
@@ -118,8 +119,9 @@ function cleanSamples(raw: Record<string, unknown>[]): Sample[] {
 function readSeriesValue(sample: Sample, s: SeriesConfig): number | null {
   const primary = sample[s.key];
   if (typeof primary === "number" && Number.isFinite(primary)) return primary;
-  if (s.fallbackKey) {
-    const fb = sample[s.fallbackKey];
+  const fallbacks = s.fallbackKeys ?? (s.fallbackKey ? [s.fallbackKey] : []);
+  for (const key of fallbacks) {
+    const fb = sample[key];
     if (typeof fb === "number" && Number.isFinite(fb)) return fb;
   }
   return null;
@@ -1016,7 +1018,7 @@ export function HistoryView({ controller }: { controller: Dict }) {
           series={[
             {
               key: "supply_air_temperature",
-              fallbackKey: "heating_coil_after_temperature",
+              fallbackKeys: ["heating_coil_after_temperature", "supply_temp"],
               label: "Indblæsning",
               fill: true,
               unit: "°C",

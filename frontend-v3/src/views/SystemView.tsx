@@ -64,6 +64,8 @@ const ONEWIRE_ROLE_LABELS: Record<string, string> = {
   after_coil: "Efter eftervarmeflade",
   attic: "Loftrum",
   extract_duct: "Udsugningskanal",
+  intake: "Udeluft ind (før veksleren)",
+  exhaust: "Afkast (efter veksleren)",
   water_flow: "Fremløb (vand)",
   water_return: "Retur (vand)",
   other: "Ekstra føler",
@@ -251,7 +253,9 @@ export function SystemView({
       {
         label: "Gateway systemd-service",
         ok: gwOk,
-        detail: gwOk ? "PASS (active)" : `TJEK (${str(unit.service_gateway_activestate, "ukendt")})`,
+        detail: gwOk
+          ? "PASS (active)"
+          : `TJEK (${str(stateRes.status === "fulfilled" ? stateRes.value.service_gateway_activestate : unit.service_gateway_activestate, "ukendt")})`,
       },
     ]);
     setTestRunning(false);

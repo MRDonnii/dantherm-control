@@ -276,12 +276,13 @@ export function OverviewView({
     num(controller.actual_supply_air_temperature) ??
     num(unit.heating_coil_after_temperature) ??
     num(unit.supply_temp);
-  const frostLock = controller.frost_lock_active === true;
+  const frostLock =
+    controller.afterheat_frost_lock === true || controller.frost_lock_active === true;
   const afterheatEnabled = frostLock || controller.afterheat_enabled !== false;
   const afterheatSetpoint = frostLock
     ? Math.max(
         num(controller.afterheat_setpoint) ?? 20,
-        num(controller.frost_lock_min_setpoint_c) ?? 18,
+        num(controller.afterheat_frost_lock_floor) ?? num(controller.frost_lock_min_setpoint_c) ?? 18,
       )
     : num(controller.afterheat_setpoint);
   const afterheatTodayKwh = num(controller.afterheat_energy_today_kwh);

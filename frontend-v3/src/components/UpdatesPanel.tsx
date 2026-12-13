@@ -175,6 +175,7 @@ export function UpdatesPanel({ csrf }: { csrf?: string | null }) {
         csrf,
       );
       setInfo(prev => ({ ...prev, ...data, update: data.update ?? prev?.update }));
+      setNotice(prev => (prev && !prev.ok && prev.text.startsWith("Kunne ikke hente") ? null : prev));
       if (data.channel === "stable" || data.channel === "beta") {
         setChannel(data.channel);
       }
@@ -203,7 +204,8 @@ export function UpdatesPanel({ csrf }: { csrf?: string | null }) {
           setFrostBlocked(true);
           setNotice({ ok: false, text: status.update.detail ?? "Opdatering udsat pga. frostsikring." });
         } else if (clampProgress(status.update?.progress) >= 100 || status.update?.result === "complete") {
-          setNotice({ ok: true, text: "Opdatering gennemført. Kontrollerer version…" });
+          const ver = status.current_version ? ` (version ${status.current_version})` : "";
+          setNotice({ ok: true, text: `Opdatering gennemført${ver}.` });
         }
       }
     }, 1500);

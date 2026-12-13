@@ -45,14 +45,18 @@ LOG = logging.getLogger("passivelink-controller-web")
 # administrator key, or a logged-in user, may change them.
 API_ADMIN_ONLY_KEYS = frozenset({
     "frost_lock_enabled", "frost_lock_outdoor_c", "frost_lock_coil_c", "frost_lock_min_setpoint_c",
-    "onewire_roles", "room_setup", "afterheat_coil", "afterheat_coil_choice",
+    "onewire_roles", "room_setup", "afterheat_installed", "afterheat_coil", "afterheat_coil_choice",
     "afterheat_actuator", "afterheat_shelly_host", "afterheat_shelly_ble", "afterheat_shelly_ble_mac",
     "afterheat_shelly_watchdog_s", "afterheat_shelly_renew_s", "afterheat_shelly_relay_min_w",
     "afterheat_valve_min_percent", "afterheat_valve_max_percent",
     "afterheat_valve_pulse_enabled", "afterheat_valve_pulse_low_percent", "afterheat_valve_pulse_high_percent",
     "afterheat_valve_pulse_period_s", "afterheat_air_source",
     "afterheat_valve_motor_s_per_percent", "afterheat_valve_crack_percent", "afterheat_valve_crack_test",
-    "afterheat_model_relearn",
+    "afterheat_model_relearn", "afterheat_control_mode", "afterheat_algorithm",
+    "fan_commissioning_capture", "fan_commissioning_save", "fan_settings", "profiles",
+    "fan_step_count", "six_step_source",
+    "balance_calibration_action", "balance_calibration_monthly", "balance_calibration_auto_apply",
+    "t2_offset_k", "duct_t3_offset_k", "duct_extract_source",
 })
 
 # Sign-in from Kontrolrum is an extra. If the module cannot be loaded the WebUI
@@ -589,7 +593,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                         "authenticated": session is not None or not dashboard.auth.enabled(),
                         "username": session.get("username") if session else None,
                         "role": session.get("role") if session else ("admin" if not dashboard.auth.enabled() else None),
-                        "csrf": session.get("csrf") if session else dashboard.open_csrf,
+                        "csrf": session.get("csrf") if session else dashboard.auth.open_csrf,
                     }
                     ctrl = self._controller_state({
                         **dashboard.controller_runtime.snapshot(),
@@ -969,7 +973,13 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                 if not dashboard.admin_token:
                     return self.send_error(405)
                 body = json.dumps(admin_action).encode()
-                timeout = 45 if admin_action.get("action") in {"wifi_scan", "wifi_connect"} else 4
+                action_name = admin_action.get("action")
+                if action_name in {"wifi_scan", "wifi_connect"}:
+                    timeout = 45
+                elif action_name == "check_update":
+                    timeout = 18
+                else:
+                    timeout = 4
                 request = urllib.request.Request(
                     f"{dashboard.admin_url.rstrip('/')}/action", data=body, method="POST",
                     headers={"Authorization": f"Bearer {dashboard.admin_token}", "Content-Type": "application/json"},

@@ -26,6 +26,7 @@ interface SeriesSpec {
   id: string;
   key: string;
   fallbackKey?: string;
+  fallbackKeys?: string[];
   label: string;
   unit: string;
   decimals: number;
@@ -122,8 +123,9 @@ function cleanSamples(raw: Record<string, unknown>[]): Sample[] {
 function readSeriesValue(sample: Sample, s: SeriesSpec): number | null {
   const primary = sample[s.key];
   if (typeof primary === "number" && Number.isFinite(primary)) return primary;
-  if (s.fallbackKey) {
-    const fb = sample[s.fallbackKey];
+  const fallbacks = s.fallbackKeys ?? (s.fallbackKey ? [s.fallbackKey] : []);
+  for (const key of fallbacks) {
+    const fb = sample[key];
     if (typeof fb === "number" && Number.isFinite(fb)) return fb;
   }
   return null;
@@ -258,7 +260,7 @@ function getSensorConfig(
           primary: {
             id: "supply_air_temperature",
             key: "supply_air_temperature",
-            fallbackKey: "heating_coil_after_temperature",
+            fallbackKeys: ["heating_coil_after_temperature", "supply_temp"],
             label: "Indblæsning",
             unit: "°C",
             decimals: 1,
@@ -285,11 +287,12 @@ function getSensorConfig(
         icon: <Flame size={18} style={{ color: "var(--accent-amber)" }} />,
         liveValue:
           num(controller.actual_supply_air_temperature) ??
-          num(unit.heating_coil_after_temperature),
+          num(unit.heating_coil_after_temperature) ??
+          num(unit.supply_temp),
         primary: {
           id: "supply_air_temperature",
           key: "supply_air_temperature",
-          fallbackKey: "heating_coil_after_temperature",
+          fallbackKeys: ["heating_coil_after_temperature", "supply_temp"],
           label: "Indblæsning",
           unit: "°C",
           decimals: 1,

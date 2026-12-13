@@ -32,9 +32,11 @@ REF_MIN_SAMPLES = 30
 # The supply fan is held back when it runs this much below its normal speed ...
 ENTER_DEFICIT = 0.06
 ENTER_DEFICIT_RPM = 40.0
-# A fan held back by the unit still turns (seen: at most ~45 % under normal); far below that it is stalled or
-# broken and must keep alarming.
+# A fan held back by the unit still turns around its frost floor (~700-900 rpm on HCH5, even when the Pi asks
+# for a high boost percent like 54 %); far below idle it is stalled or broken and must keep alarming.
 MAX_DEFICIT = 0.60
+MIN_FROST_RPM_SHARE = 0.80   # share of rpm_at_0 below which a fan is stalled/faulty even during frost hold
+MIN_FROST_RPM_FLOOR = 350.0  # absolute minimum rpm floor for unknown curves
 # ... and runs free again when it is back within this.
 EXIT_DEFICIT = 0.03
 # The extract fan must follow its own line this well, or nothing is judged.
@@ -106,12 +108,17 @@ def expected_supply_rpm(percent: float, line: dict[str, float],
     return on_line
 
 
+def min_frost_rpm(line: dict[str, float]) -> float:
+    """Minimum speed a healthy supply fan still holds under exchanger frost reduction."""
+    return max(MIN_FROST_RPM_FLOOR, MIN_FROST_RPM_SHARE * float(line["rpm_at_0"]))
+
+
 def supply_hold(supply_percent: object, supply_rpm: object,
                 rpm_ref: dict[str, dict[str, float]] | None) -> dict[str, float] | None:
     """How far the supply fan runs below its normal speed now: the normal speed (rpm), the deficit (share of
     it) and the percent the real speed corresponds to (never above the percent written). None without data."""
     s_pct, s_rpm = _num(supply_percent), _num(supply_rpm)
-    if s_pct is None or s_rpm is None or s_pct <= 0 or s_rpm <= 0:
+    if s_pct is None or s_rpm is None or s_pct <= 0 or s_rpm < 0:
         return None
     line = reference_line(rpm_ref)
     expected = expected_supply_rpm(s_pct, line, rpm_ref)
@@ -119,7 +126,13 @@ def supply_hold(supply_percent: object, supply_rpm: object,
     per_percent = float(line["rpm_per_percent"])
     # Scaled to the supply fan's own normal speed at this percent.
     raw = s_pct - (expected - s_rpm) / per_percent if per_percent > 0 else s_pct
-    return {"expected_rpm": expected, "deficit": deficit, "percent": int(round(max(0.0, min(s_pct, raw))))}
+    return {
+        "expected_rpm": expected,
+        "deficit": deficit,
+        "percent": 0 if s_rpm <= 0 else int(round(max(0.0, min(s_pct, raw)))),
+        "rpm": s_rpm,
+        "min_frost_rpm": min_frost_rpm(line),
+    }
 
 
 def effective_supply_percent(written: object, frost_active: object, held: object) -> float | None:
@@ -144,7 +157,14 @@ def combine(status_code: object, rpm_result: dict[str, object],
     """
     flag = status_frost(status_code)
     by_rpm = rpm_result.get("active") is True
-    fault = flag is True and hold is not None and hold["deficit"] > MAX_DEFICIT
+    rpm = _num(hold.get("rpm")) if hold is not None else None
+    rpm_floor = _num(hold.get("min_frost_rpm")) if hold is not None else None
+    if hold is None:
+        fault = False
+    elif rpm is not None and rpm_floor is not None:
+        fault = flag is True and (rpm <= 0 or (hold["deficit"] > MAX_DEFICIT and rpm < rpm_floor) or rpm < rpm_floor)
+    else:
+        fault = flag is True and hold["deficit"] > MAX_DEFICIT
     if flag is None:
         active, source = by_rpm, "rpm" if by_rpm else None
         percent = rpm_result.get("supply_percent") if by_rpm else None
@@ -214,7 +234,9 @@ class SupplyFrostDetector:
         extract_follows = extract_line > 0 and abs(e_rpm - extract_line) / extract_line <= EXTRACT_TOLERANCE
         expected = expected_supply_rpm(s_pct, line, rpm_ref)
         deficit = (expected - s_rpm) / expected if expected > 0 else 0.0
-        held_back = ENTER_DEFICIT <= deficit <= MAX_DEFICIT and expected - s_rpm >= ENTER_DEFICIT_RPM
+        rpm_floor = min_frost_rpm(line)
+        too_low = s_rpm < rpm_floor or (deficit > MAX_DEFICIT and s_rpm < rpm_floor)
+        held_back = ENTER_DEFICIT <= deficit and not too_low and expected - s_rpm >= ENTER_DEFICIT_RPM
         if not self.active:
             if cold and held_back and extract_follows:
                 self.enter_since = now if self.enter_since is None else self.enter_since
@@ -224,7 +246,7 @@ class SupplyFrostDetector:
                 self.enter_since = None
         else:
             # A fan the Pi turns down below the held speed is no longer held back by the unit.
-            if deficit < EXIT_DEFICIT or deficit > MAX_DEFICIT or not cold:
+            if deficit < EXIT_DEFICIT or too_low or not cold:
                 self.exit_since = now if self.exit_since is None else self.exit_since
                 if now - self.exit_since >= EXIT_SECONDS:
                     self.active, self.enter_since, self.exit_since = False, None, None

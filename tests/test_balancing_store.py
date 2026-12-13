@@ -20,6 +20,8 @@ class BalancingStoreTests(unittest.TestCase):
             self.assertEqual(project["rooms"][0]["measured_extract"], 21.5)
             self.assertFalse(project["rooms"][0]["supply"])
             self.assertEqual(project["measure_level"], 3)
+            store.save_project({"rooms": [ROOM], "meta": {"site": "Hus"}, "measure_level": 6}, "tek")
+            self.assertEqual(store.state()["project"]["measure_level"], 6)
             for bad in ({"rooms": [{**ROOM, "type": "garage"}]}, {"rooms": [{**ROOM, "area": 0}]}, {"measure_level": 9}):
                 with self.assertRaises(BalancingError):
                     clean_project(bad)

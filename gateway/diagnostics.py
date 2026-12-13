@@ -919,7 +919,8 @@ class Diagnostics:
                                       for key in ("outdoor", "co2")),
             "frost_risk": frost_state == "risk",
             "recovery_low": cold and supply_recovery is not None and supply_recovery < 60,
-            "recovery_mismatch": cold and supply_recovery is not None and extract_recovery is not None
+            "recovery_mismatch": cold and s.get("actual_unit_frost_protection") is not True
+                and supply_recovery is not None and extract_recovery is not None
                 and abs(supply_recovery - extract_recovery) > 20,
             "bypass_not_closing": cold and s.get("actual_bypass_request") in (False, "off", "OFF", 0)
                 and not bypass and t2 is not None and t1 is not None and t3 is not None

@@ -271,12 +271,12 @@ export function AfterheatControlPanel({
       ? report?.overrides?.[String(Math.round(safetyCode))] ?? `kode ${Math.round(safetyCode)}`
       : null;
 
-  const model = (now?.afterheat_model ?? (controller.afterheat_model as AfterheatModel | undefined)) ?? null;
-  const pilot = (now?.afterheat_pilot_learned ?? (controller.afterheat_pilot_learned as PilotLearned | undefined)) ?? null;
+  const model = ((controller.afterheat_model as AfterheatModel | undefined) ?? now?.afterheat_model) ?? null;
+  const pilot = ((controller.afterheat_pilot_learned as PilotLearned | undefined) ?? now?.afterheat_pilot_learned) ?? null;
   const modelBadge = MODEL_STATE_BADGE[str(model?.state)] ?? { label: str(model?.state, "Ukendt"), tone: "info" };
   const relearnNow = relearnInfo(model as Dict | null);
-  // How far the model has come (afterheat_model_*, 1.14.0-beta.23): the same line as on the front page.
-  const progressSource: Dict = { ...controller, ...((now ?? {}) as Dict) };
+  // How far the model has come (afterheat_model_*, 1.14.0-beta.23): live controller fields win over one-shot `now`.
+  const progressSource: Dict = { ...((now ?? {}) as Dict), ...controller };
   const learnedMin = num(progressSource.afterheat_model_learned_minutes);
   const neededMin = num(progressSource.afterheat_model_needed_minutes);
   const sinceMin = num(progressSource.afterheat_model_since_relearn_minutes);

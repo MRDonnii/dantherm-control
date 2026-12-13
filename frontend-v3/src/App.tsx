@@ -166,7 +166,8 @@ export function App() {
   const supply = num(controller.actual_supply_air_temperature) ?? num(unit.heating_coil_after_temperature) ?? num(unit.supply_temp);
   const level = num(controller.effective_level);
   const hw = hardwareProfile(controller);
-  const frostLocked = hw.afterheat && controller.frost_lock_active === true;
+  const frostLocked =
+    hw.afterheat && (controller.afterheat_frost_lock === true || controller.frost_lock_active === true);
   const dryActive = controller.dry_protection_active === true || controller.dry_release_active === true;
   const decisionText = str(
     controller.effective_reason,
@@ -261,7 +262,13 @@ export function App() {
               </span>
             )}
             {frostLocked && (
-              <span className="chip frost" title={str(controller.frost_lock_reason, "Vandfladen beskyttes mod frost")}>
+              <span
+                className="chip frost"
+                title={str(
+                  controller.afterheat_frost_lock_reason ?? controller.frost_lock_reason,
+                  "Vandfladen beskyttes mod frost",
+                )}
+              >
                 <Snowflake size={14} /> Frostlås aktiv
               </span>
             )}

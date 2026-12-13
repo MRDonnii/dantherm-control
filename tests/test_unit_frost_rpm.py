@@ -311,3 +311,17 @@ def test_gateway_publishes_the_combined_hold():
     gw.state.update(unit_frost_rpm=True, unit_frost_held=False, unit_frost_held_percent=None)
     update(gw, (40, 34))
     assert gw.state["unit_frost_protection"] is False  # code 2 wins over a lagging speed detector
+
+
+def test_status_5_high_boost_at_737_rpm_is_frost_not_fault_and_zero_rpm_is_fault():
+    # Live 2026-12-12 23:13: 54 % written during frost hold at ~737-740 rpm must stay frost, not fan fault.
+    rpm_off = {"active": False, "supply_percent": None}
+    held_high_boost = supply_hold(54, 737, REFS)
+    assert held_high_boost is not None and held_high_boost["deficit"] > MAX_DEFICIT
+    res = combine(5, rpm_off, held_high_boost)
+    assert res["active"] is True and res["fan_fault"] is False and res["supply_percent"] == 8
+    # A completely stopped fan (0 rpm) during status 5 must be flagged as a fan fault, never hidden as frost.
+    stopped = supply_hold(34, 0, REFS)
+    assert stopped is not None
+    res_zero = combine(5, rpm_off, stopped)
+    assert res_zero["active"] is False and res_zero["fan_fault"] is True

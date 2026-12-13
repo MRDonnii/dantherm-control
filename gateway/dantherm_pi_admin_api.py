@@ -189,9 +189,32 @@ def _nmcli_fields(line: str) -> list[str]:
     return fields
 
 
+def _read_governor() -> tuple[str, list[str]]:
+    governor = "unknown"
+    available: list[str] = []
+    for path in (
+        Path("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor"),
+        Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"),
+    ):
+        try:
+            governor = path.read_text().strip()
+            break
+        except OSError:
+            continue
+    for path in (
+        Path("/sys/devices/system/cpu/cpufreq/policy0/scaling_available_governors"),
+        Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors"),
+    ):
+        try:
+            available = path.read_text().split()
+            break
+        except OSError:
+            continue
+    return governor, available
+
+
 def system_status() -> dict[str, object]:
-    governor = Path("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor").read_text().strip()
-    available = (Path("/sys/devices/system/cpu/cpufreq/policy0/scaling_available_governors").read_text().split())
+    governor, available = _read_governor()
     result: dict[str, object] = {
         "power_profile": next((p for p, g in PROFILES.items() if g == governor), governor),
         "available_profiles": [p for p, g in PROFILES.items() if g in available],
@@ -585,6 +608,8 @@ def _safe_extract(archive: Path, destination: Path) -> Path:
         root = next(iter(roots))
         base = destination.resolve()
         for member in members:
+            if member.issym() or member.islnk() or member.isdev():
+                raise RuntimeError("unsafe_archive_link")
             target = (destination / member.name).resolve()
             if base not in target.parents and target != base:
                 raise RuntimeError("unsafe_archive_path")
@@ -738,7 +763,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
             return
         if self.path == "/status":
-            governor = Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").read_text().strip()
+            governor, _available = _read_governor()
             return self.reply(200, {
                 "power_profile": next((p for p, g in PROFILES.items() if g == governor), governor),
                 "governor": governor,
@@ -759,7 +784,10 @@ class Handler(BaseHTTPRequestHandler):
             action, target = "reboot", None
         elif self.path == "/action":
             try:
-                length = min(int(self.headers.get("Content-Length", "0")), 4096)
+                raw_length = int(self.headers.get("Content-Length", "0"))
+                if raw_length < 0:
+                    return self.reply(400, {"error": "invalid_json"})
+                length = min(raw_length, 4096)
                 data = json.loads(self.rfile.read(length))
                 action = data.get("action")
                 target = data.get("target")
@@ -809,9 +837,11 @@ class Handler(BaseHTTPRequestHandler):
         if action == "get_update_channel":
             return self.reply(200, {"ok": True, "channel": current_update_channel()})
         if action == "dismiss_update_error":
-            if UPDATE_STATE["running"]:
-                return self.reply(409, {"error": "update_already_running", "update": update_state_view()})
-            if UPDATE_STATE.get("phase") == "failed":
+            with UPDATE_LOCK:
+                if UPDATE_STATE["running"]:
+                    return self.reply(409, {"error": "update_already_running", "update": update_state_view()})
+                should_clear = UPDATE_STATE.get("phase") == "failed"
+            if should_clear:
                 _clear_update_error("Fejlen er skjult.")
             return self.reply(200, {"ok": True, "update": update_state_view()})
         if action == "get_update_status":

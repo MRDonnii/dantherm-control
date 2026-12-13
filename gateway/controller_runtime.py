@@ -210,6 +210,7 @@ class ControllerRuntime:
         self.balance_learner = HeatBalanceLearner(learned.get("idle_power_w"))
         # The thermal balance calibration (1.14.0-beta.34). A run cut off by a restart ends here: it
         # never changed the configuration, so there is nothing to put back.
+        self.calibration_lock = threading.RLock()
         stored_calibration = self.config.data.get("balance_calibration")
         self.balance_calibration = BalanceCalibration(stored_calibration)
         if isinstance(stored_calibration, dict) and stored_calibration.get("state") == "running":
@@ -795,14 +796,16 @@ class ControllerRuntime:
         return float(value) if isinstance(value, (int, float)) else None
 
     def weather_snapshot(self) -> dict[str, object] | None:
-        if not self.weather or not self.weather_until or time.time() >= self.weather_until:
+        weather = self.weather
+        until = self.weather_until
+        if not isinstance(weather, dict) or not until or time.time() >= until:
             return None
         age = self.gateway_state.get("bus_last_frame_age")
         fresh = self.gateway_state.get("bus_traffic") is True and isinstance(age, (int, float)) and not isinstance(age, bool) and 0 <= age <= 5
         t1 = self._first(self._local_state(), "outdoor_temp", "outdoor_temperature") if fresh else None
-        humidity, reason = humidity_at_t1(self.weather, t1)
-        return {**self.weather, "humidity_at_t1": humidity, "humidity_reason": reason,
-                "remaining_seconds": max(0, int(self.weather_until - time.time()))}
+        humidity, reason = humidity_at_t1(weather, t1)
+        return {**weather, "humidity_at_t1": humidity, "humidity_reason": reason,
+                "remaining_seconds": max(0, int(until - time.time()))}
 
     def _outdoor_humidity(self) -> float | None:
         source = self.config.data.get("outdoor_humidity_source")
@@ -2166,6 +2169,10 @@ class ControllerRuntime:
         self.config.set_balance_calibration(self.balance_calibration.data)
 
     def start_balance_calibration(self, trigger: str = "manual", now: float | None = None) -> None:
+        with self.calibration_lock:
+            self._start_balance_calibration_locked(trigger, now)
+
+    def _start_balance_calibration_locked(self, trigger: str = "manual", now: float | None = None) -> None:
         now = time.time() if now is None else now
         cal = self.balance_calibration
         if cal.running:
@@ -2206,42 +2213,45 @@ class ControllerRuntime:
         LOG.info("Balance calibration started: level %s, extract %s %%, supply %s", level, extract, cal.data["plan"])
 
     def stop_balance_calibration(self, reason: str, now: float | None = None) -> None:
-        now = time.time() if now is None else now
-        cal = self.balance_calibration
-        if not cal.running:
-            return
-        cal.abort(now, reason)
-        self.engine.calibration_hold = None
-        self._save_calibration()
-        self._log_change({"timestamp": now, "source": "Balancekalibrering", "changes": {},
-                          "reason": f"Kalibrering stoppet: {reason}"})
-        LOG.info("Balance calibration stopped: %s", reason)
+        with self.calibration_lock:
+            now = time.time() if now is None else now
+            cal = self.balance_calibration
+            if not cal.running:
+                return
+            cal.abort(now, reason)
+            self.engine.calibration_hold = None
+            self._save_calibration()
+            self._log_change({"timestamp": now, "source": "Balancekalibrering", "changes": {},
+                              "reason": f"Kalibrering stoppet: {reason}"})
+            LOG.info("Balance calibration stopped: %s", reason)
 
     def apply_balance_calibration(self, now: float | None = None, source: str = "api") -> None:
-        now = time.time() if now is None else now
-        result = self.balance_calibration.usable_result()
-        if result is None:
-            raise ControllerError("Der er ikke noget resultat at bruge")
-        before = json.loads(json.dumps(self.config.data, default=str))
-        self.config.apply_balance_ratio(float(result["ratio"]), result.get("max_gap"))
-        self.balance_calibration.mark_applied(now)
-        # Kept for "Fortryd".
-        self.balance_calibration.data["undo"] = {key: before.get(key) for key in (
-            "balance_ratio_mode", "balance_duct_ratio", "balance_enabled", "balance_max_gap")}
-        self._save_calibration()
-        self._record_change(before, {"balance_ratio_mode": None, "balance_duct_ratio": None, "balance_enabled": None,
-                                     "balance_max_gap": None, "profiles": None}, source)
+        with self.calibration_lock:
+            now = time.time() if now is None else now
+            result = self.balance_calibration.usable_result()
+            if result is None:
+                raise ControllerError("Der er ikke noget resultat at bruge")
+            before = json.loads(json.dumps(self.config.data, default=str))
+            self.config.apply_balance_ratio(float(result["ratio"]), result.get("max_gap"))
+            self.balance_calibration.mark_applied(now)
+            # Kept for "Fortryd".
+            self.balance_calibration.data["undo"] = {key: before.get(key) for key in (
+                "balance_ratio_mode", "balance_duct_ratio", "balance_enabled", "balance_max_gap")}
+            self._save_calibration()
+            self._record_change(before, {"balance_ratio_mode": None, "balance_duct_ratio": None, "balance_enabled": None,
+                                         "balance_max_gap": None, "profiles": None}, source)
 
     def undo_balance_calibration(self, source: str = "api") -> None:
-        undo = self.balance_calibration.data.get("undo")
-        if not isinstance(undo, dict):
-            raise ControllerError("Der er ikke noget at fortryde")
-        before = json.loads(json.dumps(self.config.data, default=str))
-        self.config.restore_balance_ratio(undo)
-        self.balance_calibration.data.update(undo=None, applied_at=None)
-        self._save_calibration()
-        self._record_change(before, {"balance_ratio_mode": None, "balance_duct_ratio": None, "balance_enabled": None,
-                                     "balance_max_gap": None, "profiles": None}, source)
+        with self.calibration_lock:
+            undo = self.balance_calibration.data.get("undo")
+            if not isinstance(undo, dict):
+                raise ControllerError("Der er ikke noget at fortryde")
+            before = json.loads(json.dumps(self.config.data, default=str))
+            self.config.restore_balance_ratio(undo)
+            self.balance_calibration.data.update(undo=None, applied_at=None)
+            self._save_calibration()
+            self._record_change(before, {"balance_ratio_mode": None, "balance_duct_ratio": None, "balance_enabled": None,
+                                         "balance_max_gap": None, "profiles": None}, source)
 
     def _calibration_gap(self, ratio: float) -> int:
         """The supply-below-extract gap the balance needs on its steps with this ratio (35 .. 50)."""
@@ -2377,8 +2387,9 @@ class ControllerRuntime:
         elif action == "undo":
             self.undo_balance_calibration()
         else:
-            self.balance_calibration.dismiss()
-            self._save_calibration()
+            with self.calibration_lock:
+                self.balance_calibration.dismiss()
+                self._save_calibration()
         return patch
 
     def _calibration_due(self, now: float) -> bool:
@@ -2397,6 +2408,10 @@ class ControllerRuntime:
         return tried is None or now - tried >= 3600.0
 
     def _tick_calibration(self, now: float | None = None) -> None:
+        with self.calibration_lock:
+            self._tick_calibration_locked(now)
+
+    def _tick_calibration_locked(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
         cal = self.balance_calibration
         if self._fireplace_now(now):
@@ -2443,8 +2458,9 @@ class ControllerRuntime:
         self._set_calibration_hold()
 
     def balance_calibration_status(self, now: float | None = None) -> dict[str, object]:
-        now = time.time() if now is None else now
-        view = self.balance_calibration.view(now)
+        with self.calibration_lock:
+            now = time.time() if now is None else now
+            view = self.balance_calibration.view(now)
         view["show_delta_t"] = calibration_rules.SHOW_DELTA_T
         view["normal_level"] = self.config.normal_level()
         view["monthly"] = self.config.data.get("balance_calibration_monthly") is True

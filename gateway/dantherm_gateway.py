@@ -3063,6 +3063,8 @@ class Gateway:
         try:
             if not controller.master.writes_allowed():
                 return
+            if not getattr(controller.engine, "hac1_hardware", True) or self.hac1_poll_mode() != "full":
+                return
             # A stalled controller thread may hold the engine lock: wait only briefly.
             target = controller.engine.afterheat_native_setpoint(lock_timeout=EXIT_LOCK_TIMEOUT_SECONDS)
             if target is None or controller.engine.last_applied.get("afterheat_setpoint") == target:
@@ -3091,7 +3093,7 @@ class Gateway:
             ser = serial.Serial(
                 port=serial_cfg["port"], baudrate=int(serial_cfg.get("baudrate", 19200)),
                 bytesize=serial.EIGHTBITS, parity=serial_cfg.get("parity", "E"),
-                stopbits=serial.STOPBITS_ONE, timeout=0.2,
+                stopbits=serial.STOPBITS_ONE, timeout=0.2, exclusive=True,
             )
             transport = mk2.ModbusRtu(ser, unit_id, timeout=1.0)
         self.mk2_bridge = Mk2Bridge(
@@ -3122,9 +3124,12 @@ class Gateway:
         self.reader_started_at = time.monotonic()
         self.mk2_bridge.poll()
         self.controller.start()
+        self.main_loop_heartbeat = time.monotonic()
+        self.start_main_loop_watchdog()
         last_poll = time.monotonic()
         try:
             while self.running:
+                self.main_loop_heartbeat = time.monotonic()
                 if self.controller_reload_requested:
                     self.controller_reload_requested = False
                     with self.controller.config.lock:
@@ -3141,7 +3146,9 @@ class Gateway:
                 proxy.stop()
             if dashboard is not None:
                 dashboard.stop()
-            self.controller.save_afterheat_store()
+            save_store = getattr(self.controller, "save_afterheat_store", None)
+            if callable(save_store):
+                save_store()
             transport.close()
             if ser is not None:
                 ser.close()

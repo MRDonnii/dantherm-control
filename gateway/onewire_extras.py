@@ -22,7 +22,7 @@ LOG = logging.getLogger("passivelink-onewire-extras")
 
 W1_DEVICES = Path("/sys/bus/w1/devices")
 ONEWIRE_SERVICE_URL = "http://127.0.0.1:4197/temperatures"
-READ_INTERVAL_SECONDS = 15.0
+READ_INTERVAL_SECONDS = 10.0
 # A reading older than this is treated as missing.
 FRESH_SECONDS = 90.0
 # "intake"/"exhaust" (1.14.0-beta.34): outdoor air in the duct before the unit and exhaust air in the duct
@@ -135,23 +135,40 @@ class OneWireExtras:
 
     def read_once(self, now: float | None = None) -> None:
         self.water_ids = self._water_sensor_ids()
-        now = time.monotonic() if now is None else now
         # The water pair is listed with the others. It is only read here when
         # the service had no value for it.
-        values = {}
-        for sensor_id in set(self.discovered()) | self.water_ids:
+        active_ids = set(self.discovered()) | self.water_ids
+        with self.lock:
+            previous = dict(self.readings)
+        values: dict[str, tuple[float | None, float]] = {}
+        for sensor_id in sorted(active_ids):
             value = self.water_values.get(sensor_id)
-            values[sensor_id] = (value if value is not None else read_ds18b20(sensor_id, self.devices), now)
+            if value is None:
+                value = read_ds18b20(sensor_id, self.devices)
+            stamp = time.monotonic() if now is None else now
+            if value is None:
+                prev = previous.get(sensor_id)
+                if prev is not None and prev[0] is not None and 0.0 <= stamp - prev[1] <= FRESH_SECONDS:
+                    values[sensor_id] = prev
+                else:
+                    values[sensor_id] = (None, stamp)
+            else:
+                values[sensor_id] = (value, stamp)
+                # Publish fresh readings immediately so callers (e.g. after_coil) do not wait for the rest of the bus.
+                with self.lock:
+                    self.readings[sensor_id] = (value, stamp)
         with self.lock:
             self.readings = values
 
     def _run(self) -> None:
         while not self._stop.is_set():
+            started = time.monotonic()
             try:
                 self.read_once()
             except Exception as error:  # noqa: BLE001 - never stop the reader
                 LOG.warning("1-Wire read failed: %s", error)
-            self._stop.wait(READ_INTERVAL_SECONDS)
+            elapsed = time.monotonic() - started
+            self._stop.wait(max(1.0, READ_INTERVAL_SECONDS - elapsed))
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -163,10 +180,24 @@ class OneWireExtras:
     def stop(self) -> None:
         self._stop.set()
 
+    def _effective_role(self, sensor_id: str, roles: dict, taken_water: set[str]) -> str:
+        entry = roles.get(sensor_id) or {}
+        if entry.get("role"):
+            return str(entry["role"])
+        fallback = self.water_roles.get(sensor_id, "none")
+        if fallback in taken_water:
+            return "none"
+        return fallback
+
     def sensors(self, now: float | None = None) -> list[dict[str, object]]:
         """Every extra sensor with its role, name and fresh temperature."""
         now = time.monotonic() if now is None else now
         roles = self._roles() or {}
+        taken_water = {
+            str(entry.get("role"))
+            for entry in roles.values()
+            if isinstance(entry, dict) and entry.get("role") in WATER_ROLES
+        }
         with self.lock:
             readings = dict(self.readings)
         result = []
@@ -174,7 +205,7 @@ class OneWireExtras:
             fresh = value if now - read_at <= FRESH_SECONDS else None
             entry = roles.get(sensor_id, {})
             # Without a saved choice the service's own pairing is the starting role.
-            role = entry.get("role") or self.water_roles.get(sensor_id, "none")
+            role = self._effective_role(sensor_id, roles, taken_water)
             result.append({
                 "id": sensor_id,
                 "temperature": fresh,
@@ -196,10 +227,15 @@ class OneWireExtras:
         """
         now = time.monotonic() if now is None else now
         roles = self._roles() or {}
+        taken_water = {
+            str(entry.get("role"))
+            for entry in roles.values()
+            if isinstance(entry, dict) and entry.get("role") in WATER_ROLES
+        }
         with self.lock:
             readings = dict(self.readings)
         for sensor_id, (value, read_at) in sorted(readings.items()):
-            role_here = (roles.get(sensor_id) or {}).get("role") or self.water_roles.get(sensor_id, "none")
+            role_here = self._effective_role(sensor_id, roles, taken_water)
             if role_here == role:
                 return (None, None) if value is None else (float(value), max(0.0, now - read_at))
         return None, None

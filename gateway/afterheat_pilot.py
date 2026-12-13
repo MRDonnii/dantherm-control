@@ -569,6 +569,8 @@ class PilotInputs:
     # Which reading steers right now: "onewire" (the own sensor, healthy) or "hac1" (1.14.0-beta.19,
     # the valve's speed measurement needs the own sensor). None: not known.
     air_source: str | None = None
+    # False on installations with a Shelly valve and no HAC1 on the RS485 bus.
+    hac1_present: bool = True
 
 
 class AfterheatPilot:

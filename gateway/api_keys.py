@@ -448,6 +448,9 @@ class ApiKeyStore:
             if state == "legacy":
                 token, _source = self._legacy_token()
                 if token and hmac.compare_digest(digest(token), wanted):
+                    if SCOPE_RANK["control"] < SCOPE_RANK[needed]:
+                        self._note_rejected(ip, supplied, f"mangler rettigheden {SCOPE_LABELS[needed]}", "Home Assistant")
+                        return AuthResult(False, 403, f"Nøglen har ikke rettigheden {SCOPE_LABELS[needed]}", key_id="legacy", name="Home Assistant")
                     return AuthResult(True, key_id="legacy", name="Home Assistant", scope="control", moved=True)
                 found = None
             else:

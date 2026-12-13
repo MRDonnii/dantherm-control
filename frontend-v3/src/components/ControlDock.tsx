@@ -71,8 +71,11 @@ export function ControlDock({ unit, controller, csrf, onUpdated, onOpenAfterheat
 
   // Afterheat thermostat
   const hw = hardwareProfile(controller);
-  const frostLockActive = controller.frost_lock_active === true;
-  const frostFloor = Math.ceil(num(controller.frost_lock_min_setpoint_c) ?? 18);
+  const frostLockActive =
+    controller.afterheat_frost_lock === true || controller.frost_lock_active === true;
+  const frostFloor = Math.ceil(
+    num(controller.afterheat_frost_lock_floor) ?? num(controller.frost_lock_min_setpoint_c) ?? 18,
+  );
   const minSetpoint = frostLockActive ? Math.max(10, Math.min(35, frostFloor)) : 10;
   const maxSetpoint = 35;
 
@@ -186,7 +189,7 @@ export function ControlDock({ unit, controller, csrf, onUpdated, onOpenAfterheat
             onClick={() =>
               void sendPatch("mode-auto", {
                 mode: autoModeTarget,
-                ...(standbyActive ? { standby: false, standby_minutes: 0 } : {}),
+                ...(standbyActive ? { standby_minutes: 0 } : {}),
               })
             }
             title={smartOnline ? "Smart Auto (rum + sensorer)" : "Lokal Auto"}
@@ -209,7 +212,7 @@ export function ControlDock({ unit, controller, csrf, onUpdated, onOpenAfterheat
                   void sendPatch(`step-${n}`, {
                     mode: "manual",
                     manual_level: n,
-                    ...(standbyActive ? { standby: false, standby_minutes: 0 } : {}),
+                    ...(standbyActive ? { standby_minutes: 0 } : {}),
                   })
                 }
                 aria-label={`Trin ${n}`}
@@ -347,7 +350,7 @@ export function ControlDock({ unit, controller, csrf, onUpdated, onOpenAfterheat
             disabled={busy}
             onClick={() =>
               void sendPatch("quick-boost", {
-                quick_boost_minutes: quickBoostActive ? 0 : 20,
+                quick_boost_minutes: quickBoostActive ? 0 : 15,
               })
             }
           >
@@ -356,7 +359,7 @@ export function ControlDock({ unit, controller, csrf, onUpdated, onOpenAfterheat
               <span>Quick Boost</span>
             </span>
             <small className="tabular" style={{ opacity: 0.85, fontSize: "0.73rem" }}>
-              {quickBoostActive ? formatRemaining(quickBoostSec) || "Aktiv" : "20 min"}
+              {quickBoostActive ? formatRemaining(quickBoostSec) || "Aktiv" : "15 min"}
             </small>
           </button>
 
@@ -366,7 +369,7 @@ export function ControlDock({ unit, controller, csrf, onUpdated, onOpenAfterheat
             disabled={busy}
             onClick={() =>
               void sendPatch("fireplace", {
-                fireplace_duration_minutes: fireplaceActive ? 0 : 30,
+                fireplace_minutes: fireplaceActive ? 0 : 30,
                 fireplace: !fireplaceActive,
               })
             }
@@ -430,7 +433,6 @@ export function ControlDock({ unit, controller, csrf, onUpdated, onOpenAfterheat
             disabled={busy}
             onClick={() =>
               void sendPatch("standby", {
-                standby: !standbyActive,
                 standby_minutes: standbyActive ? 0 : 120,
               })
             }
