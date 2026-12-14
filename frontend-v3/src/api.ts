@@ -1,6 +1,24 @@
-import type { Dict, LivePayload, ThemeChoice } from "./types";
+import type { DiagramStyle, Dict, LivePayload, ThemeChoice } from "./types";
 
 const THEME_KEY = "dantherm-studio-theme";
+const DIAGRAM_KEY = "dantherm-studio-diagram";
+
+export function readDiagramStyle(): DiagramStyle {
+  try {
+    const v = localStorage.getItem(DIAGRAM_KEY);
+    return v === "classic" || v === "hch5" ? v : "hch5";
+  } catch {
+    return "hch5";
+  }
+}
+
+export function saveDiagramStyle(style: DiagramStyle): void {
+  try {
+    localStorage.setItem(DIAGRAM_KEY, style);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function readThemeChoice(): ThemeChoice {
   const v = localStorage.getItem(THEME_KEY);

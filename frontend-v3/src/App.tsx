@@ -6,6 +6,7 @@ import {
   Cpu,
   History,
   LayoutDashboard,
+  Layers,
   LogOut,
   Monitor,
   Moon,
@@ -16,8 +17,8 @@ import {
   Wind,
   Wrench,
 } from "lucide-react";
-import { applyTheme, fetchLive, postJson, readThemeChoice } from "./api";
-import { fmtInt, fmtTemp, num, str, valveInfo, type AlarmItem, type AuthState, type Dict, type ThemeChoice, type ViewId } from "./types";
+import { applyTheme, fetchLive, postJson, readDiagramStyle, readThemeChoice, saveDiagramStyle } from "./api";
+import { fmtInt, fmtTemp, num, str, valveInfo, type AlarmItem, type AuthState, type DiagramStyle, type Dict, type ThemeChoice, type ViewId } from "./types";
 import { afterheatDriverMode, hardwareProfile, studioSubtitle } from "./hardware";
 import { installMotionPause } from "./motion";
 import { OverviewView } from "./views/OverviewView";
@@ -55,6 +56,7 @@ export function App() {
   useEffect(() => installMotionPause(), []);
   const [tab, setTab] = useState<string | undefined>(tabFromHash);
   const [theme, setTheme] = useState<ThemeChoice>(readThemeChoice);
+  const [diagramStyle, setDiagramStyle] = useState<DiagramStyle>(readDiagramStyle);
   const [unit, setUnit] = useState<Dict>({});
   const [controller, setController] = useState<Dict>({});
   const [auth, setAuth] = useState<AuthState>({});
@@ -72,6 +74,10 @@ export function App() {
     mq?.addEventListener?.("change", listener);
     return () => mq?.removeEventListener?.("change", listener);
   }, [theme]);
+
+  useEffect(() => {
+    saveDiagramStyle(diagramStyle);
+  }, [diagramStyle]);
 
   useEffect(() => {
     const onHash = () => {
@@ -218,6 +224,25 @@ export function App() {
         </nav>
 
         <div className="rail-footer">
+          <div className="theme-seg" style={{ gridTemplateColumns: "repeat(2, 1fr)" }} role="group" aria-label="Vælg anlægstegning">
+            <button
+              type="button"
+              className={diagramStyle === "hch5" ? "active" : ""}
+              onClick={() => setDiagramStyle("hch5")}
+              title="Samlet animeret 3D HCH5-kort (samme som i Home Assistant)"
+            >
+              <Layers size={13} /> HCH5 3D
+            </button>
+            <button
+              type="button"
+              className={diagramStyle === "classic" ? "active" : ""}
+              onClick={() => setDiagramStyle("classic")}
+              title="Klassisk Studio v3 anlægstegning"
+            >
+              <LayoutDashboard size={13} /> Klassisk
+            </button>
+          </div>
+
           <div className="theme-seg" role="group" aria-label="Vælg tema">
             <button type="button" className={theme === "light" ? "active" : ""} onClick={() => setTheme("light")} title="Lyst tema">
               <Sun size={13} /> Lys
@@ -325,7 +350,15 @@ export function App() {
         </header>
 
         {view === "overview" && (
-          <OverviewView unit={unit} controller={controller} csrf={auth.csrf} onUpdated={handleUpdated} onNavigate={navigate} />
+          <OverviewView
+            unit={unit}
+            controller={controller}
+            csrf={auth.csrf}
+            diagramStyle={diagramStyle}
+            onChangeDiagramStyle={setDiagramStyle}
+            onUpdated={handleUpdated}
+            onNavigate={navigate}
+          />
         )}
         {view === "history" && <HistoryView controller={controller} />}
         {view === "schedule" && <ScheduleView controller={controller} csrf={auth.csrf} onUpdated={handleUpdated} />}

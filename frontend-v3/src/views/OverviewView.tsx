@@ -14,6 +14,7 @@ import { ControlDock } from "../components/ControlDock";
 import { InspectorDrawer } from "../components/InspectorDrawer";
 import { SensorChartModal } from "../components/SensorChartModal";
 import { UnitCutaway } from "../components/UnitCutaway";
+import { Hch5StudioCutaway } from "../components/hch5-studio/Hch5StudioCutaway";
 import { afterheatDriverMode, afterheatKpiTitle, hardwareProfile, plantSubtitle } from "../hardware";
 import {
   extractRooms,
@@ -23,6 +24,7 @@ import {
   num,
   str,
   type AlarmItem,
+  type DiagramStyle,
   type Dict,
   type InspectorZone,
   type RoomStatusRow,
@@ -35,6 +37,8 @@ interface OverviewViewProps {
   unit: Dict;
   controller: Dict;
   csrf?: string | null;
+  diagramStyle: DiagramStyle;
+  onChangeDiagramStyle: (style: DiagramStyle) => void;
   onUpdated: (next?: Dict) => void;
   onNavigate: (view: ViewId, tab?: string) => void;
 }
@@ -233,6 +237,8 @@ export function OverviewView({
   unit,
   controller,
   csrf,
+  diagramStyle,
+  onChangeDiagramStyle,
   onUpdated,
   onNavigate,
 }: OverviewViewProps) {
@@ -413,11 +419,22 @@ export function OverviewView({
               <h2>Anlæg &amp; Luftstrømme</h2>
               <p>{plantSubtitle(hw, driverMode)}</p>
             </div>
-            <span className="chip">
-              {controller.actual_bypass === true || unit.bypass_active === true
-                ? "Bypass åben"
-                : "Varmegenvinding"}
-            </span>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="chip mobile-diagram-toggle"
+                style={{ cursor: "pointer" }}
+                onClick={() => onChangeDiagramStyle(diagramStyle === "hch5" ? "classic" : "hch5")}
+                title="Skift mellem samlet 3D HCH5-kort og klassisk tegning"
+              >
+                {diagramStyle === "hch5" ? "Vis Klassisk" : "Vis HCH5 3D"}
+              </button>
+              <span className="chip">
+                {controller.actual_bypass === true || unit.bypass_active === true
+                  ? "Bypass åben"
+                  : "Varmegenvinding"}
+              </span>
+            </div>
           </div>
 
           {alarms.length > 0 && (
@@ -456,13 +473,23 @@ export function OverviewView({
             </div>
           )}
 
-          <UnitCutaway
-            unit={unit}
-            controller={controller}
-            activeZone={zone}
-            onSelectZone={setZone}
-            onOpenChart={setChartKey}
-          />
+          {diagramStyle === "hch5" ? (
+            <Hch5StudioCutaway
+              unit={unit}
+              controller={controller}
+              activeZone={zone}
+              onSelectZone={setZone}
+              onOpenChart={setChartKey}
+            />
+          ) : (
+            <UnitCutaway
+              unit={unit}
+              controller={controller}
+              activeZone={zone}
+              onSelectZone={setZone}
+              onOpenChart={setChartKey}
+            />
+          )}
         </section>
 
         <ControlDock

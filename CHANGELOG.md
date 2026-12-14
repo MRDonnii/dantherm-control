@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.0-beta.41
+- **Nyt valgfrit 3D HCH5-diagram i Studio v3 (samlet i ét område):** Anlæggets Overblik har nu fået det nye 2.5D animerede HCH5-diagram med 60 FPS luftstrømspartikler, 4-ports varmekort på veksleren, 2,6 s bypass-overgang, filter-slid/puls, animeret blæserkort øverst, symmetriske 3×3 temperaturkort med diagramstreger og stor overlejret eftervarmeventil med aktivt puls-spænd (`low–high %` på zoomet ring + live-prik). Alt vises samlet i ét område både på PC og mobil, med klikbare sensor-grafer og inspektør-zoner samt `Røntgen` / `Prøv Bypass` / `Prøv Pejs` / `Prøv Filter`.
+- **Skift mellem `HCH5 3D` og `Klassisk` ved tema-skifteren:** I venstre sidepanel lige over tema-skifteren (`Lys | Mørk | Auto`) — samt som kompakt skifteknap på mobil — kan man nu frit skifte mellem det nye samlede `HCH5 3D`-diagram og den hidtidige `Klassisk`-tegning (huskes i browseren).
+
 ## 1.14.0-beta.40
 - **Tydelig visning af aktiv eftervarmestyring i Studio v3:** Overblik, topbar, sidebar, anlægstegning (desktop og mobil), termostat, inspektør og graf-popup skifter nu dynamisk overskrift og farve efter hvem der faktisk styrer eftervarmefladen lige nu — **`0–10 V Shelly`** (grøn/teal) når din egen 0–10 V-styring driver ventilen, **`HAC 1 (reserve)` / `HAC 1 har overtaget`** (rav advarsel) hvis HAC 1 har overtaget som reserve, og **`HAC 1`** når HAC 1 er valgt.
 
