@@ -747,6 +747,9 @@ class Gateway:
         )
         self.fireplace_gateway_active = False
         self.fireplace_restore: tuple[int, int, int, int] | None = None
+        # Controlled overpressure (1.14.0-beta.42): the supply percent written inside the
+        # fireplace pattern instead of the one the fireplace started with (None = that one).
+        self.fireplace_supply_override: int | None = None
         self.fireplace_until_monotonic = 0.0
         self.fireplace_until_epoch = 0.0
         self.startup_fireplace: dict | None = None
@@ -806,6 +809,7 @@ class Gateway:
                 set_fireplace=lambda enabled: self.queue_controller_hardware("fireplace", bool(enabled)),
                 set_afterheat_setpoint=lambda value: self.queue_controller_hardware("afterheat_setpoint", value),
                 set_standby=lambda enabled: self.queue_controller_hardware("standby", bool(enabled)),
+                set_fireplace_supply=lambda percent: self.queue_controller_hardware("fireplace_supply", percent),
             ),
             state_path=controller_cfg.get("state_file", "/var/lib/dantherm-hch5-ha/controller.json"),
             tick_seconds=float(controller_cfg.get("tick_seconds", 2.0)),
@@ -880,6 +884,8 @@ class Gateway:
                         # pattern the gateway no longer knows: put it back.
                         self.adopt_or_clear_saved_fireplace(ser, keep=False)
                     result["value"] = self.fireplace_gateway_active
+                elif action == "fireplace_supply":
+                    result["value"] = self.set_fireplace_supply(ser, value)
                 elif action == "standby":
                     if value and not self.standby_gateway_active:
                         self.start_standby(ser)
@@ -2706,6 +2712,45 @@ class Gateway:
         remaining = max(0.0, self.fireplace_until_monotonic - time.monotonic())
         self.publish("fireplace_remaining", math.ceil(remaining / 60.0))
 
+    def fireplace_supply(self) -> int:
+        """The supply percent of the running fireplace pattern: the overpressure's, else its own."""
+        assert self.fireplace_restore is not None
+        override = getattr(self, "fireplace_supply_override", None)
+        return int(override) if override is not None else int(self.fireplace_restore[3])
+
+    def _note_fireplace_base(self, supply: int | None) -> None:
+        """The supply percent the fireplace runs with by itself, for the controlled overpressure."""
+        self.fireplace_supply_override = None
+        state = getattr(self, "state", None)
+        if isinstance(state, dict):
+            state["fireplace_base_supply_percent"] = supply
+
+    def set_fireplace_supply(self, ser: serial.Serial, percent: object) -> int | None:
+        """Controlled overpressure: write this supply percent inside the running fireplace pattern.
+
+        None gives the fireplace its own supply (the one it started with) back. Outside a fireplace
+        nothing is written. The value is written at once and then every second by the fireplace
+        loop; stopping the fireplace restores the saved pair as always, so nothing outlasts it.
+        """
+        if not self.fireplace_gateway_active or self.fireplace_restore is None:
+            self.fireplace_supply_override = None
+            return None
+        if percent is None:
+            override = None
+        else:
+            override = int(percent)
+            if not 0 < override <= 100:
+                raise RuntimeError(f"fireplace supply out of range: {percent}")
+        if override == self.fireplace_supply_override:
+            return self.fireplace_supply()
+        self.fireplace_supply_override = override
+        supply = self.fireplace_supply()
+        self.write_fireplace_pattern(ser, 0, 1, 0, supply)
+        self.last_fireplace_write = time.monotonic()
+        self.publish("fan_supply_percent", supply)
+        LOG.info("Pejs: indblæsning %s %% (%s)", supply, "styret overtryk" if override is not None else "pejsens egen")
+        return supply
+
     def start_fireplace(self, ser: serial.Serial):
         if self.fireplace_gateway_active:
             return
@@ -2732,6 +2777,7 @@ class Gateway:
             self.publish("control_status", "fireplace_invalid_start_state")
             return
         self.fireplace_restore = (bypass_request, reg76, extract, supply)
+        self._note_fireplace_base(supply)
         self.fireplace_until_epoch = time.time() + FIREPLACE_DURATION_SECONDS
         self.fireplace_until_monotonic = time.monotonic() + FIREPLACE_DURATION_SECONDS
         try:
@@ -2740,6 +2786,7 @@ class Gateway:
             LOG.exception("Pejs kunne ikke startes; gendanner")
             self.write_fireplace_pattern(ser, bypass_request, reg76, extract, supply)
             self.fireplace_restore = None
+            self._note_fireplace_base(None)
             self.publish("control_status", "fireplace_write_failed")
             return
         self.fireplace_gateway_active = True
@@ -2839,6 +2886,7 @@ class Gateway:
         bypass_request, reg76, extract, supply = restore
         if keep:
             self.fireplace_restore = restore
+            self._note_fireplace_base(supply)
             self.fireplace_gateway_active = True
             self.write_fireplace_pattern(ser, 0, 1, 0, supply)
             self.last_fireplace_write = time.monotonic()
@@ -2854,6 +2902,7 @@ class Gateway:
         time.sleep(0.15)
         self.write_fireplace_pattern(ser, bypass_request, reg76, extract, supply)
         self.fireplace_restore = None
+        self._note_fireplace_base(None)
         self.save_fireplace_state()
         self.special_mode_flag = 0
         self.publish("fireplace_gateway", "OFF")
@@ -2872,6 +2921,7 @@ class Gateway:
             return
         self.fireplace_restore = tuple(saved["restore"])
         bypass_request, reg76, _extract, supply = self.fireplace_restore
+        self._note_fireplace_base(supply)
         self.fireplace_gateway_active = True
         self.fireplace_until_epoch = float(saved["until"])
         self.fireplace_until_monotonic = time.monotonic() + remaining
@@ -2897,6 +2947,7 @@ class Gateway:
             self.write_fireplace_pattern(ser, bypass_request, reg76, extract, supply)
         self.fireplace_gateway_active = False
         self.fireplace_restore = None
+        self._note_fireplace_base(None)
         self.special_mode_flag = 0
         if clear_saved_state:
             self.save_fireplace_state()
@@ -3297,7 +3348,7 @@ class Gateway:
                             self.stop_fireplace(ser)
                         elif time.monotonic() - self.last_fireplace_write >= 1.0:
                             assert self.fireplace_restore is not None
-                            supply = self.fireplace_restore[3]
+                            supply = self.fireplace_supply()
                             self.write_fireplace_pattern(ser, 0, 1, 0, supply)
                             self.last_fireplace_write = time.monotonic()
                             self.publish_fireplace_timer()

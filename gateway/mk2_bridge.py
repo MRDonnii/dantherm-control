@@ -132,6 +132,10 @@ class Mk2Bridge:
         if action == "fireplace":
             self.unit.set_fireplace(bool(value))
             return bool(value)
+        if action == "fireplace_supply":
+            # The MKII runs its own fireplace mode: the controlled overpressure is not offered
+            # (the runtime never asks); a stray request changes nothing.
+            return None
         if action == "bypass":
             request = str(value).lower()
             if request in ("on", "open", "1", "true"):

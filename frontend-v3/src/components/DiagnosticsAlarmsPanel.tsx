@@ -356,6 +356,13 @@ export function DiagnosticsAlarmsPanel({
         )}
       </article>
 
+      {/* Trykmåleren (1.14.0-beta.42): én linje, når der ikke er nogen måler */}
+      {str(controller.house_pressure_note) !== "" && (
+        <div role="note" style={{ fontSize: "0.8rem", color: "var(--text-secondary)", padding: "0 4px" }}>
+          {str(controller.house_pressure_note)}
+        </div>
+      )}
+
       {/* Actions & Debug JSON card */}
       <article className="s-card">
         <div className="s-card-head">

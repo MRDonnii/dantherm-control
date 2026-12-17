@@ -45,6 +45,14 @@ done
 if grep -qE '"afterheat_shelly_ble": *true' "${state_dir}/controller.json" 2>/dev/null && ! "${venv}/bin/python" -c 'import bleak' 2>/dev/null; then
   "${venv}/bin/pip" install -q 'bleak>=0.22,<2' || echo "Warning: could not install bleak; the Shelly Bluetooth reserve stays off until it is installed." >&2
 fi
+# Optional pressure meter on I2C (1.14.0-beta.42): the bus belongs to the group i2c, and the
+# reader needs smbus2. Best effort only - without them the meter just stays switched off.
+if getent group i2c >/dev/null && ! id -nG passivelink-webui 2>/dev/null | tr ' ' '\n' | grep -qx i2c; then
+  usermod -aG i2c passivelink-webui || echo "Warning: could not add passivelink-webui to the group i2c." >&2
+fi
+if ! "${venv}/bin/python" -c 'import smbus2' 2>/dev/null; then
+  "${venv}/bin/pip" install -q --retries 1 --timeout 15 'smbus2>=0.4,<1' || echo "Warning: could not install smbus2; the pressure meter stays off until it is installed." >&2
+fi
 
 read_env() {
   local key=$1

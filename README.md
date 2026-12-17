@@ -71,6 +71,7 @@ To let weather humidity inform ventilation, also enable humidity smart control a
 - Raspberry Pi 2B or newer with Raspberry Pi OS Bookworm, Debian 12 or Ubuntu 22.04/24.04;
 - a Linux-supported USB-RS485 adapter (preferably galvanically isolated), bus settings `19200 8E1`;
 - optional DS18B20 1-Wire sensors on the Pi's GPIO4 (T2, afterheat water, loft);
+- optional (beta, off by default): a Sensirion SDP3x/SDP8xx pressure meter indoor/outdoor on the Pi's I2C pins, for the house pressure and a controlled overpressure while the fireplace mode runs (see [Trykmåler inde/ude](docs/trykmaaler.da.md));
 - optional power meter on the unit's supply (for example a Shelly) in Home Assistant;
 - optional (beta, off by default): a Shelly Dimmer 0/1-10V PM Gen3 and a changeover relay, so the Pi drives the afterheat valve steplessly (see [Stepless afterheat valve](#stepless-afterheat-valve-through-a-shelly-beta)).
 

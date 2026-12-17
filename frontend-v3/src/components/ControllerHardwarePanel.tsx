@@ -62,7 +62,23 @@ const HARDWARE_NUMERIC_KEYS = new Set<string>([
   "fireplace_auto_on_temp",
   "fireplace_afterrun_minutes",
   "t2_offset_k",
+  "overpressure_target_pa",
+  "overpressure_max_minutes",
 ]);
+
+/** Tryk med fortegn, fx "+2,9 Pa" (inde minus ude: plus = overtryk). */
+function fmtSignedPa(v: unknown, digits = 1): string {
+  const n = num(v);
+  if (n === null) return "—";
+  const text = Math.abs(n).toLocaleString("da-DK", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return `${n > 0 ? "+" : n < 0 ? "−" : ""}${text} Pa`;
+}
+
+function pressureWord(v: unknown): string {
+  const n = num(v);
+  if (n === null) return "";
+  return n > 0.5 ? "overtryk" : n < -0.5 ? "undertryk" : "næsten lige";
+}
 
 const ALGORITHMS: { key: string; label: string; help: string }[] = [
   { key: "mpc", label: "Forudseende (MPC)", help: "Beregner 12 minutter frem og vælger det trin, der holder luften tættest på målet uden kuldefald." },
@@ -186,6 +202,12 @@ export function ControllerHardwarePanel({
   };
   const chooseRole = (id: string, role: string) => setField("onewire_roles", withOneWireRole(draftRoles, roleSensors, id, role));
   const duct = extractDuctInfo(controller);
+  // Trykmåleren på I2C (1.14.0-beta.42): kortet vises kun, når Pi'en har fundet en måler
+  // (eller styret overtryk står tændt, så det kan slås fra igen).
+  const pressureStatus = str(controller.house_pressure_status);
+  const pressureShown = pressureStatus === "ok" || pressureStatus === "lost"
+    || num(controller.house_pressure_pa) !== null || controller.overpressure_enabled === true;
+  const overpressureOn = boolVal("overpressure_enabled", false);
   const ductChosen = duct.assigned || roleSensors.some(s => draftRoleOf(s.id, s.role) === "extract_duct");
 
   return (
@@ -987,6 +1009,102 @@ export function ControllerHardwarePanel({
           </div>
         </div>
       </SectionCard>
+
+      {/* 4b. Trykmåler og styret overtryk (kun med en trykmåler på I2C) */}
+      {pressureShown && (
+      <SectionCard
+        title="Trykmåler & styret overtryk"
+        subtitle="Trykket inde i forhold til ude, og overtryk mens pejsefunktionen kører"
+        icon={<Gauge size={18} />}
+        badge={<span className="chip tabular">{fmtSignedPa(controller.house_pressure_pa)}</span>}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div className="kv-list">
+            <div className="kv-row">
+              <span>Inde − ude, 1 minut</span>
+              <strong className="tabular">
+                {fmtSignedPa(controller.house_pressure_pa)}
+                {pressureWord(controller.house_pressure_pa) && ` · ${pressureWord(controller.house_pressure_pa)}`}
+              </strong>
+            </div>
+            <div className="kv-row"><span>Inde − ude, 10 sekunder</span><strong className="tabular">{fmtSignedPa(controller.house_pressure_10s_pa)}</strong></div>
+            <div className="kv-row"><span>Temperatur i måleren</span><strong className="tabular">{fmtTemp(controller.house_pressure_temperature)}</strong></div>
+            <div className="kv-row">
+              <span>Måler</span>
+              <strong style={{ maxWidth: "62%", textAlign: "right" }}>
+                {pressureStatus === "ok" ? str(controller.house_pressure_sensor, "Fundet") : str(controller.house_pressure_note, "—")}
+              </strong>
+            </div>
+            <div className="kv-row">
+              <span>Styret overtryk</span>
+              <strong style={{ maxWidth: "62%", textAlign: "right" }}>{str(controller.overpressure_text, "—")}</strong>
+            </div>
+            {controller.overpressure_active === true && num(controller.overpressure_remaining_seconds) !== null && (
+              <div className="kv-row">
+                <span>Stopper senest om</span>
+                <strong className="tabular">{fmt((num(controller.overpressure_remaining_seconds) ?? 0) / 60, 0, "min")}</strong>
+              </div>
+            )}
+          </div>
+
+          <label className="switch-row">
+            <div>
+              <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Styret overtryk under pejsefunktion</div>
+              <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                Mens pejsefunktionen kører, skruer Pi&apos;en langsomt op og ned for luften ind, så trykket i huset
+                holder målet. Over 5 Pa skrues der altid ned. Stopper af sig selv efter den valgte tid
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={overpressureOn}
+              onChange={e => setField("overpressure_enabled", e.target.checked)}
+            />
+          </label>
+
+          <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
+            <div className="field">
+              <label htmlFor="tech-op-target">Mål for overtryk (Pa)</label>
+              <input
+                id="tech-op-target"
+                type="number"
+                min={1}
+                max={5}
+                step={0.5}
+                value={numInputVal("overpressure_target_pa", 3)}
+                onChange={e => setNumberField("overpressure_target_pa", e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="tech-op-max">Højst i minutter pr. gang</label>
+              <input
+                id="tech-op-max"
+                type="number"
+                min={5}
+                max={180}
+                step={5}
+                value={numInputVal("overpressure_max_minutes", 30)}
+                onChange={e => setNumberField("overpressure_max_minutes", e.target.value)}
+              />
+            </div>
+          </div>
+
+          <label className="switch-row">
+            <div>
+              <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Slangerne sidder omvendt</div>
+              <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                Slå til, hvis måleren viser undertryk, mens pejsefunktionen kører (så sidder &quot;+&quot; og &quot;−&quot; byttet om)
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={boolVal("house_pressure_invert", false)}
+              onChange={e => setField("house_pressure_invert", e.target.checked)}
+            />
+          </label>
+        </div>
+      </SectionCard>
+      )}
 
       {/* 5. 1-Wire-følere og udsugningskanalen */}
       <SectionCard
