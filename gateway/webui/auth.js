@@ -13,20 +13,27 @@ const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
 const token = params.get("token") || "";
 let mode = { "/setup": "setup", "/forgot": "forgot", "/reset": "reset" }[location.pathname] || "login";
+let twofaChallenge = "";
 
 function show(id, visible) { const el = $(id); el.hidden = !visible; el.querySelectorAll("input").forEach(input => { input.disabled = !visible; }); }
 function message(text, ok = false) { $("#message").textContent = text; $("#message").classList.toggle("ok", ok); }
 
 function render(resetAvailable) {
-  show("#username-row", mode !== "reset");
-  show("#password-row", mode !== "forgot");
+  show("#username-row", mode !== "reset" && mode !== "twofa");
+  show("#password-row", mode !== "forgot" && mode !== "twofa");
   show("#confirm-row", mode === "setup" || mode === "reset");
+  show("#twofa-row", mode === "twofa");
   show("#remember-row", mode === "login" || mode === "setup");
   $("#forgot-link").hidden = !(mode === "login" && resetAvailable);
   $("#login-link").hidden = mode === "login" || mode === "setup";
   $("#password").autocomplete = mode === "login" ? "current-password" : "new-password";
   $("#username").minLength = mode === "forgot" ? 1 : 3;
-  if (mode === "setup") {
+  if (mode === "twofa") {
+    $("#auth-title").textContent = "To-faktor-bekræftelse";
+    $("#auth-intro").textContent = "Skriv den 6-cifrede kode fra din autentificerings-app (eller en engangs-gendannelseskode).";
+    $("#submit").textContent = "Bekræft kode";
+    $("#twofa-code").focus();
+  } else if (mode === "setup") {
     $("#auth-title").textContent = "Opret første bruger";
     $("#auth-intro").textContent = "Opret administratoren af HCH5 Control. Adgangskoden gemmes kun som et saltet hash på Raspberry Pi. Flere brugere og teknikere kan oprettes bagefter under Indstillinger → Brugere.";
     $("#submit").textContent = "Opret administrator";
@@ -92,7 +99,21 @@ $("#auth-form").addEventListener("submit", async e => {
       setTimeout(() => location.replace("/login"), 1800);
       return;
     }
-    await post(mode === "setup" ? "/api/auth/setup" : "/api/auth/login", { username, password, remember });
+    if (mode === "twofa") {
+      const code = ($("#twofa-code")?.value || "").trim();
+      await post("/api/auth/login/2fa", { challenge: twofaChallenge, code });
+      location.replace("/");
+      return;
+    }
+    const res = await post(mode === "setup" ? "/api/auth/setup" : "/api/auth/login", { username, password, remember });
+    if (res && res.two_factor_required && res.challenge) {
+      twofaChallenge = res.challenge;
+      mode = "twofa";
+      message("");
+      render(false);
+      $("#submit").disabled = false;
+      return;
+    }
     location.replace("/");
   } catch (error) {
     console.error("HCH5 Control authentication failed", error);

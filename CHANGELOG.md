@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.14.0-beta.43 — 2026-12-19
+- **Indbygget Tailscale HTTPS (valgfrit, admin-styret):** Selvstændig userspace-Tailscale-node (`tailscaled --tun=userspace-networking --port=0` + `tailscale serve --bg --https=443`) for `amd64`, `arm64` og `arm`/`armv7l` (Raspberry Pi 3B), SHA-256-verificeret. Styres under *System & Adgang → Home Assistant & Adgang* med engangs-loginlink og automatisk `https://<navn>.<tailnet>.ts.net`-certifikat.
+- **To-faktor-login (TOTP 2FA, RFC 6238):** Opsætning med Base32-nøgle + `otpauth://`-link, 8 engangs-gendannelseskoder og valg mellem *Kun udefra (Tailscale/proxy)* eller *Altid ved login* under *Indstillinger → Konto, Brugere & E-mail*, samt 2FA-trin direkte på login-siden og admin-nulstilling.
+- **PWA + Web Push-notifikationer (VAPID / AES-128-GCM):** Tilføjet `manifest.webmanifest`, `sw.js` og `webui_push.py` koblet på alarmmotoren (`AlarmMailer`), så frostlås, eftervarme, blæserfejl og føleralarmer sendes direkte som push-notifikationer til iPhone/Android (uden Home Assistant eller SMTP-mail).
+
 ## 1.14.0-beta.41
 - **Nyt valgfrit 3D HCH5-diagram i Studio v3 (samlet i ét område):** Anlæggets Overblik har nu fået det nye 2.5D animerede HCH5-diagram med 60 FPS luftstrømspartikler, 4-ports varmekort på veksleren, 2,6 s bypass-overgang, filter-slid/puls, animeret blæserkort øverst, symmetriske 3×3 temperaturkort med diagramstreger og stor overlejret eftervarmeventil med aktivt puls-spænd (`low–high %` på zoomet ring + live-prik). Alt vises samlet i ét område både på PC og mobil, med klikbare sensor-grafer og inspektør-zoner samt `Røntgen` / `Prøv Bypass` / `Prøv Pejs` / `Prøv Filter`.
 - **Skift mellem `HCH5 3D` og `Klassisk` ved tema-skifteren:** I venstre sidepanel lige over tema-skifteren (`Lys | Mørk | Auto`) — samt som kompakt skifteknap på mobil — kan man nu frit skifte mellem det nye samlede `HCH5 3D`-diagram og den hidtidige `Klassisk`-tegning (huskes i browseren).

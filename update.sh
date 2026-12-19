@@ -16,6 +16,10 @@ required_source=(
   gateway/controller_dashboard_server.py
   gateway/dashboard_server.py
   gateway/webui_auth.py
+  gateway/webui_twofactor.py
+  gateway/webui_push.py
+  gateway/tailscale_fetch.py
+  gateway/remote_access.py
   gateway/kontrolrum_sso.py
   gateway/webui_mail.py
   gateway/webui_permissions.py
@@ -31,6 +35,8 @@ required_source=(
   gateway/webui/index.html
   gateway/webui/controller.html
   gateway/webui/login.html
+  gateway/webui/manifest.webmanifest
+  gateway/webui/sw.js
   systemd/dantherm-webui-gateway.service
   systemd/dantherm-webui-admin.service
   VERSION
@@ -44,6 +50,10 @@ done
 # Best effort only - an update never fails because pip cannot reach the internet.
 if grep -qE '"afterheat_shelly_ble": *true' "${state_dir}/controller.json" 2>/dev/null && ! "${venv}/bin/python" -c 'import bleak' 2>/dev/null; then
   "${venv}/bin/pip" install -q 'bleak>=0.22,<2' || echo "Warning: could not install bleak; the Shelly Bluetooth reserve stays off until it is installed." >&2
+fi
+# Web Push (VAPID / AES-GCM): ensure cryptography is available in the venv (best effort).
+if ! "${venv}/bin/python" -c 'import cryptography' 2>/dev/null; then
+  "${venv}/bin/pip" install -q 'cryptography>=38' || echo "Warning: could not install cryptography; Web Push notifications stay disabled until installed." >&2
 fi
 
 read_env() {

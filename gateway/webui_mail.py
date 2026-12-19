@@ -249,9 +249,10 @@ RESOLVE_DELAY_SECONDS = 900.0
 class AlarmMailer:
     """Watches the controller snapshot and mails new and resolved alarms."""
 
-    def __init__(self, mail: MailService, snapshot, *, interval: float = 30.0, site_name: str = "HCH5", events=None):
+    def __init__(self, mail: MailService, snapshot, *, interval: float = 30.0, site_name: str = "HCH5", events=None, push=None):
         self.mail = mail
         self.events = events
+        self.push = push
         self.snapshot = snapshot
         self.interval = interval
         self.site_name = site_name
@@ -296,11 +297,16 @@ class AlarmMailer:
         alarms = self.current_alarms(state, now)
         if self.events is not None:
             self.events.sync_alarms(alarms, now)
-        if not (settings.get("alerts_enabled", True) and self.mail.configured(settings) and settings.get("recipients")):
-            # Nothing is delivered; start fresh once mail is switched on.
+        mail_active = bool(settings.get("alerts_enabled", True) and self.mail.configured(settings) and settings.get("recipients"))
+        push_active = bool(self.push is not None and self.push.has_active_subscriptions())
+        if not (mail_active or push_active):
+            # Nothing is delivered; start fresh once mail or push is switched on.
             self.known, self.sent = alarms, {}
             return []
-        threshold = SEVERITIES.index(settings.get("alert_min_severity", "warning"))
+        mail_threshold = SEVERITIES.index(settings.get("alert_min_severity", "warning")) if mail_active else len(SEVERITIES)
+        push_prefs = self.push.preferences() if push_active else {}
+        push_threshold = SEVERITIES.index(push_prefs.get("min_severity", "warning")) if push_active else len(SEVERITIES)
+        threshold = min(mail_threshold, push_threshold)
         repeat = float(settings.get("alert_repeat_hours") or 0) * 3600
         events: list[tuple[str, dict]] = []
         for code, alarm in alarms.items():
@@ -332,12 +338,23 @@ class AlarmMailer:
                         pending[code] = alarm
                         continue
                     self.clearing.pop(code, None)
-                    if settings.get("alert_resolved", True):
+                    if (mail_active and settings.get("alert_resolved", True)) or (push_active and push_prefs.get("resolved", True)):
                         events.append(("resolved", alarm))
                 self.sent.pop(code, None)
         self.known = {**pending, **alarms}
         if events:
-            self.mail.send_async(list(settings["recipients"]), self._subject(events), self._body(events, state), kind="alarm")
+            if mail_active:
+                mail_events = [
+                    (kind, a)
+                    for kind, a in events
+                    if (kind == "resolved" and settings.get("alert_resolved", True))
+                    or (kind != "resolved" and a.get("severity") in SEVERITIES and SEVERITIES.index(a["severity"]) >= mail_threshold)
+                ]
+                if mail_events:
+                    self.mail.send_async(list(settings["recipients"]), self._subject(mail_events), self._body(mail_events, state), kind="alarm")
+            if push_active:
+                for kind, alarm in events:
+                    self.push.notify_alarm(kind, alarm)
         return events
 
     def _subject(self, events):

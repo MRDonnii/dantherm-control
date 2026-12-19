@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { fetchJson, postJson } from "../api";
 import { fmtInt, num, str, type AuthState, type Dict } from "../types";
+import { TailscaleAccessCard } from "./TailscaleAccessCard";
 
 type ApiScope = "read" | "control" | "admin";
 
@@ -838,6 +839,7 @@ export function AccessHaPanel({
           </div>
         ) : null}
       </article>
+      <TailscaleAccessCard csrf={csrf} isAdmin={isAdmin} />
     </div>
   );
 }

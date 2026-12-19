@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { KeyRound, Mail, Pencil, Save, Send, Shield, Trash2, UserPlus, Users } from "lucide-react";
 import { fetchJson, postJson } from "../api";
 import type { AuthState } from "../types";
+import { TwoFactorCard } from "./TwoFactorCard";
+import { PushNotificationsCard } from "./PushNotificationsCard";
 
 type UserRole = "user" | "technician" | "admin";
 
@@ -1175,6 +1177,8 @@ export function AccountUsersMailPanel({ auth, csrf }: AccountUsersMailPanelProps
           </>
         )}
       </article>
+      <TwoFactorCard csrf={effectiveCsrf} />
+      <PushNotificationsCard csrf={effectiveCsrf} canConfigure={canMail} />
     </div>
   );
 }

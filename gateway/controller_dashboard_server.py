@@ -36,6 +36,9 @@ from event_log import ALARM_KINDS, MAX_EVENTS, EventLog
 from webui_auth import ROLE_LABELS
 from webui_mail import AlarmMailer, MailError, MailService
 from webui_permissions import admin_action_allowed, can, capabilities, config_allowed
+from remote_access import RemoteAccessService, request_via_tailscale
+from webui_push import PushService
+import webui_twofactor as twofa
 
 LOG = logging.getLogger("passivelink-controller-web")
 
@@ -121,7 +124,22 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         self.ha_rejected_ip: str | None = None
         self.kontrolrum_sso = self._create_kontrolrum_sso()
         self.auth.session_guard = self._kontrolrum_session_problem
-        self.alarm_mailer = AlarmMailer(self.mail, lambda: {**controller_runtime.snapshot(), **self.ha_link()}, events=self.events)
+        self.push = PushService(
+            os.getenv("DANTHERM_WEBUI_PUSH_FILE", str(self.auth.path.with_name("webui-push.json"))),
+            site_name=self.device_name or "Dantherm Control",
+        )
+        self.remote_access = RemoteAccessService(
+            os.getenv("DANTHERM_WEBUI_REMOTE_ACCESS_FILE", str(self.auth.path.with_name("webui-remote-access.json"))),
+            app_port=self.port,
+            on_public_url=self._on_tailscale_public_url,
+            events=self.events,
+        )
+        self.alarm_mailer = AlarmMailer(
+            self.mail,
+            lambda: {**controller_runtime.snapshot(), **self.ha_link()},
+            events=self.events,
+            push=self.push,
+        )
         # A restart loses today's outdoor season values: rebuild them from the stored minutes (T1).
         if hasattr(controller_runtime, "restore_outdoor_history"):
             try:
@@ -357,16 +375,35 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         return replay_afterheat(settings, rows, patch, scale["reference_steps"],
                                 learned_steps(pilot) if pilot is not None else None)
 
+    def _on_tailscale_public_url(self, new_url: str, prev_url: str) -> None:
+        """Keep webui-mail base_url aligned with Tailscale HTTPS when user has not set a custom URL."""
+        try:
+            mail = self.mail.load()
+            cur = str(mail.get("base_url") or "").strip()
+            if new_url and (not cur or cur == prev_url):
+                mail["base_url"] = new_url
+                self.mail.save(mail)
+            elif not new_url and prev_url and cur == prev_url:
+                mail["base_url"] = ""
+                self.mail.save(mail)
+        except Exception:
+            LOG.debug("Could not sync mail base_url with Tailscale")
+
     def reset_base_url(self) -> str:
         configured = self.mail.load().get("base_url")
         if configured:
             return configured
+        ts_url = self.remote_access.public_url() if getattr(self, "remote_access", None) and self.remote_access.https_ok else ""
+        if ts_url:
+            return ts_url
         # Never trust the request's Host header for a link sent by mail.
         host = self._system_snapshot().get("network_ipv4") or f"{socket.gethostname()}.local"
         return f"http://{host}:{self.port}"
 
     def stop(self):
         self.alarm_mailer.stop()
+        if getattr(self, "remote_access", None) is not None:
+            self.remote_access.stop()
         super().stop()
 
     def start(self) -> None:
@@ -376,6 +413,15 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
             # A client that opens a connection and sends nothing (or stops
             # half-way) must not hold a server thread forever.
             timeout = 20
+
+            def _connection_meta(self):
+                via_ts, ts_user, is_https = request_via_tailscale(
+                    self.client_address[0], self.headers, active=dashboard.remote_access.active
+                )
+                external = twofa.is_external_request(
+                    self.client_address[0], self.headers, via_tailscale=via_ts
+                )
+                return via_ts, ts_user, is_https, external
 
             def _session(self):
                 return dashboard.auth.authenticate_cookie(self.headers.get("Cookie", ""), self.client_address[0])
@@ -486,6 +532,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                     role = session.get("role", "user") if session else None
                     user = dashboard.auth.user(session["username"]) if session else None
                     mail = dashboard.mail.load()
+                    via_ts, ts_user, is_https, external = self._connection_meta()
                     self._json({
                         "configured": dashboard.auth.configured(),
                         "enabled": dashboard.auth.enabled(),
@@ -498,7 +545,22 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                         "permissions": capabilities(role) if role else [],
                         "email": (user or {}).get("email", "") if session else None,
                         "password_reset_available": bool(dashboard.mail.configured(mail) and mail.get("password_reset_enabled")),
+                        "two_factor_enabled": bool((user or {}).get("two_factor_enabled")) if session else False,
+                        "via_tailscale": via_ts,
+                        "tailscale_user": ts_user,
+                        "is_https": is_https,
+                        "external": external,
                     })
+                    return
+                if parsed.path == "/manifest.webmanifest":
+                    self._file(dashboard.web_root / "manifest.webmanifest", "application/manifest+json; charset=utf-8")
+                    return
+                if parsed.path == "/sw.js":
+                    self._file(
+                        dashboard.web_root / "sw.js",
+                        "application/javascript; charset=utf-8",
+                        extra_headers={"Service-Worker-Allowed": "/"},
+                    )
                     return
                 if parsed.path == "/api/auth/reset/check":
                     token = parse_qs(parsed.query).get("token", [""])[0]
@@ -581,6 +643,27 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                     if self._require("mail") is None:
                         return
                     self._json(dashboard.mail.public())
+                elif parsed.path == "/api/remote-access/status":
+                    if self._require("users") is None:
+                        return
+                    via_ts, ts_user, is_https, external = self._connection_meta()
+                    self._json({
+                        **dashboard.remote_access.status(),
+                        "request_via_tailscale": via_ts,
+                        "request_tailscale_user": ts_user,
+                        "request_https": is_https,
+                        "request_external": external,
+                    })
+                elif parsed.path == "/api/auth/2fa/status":
+                    session = self._require_auth()
+                    if session is None:
+                        return
+                    self._json(dashboard.auth.two_factor_status(session["username"]))
+                elif parsed.path == "/api/push/status":
+                    session = self._require_auth()
+                    if session is None:
+                        return
+                    self._json(dashboard.push.status(session["username"]))
                 elif parsed.path == "/api/controller/rooms":
                     # The room setup and HA's sensor catalogue for the page "Rum".
                     if self._require("configure") is not None:
@@ -754,14 +837,42 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                         dashboard.events.add("login_failed", "Mislykket login", user=str(data.get("username", ""))[:64], ip=ip)
                         return self._json_error(401, "Forkert brugernavn eller adgangskode")
                     dashboard.auth.succeeded(ip, attempt)
+                    remember = data.get("remember") is True
+                    _via_ts, _ts_user, _is_https, external = self._connection_meta()
+                    if dashboard.auth.requires_two_factor(data.get("username", ""), external=external):
+                        challenge = dashboard.auth.create_two_factor_challenge(data["username"], remember=remember)
+                        return self._json({"ok": False, "two_factor_required": True, "challenge": challenge})
                     try:
-                        remember = data.get("remember") is True
                         sid, csrf = dashboard.auth.session(data["username"], remember=remember)
                     except OSError:
                         LOG.exception("Could not create the WebUI login session")
                         return self._json_error(500, "Kunne ikke gemme login-sessionen")
                     dashboard.auth.record_login(data["username"])
                     dashboard.events.add("login", "Logget ind", user=str(data["username"])[:64], ip=ip)
+                    return self._login_reply(sid, csrf)
+
+                if self.path == "/api/auth/login/2fa":
+                    data = self._read_json() or {}
+                    ip = self.client_address[0]
+                    attempt = dashboard.auth.take_attempt(f"2fa:{ip}")
+                    if attempt is None:
+                        return self._json_error(429, "For mange 2FA-forsøg. Vent fem minutter.")
+                    res = dashboard.auth.verify_two_factor_challenge(
+                        str(data.get("challenge") or ""),
+                        str(data.get("code") or ""),
+                    )
+                    if res is None:
+                        dashboard.events.add("login_failed", "Forkert 2FA-kode", ip=ip)
+                        return self._json_error(401, "Forkert eller udløbet to-faktor-kode")
+                    dashboard.auth.succeeded(f"2fa:{ip}", attempt)
+                    username, remember, used_recovery = res
+                    try:
+                        sid, csrf = dashboard.auth.session(username, remember=remember)
+                    except OSError:
+                        return self._json_error(500, "Kunne ikke gemme login-sessionen")
+                    dashboard.auth.record_login(username)
+                    note = "Logget ind med 2FA-gendannelseskode" if used_recovery else "Logget ind med 2FA"
+                    dashboard.events.add("login", note, user=username, ip=ip)
                     return self._login_reply(sid, csrf)
 
                 if self.path == "/api/auth/kontrolrum":
@@ -881,6 +992,92 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                     if not self._need(session, "users"):
                         return
                     return self._access_keys_action(session, self._read_json() or {})
+                if self.path.startswith("/api/remote-access/"):
+                    if not self._need(session, "users"):
+                        return
+                    data = self._read_json() or {}
+                    who = session.get("username") or ""
+                    if self.path == "/api/remote-access/enable":
+                        st = dashboard.remote_access.enable(data.get("hostname"), user=who)
+                        return self._json({"ok": st.get("state") != "missing", **st})
+                    if self.path == "/api/remote-access/disable":
+                        return self._json({"ok": True, **dashboard.remote_access.disable(user=who)})
+                    if self.path == "/api/remote-access/logout":
+                        return self._json({"ok": True, **dashboard.remote_access.logout(user=who)})
+                    return self.send_error(404)
+                if self.path.startswith("/api/auth/2fa/"):
+                    data = self._read_json() or {}
+                    who = session.get("username") or ""
+                    try:
+                        if self.path == "/api/auth/2fa/setup":
+                            return self._json({"ok": True, **dashboard.auth.begin_two_factor_setup(who)})
+                        if self.path == "/api/auth/2fa/enable":
+                            codes = dashboard.auth.enable_two_factor(
+                                who, str(data.get("code") or ""), str(data.get("mode") or "external")
+                            )
+                            dashboard.events.add("user_changed", "To-faktor-login slået til", user=who)
+                            return self._json({
+                                "ok": True,
+                                "recovery_codes": codes,
+                                **dashboard.auth.two_factor_status(who),
+                            })
+                        if self.path == "/api/auth/2fa/mode":
+                            st = dashboard.auth.set_two_factor_mode(who, str(data.get("mode") or "external"))
+                            dashboard.events.add("user_changed", f"2FA-tilstand ændret til {st['mode']}", user=who)
+                            return self._json({"ok": True, **st})
+                        if self.path == "/api/auth/2fa/disable":
+                            dashboard.auth.disable_two_factor(who, str(data.get("current_password") or ""))
+                            dashboard.events.add("user_changed", "To-faktor-login slået fra", user=who)
+                            return self._json({"ok": True, **dashboard.auth.two_factor_status(who)})
+                    except PermissionError as error:
+                        return self._json_error(401, str(error))
+                    except (ValueError, KeyError) as error:
+                        return self._json_error(400, str(error))
+                    return self.send_error(404)
+                if self.path == "/api/users/reset-2fa":
+                    if not self._need(session, "users"):
+                        return
+                    data = self._read_json() or {}
+                    target_user = str(data.get("username") or "").strip()
+                    try:
+                        dashboard.auth.reset_two_factor(target_user)
+                        dashboard.events.add("user_changed", f"2FA nulstillet for {target_user}", user=session.get("username"))
+                    except KeyError as error:
+                        return self._json_error(404, str(error))
+                    return self._json({"ok": True, "users": dashboard.auth.list_users()})
+                if self.path.startswith("/api/push/"):
+                    data = self._read_json() or {}
+                    who = session.get("username") or ""
+                    try:
+                        if self.path == "/api/push/subscribe":
+                            dev = dashboard.push.subscribe(who, data.get("subscription") or {}, str(data.get("label") or ""))
+                            return self._json({"ok": True, "device": dev, **dashboard.push.status(who)})
+                        if self.path == "/api/push/unsubscribe":
+                            dashboard.push.unsubscribe(
+                                who, sub_id=str(data.get("id") or ""), endpoint=str(data.get("endpoint") or "")
+                            )
+                            return self._json({"ok": True, **dashboard.push.status(who)})
+                        if self.path == "/api/push/preferences":
+                            if not self._need(session, "mail"):
+                                return
+                            prefs = dashboard.push.update_preferences(
+                                enabled=data.get("enabled") if "enabled" in data else None,
+                                min_severity=data.get("min_severity") if "min_severity" in data else None,
+                                resolved=data.get("resolved") if "resolved" in data else None,
+                            )
+                            return self._json({"ok": True, "preferences": prefs})
+                        if self.path == "/api/push/test":
+                            res = dashboard.push.send(
+                                f"{dashboard.device_name or 'Dantherm Control'} · Test",
+                                "Push-notifikationer virker på denne enhed.",
+                                url="/",
+                                tag="dantherm-test",
+                                username=who,
+                            )
+                            return self._json({"ok": res["sent"] > 0, **res})
+                    except ValueError as error:
+                        return self._json_error(400, str(error))
+                    return self.send_error(404)
                 if self.path in ("/api/mail/settings", "/api/mail/test"):
                     if not self._need(session, "mail"):
                         return
@@ -1142,10 +1339,17 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
 
             def _login_reply(self, sid, csrf):
                 max_age = dashboard.auth.session_max_age(sid)
+                _via_ts, _ts_user, is_https, _ext = self._connection_meta()
+                secure_attr = "; Secure" if is_https else ""
                 body = json.dumps({"ok": True, "csrf": csrf, "max_age": max_age}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
-                self.send_header("Set-Cookie", f"dantherm_session={sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}")
+                self.send_header(
+                    "Set-Cookie",
+                    f"dantherm_session={sid}; Path=/; HttpOnly; SameSite=Strict{secure_attr}; Max-Age={max_age}",
+                )
+                if is_https:
+                    self.send_header("Strict-Transport-Security", "max-age=31536000")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers(); self.wfile.write(body)
 
@@ -1159,12 +1363,12 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
             def _json(self, payload):
                 self._body(json.dumps(payload, separators=(",", ":"), default=str).encode(), "application/json")
 
-            def _file(self, path, content_type):
+            def _file(self, path, content_type, extra_headers=None):
                 try:
                     body = path.read_bytes()
                 except OSError:
                     self.send_error(404); return
-                self._body(body, content_type)
+                self._body(body, content_type, extra_headers=extra_headers)
 
             def _body(self, body, content_type, extra_headers=None):
                 immutable = IMMUTABLE_ASSET.match(urlparse(self.path).path) is not None
@@ -1201,5 +1405,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
 
         self.start_background()
         self.alarm_mailer.site_name = self.device_name or "HCH5 Control"
+        self.push.site_name = self.device_name or "Dantherm Control"
         self.alarm_mailer.start()
+        self.remote_access.autostart()
         LOG.info("Controller WebUI listening on %s:%s", self.host, self.port)

@@ -23,6 +23,8 @@ import time
 from http.cookies import SimpleCookie
 from pathlib import Path
 
+import webui_twofactor as twofa
+
 SHORT_SESSION_SECONDS = 12 * 60 * 60
 REMEMBER_SESSION_SECONDS = 30 * 24 * 60 * 60
 RESET_TOKEN_SECONDS = 30 * 60
@@ -45,6 +47,8 @@ class AuthManager:
         self.sessions = {}
         self.failures = {}
         self.reset_tokens = {}
+        self.twofa_challenges = {}
+        self.twofa_pending = {}
         # Set by the web server: decides whether a Kontrolrum session may be
         # used by this request (see kontrolrum_sso.KontrolrumSso.session_problem).
         self.session_guard = None
@@ -239,6 +243,8 @@ class AuthManager:
             "expired": bool(expires) and float(expires) <= now,
             "created_at": user.get("created_at"),
             "last_login": user.get("last_login"),
+            "two_factor_enabled": bool((user.get("two_factor") or {}).get("enabled")),
+            "two_factor_mode": str((user.get("two_factor") or {}).get("mode") or "external"),
         }
 
     # ------------------------------------------------------------- accounts
@@ -622,6 +628,163 @@ class AuthManager:
         if not session.get("remember"):
             session["expires"] = time.time() + SHORT_SESSION_SECONDS
         return session
+
+    # ------------------------------------------------------------ two-factor
+    def two_factor_status(self, username):
+        data = self.load()
+        user = self._find(data, username)
+        if not user:
+            return {"enabled": False, "mode": "external", "recovery_remaining": 0}
+        tf = user.get("two_factor") or {}
+        return {
+            "enabled": bool(tf.get("enabled") and tf.get("secret")),
+            "mode": str(tf.get("mode") or "external"),
+            "recovery_remaining": len(tf.get("recovery_hashes") or []),
+        }
+
+    def requires_two_factor(self, username, *, external: bool) -> bool:
+        data = self.load()
+        user = self._find(data, username)
+        if not user:
+            return False
+        tf = user.get("two_factor") or {}
+        if not (tf.get("enabled") and tf.get("secret")):
+            return False
+        mode = str(tf.get("mode") or "external")
+        return True if mode == "always" else bool(external)
+
+    def create_two_factor_challenge(self, username, *, remember: bool = False) -> str:
+        user = self._find(self.load(), username)
+        real_name = user["username"] if user else username
+        token = secrets.token_urlsafe(32)
+        now = time.time()
+        with self.lock:
+            self.twofa_challenges = {
+                k: v for k, v in self.twofa_challenges.items() if v["expires"] > now
+            }
+            self.twofa_challenges[token] = {
+                "username": real_name,
+                "remember": bool(remember),
+                "expires": now + 300.0,
+            }
+        return token
+
+    def verify_two_factor_challenge(self, token: str, code: str) -> tuple[str, bool, bool] | None:
+        now = time.time()
+        with self.lock:
+            chal = self.twofa_challenges.get(token)
+            if not chal or chal["expires"] < now:
+                self.twofa_challenges.pop(token, None)
+                return None
+            username = chal["username"]
+            remember = bool(chal["remember"])
+            data = self.load()
+            user = self._find(data, username)
+            if not self._active(user):
+                self.twofa_challenges.pop(token, None)
+                return None
+            tf = user.get("two_factor") or {}
+            secret = str(tf.get("secret") or "")
+            if not (tf.get("enabled") and secret):
+                self.twofa_challenges.pop(token, None)
+                return None
+            step = twofa.verify_totp(secret, code, last_step=tf.get("last_step"))
+            if step is not None:
+                tf["last_step"] = step
+                user["two_factor"] = tf
+                self._write(data)
+                self.twofa_challenges.pop(token, None)
+                return username, remember, False
+            rec_hashes = list(tf.get("recovery_hashes") or [])
+            idx = twofa.verify_recovery_code(code, rec_hashes)
+            if idx is not None:
+                rec_hashes.pop(idx)
+                tf["recovery_hashes"] = rec_hashes
+                user["two_factor"] = tf
+                self._write(data)
+                self.twofa_challenges.pop(token, None)
+                return username, remember, True
+            return None
+
+    def begin_two_factor_setup(self, username: str) -> dict:
+        data = self.load()
+        user = self._find(data, username)
+        if not self._active(user):
+            raise KeyError("Brugeren findes ikke")
+        secret = twofa.generate_secret()
+        now = time.time()
+        with self.lock:
+            self.twofa_pending[user["username"].lower()] = {
+                "secret": secret,
+                "expires": now + 600.0,
+            }
+        return {
+            "secret": secret,
+            "otpauth_uri": twofa.otpauth_uri(secret, user["username"]),
+        }
+
+    def enable_two_factor(self, username: str, code: str, mode: str = "external") -> list[str]:
+        if mode not in ("external", "always"):
+            raise ValueError("Ugyldig 2FA-indstilling")
+        with self.lock:
+            data = self.load()
+            user = self._find(data, username)
+            if not self._active(user):
+                raise KeyError("Brugeren findes ikke")
+            pend = self.twofa_pending.get(user["username"].lower())
+            if not pend or pend["expires"] < time.time():
+                raise ValueError("Opsætningen er udløbet – start 2FA-opsætning igen")
+            step = twofa.verify_totp(pend["secret"], code)
+            if step is None:
+                raise ValueError("Koden passer ikke – tjek uret på din telefon og prøv igen")
+            recovery = twofa.generate_recovery_codes()
+            user["two_factor"] = {
+                "enabled": True,
+                "secret": pend["secret"],
+                "mode": mode,
+                "last_step": step,
+                "recovery_hashes": [twofa.hash_recovery_code(c) for c in recovery],
+                "enabled_at": int(time.time()),
+            }
+            self._write(data)
+            self.twofa_pending.pop(user["username"].lower(), None)
+            return recovery
+
+    def set_two_factor_mode(self, username: str, mode: str) -> dict:
+        if mode not in ("external", "always"):
+            raise ValueError("Ugyldig 2FA-indstilling")
+        with self.lock:
+            data = self.load()
+            user = self._find(data, username)
+            if not self._active(user):
+                raise KeyError("Brugeren findes ikke")
+            tf = user.get("two_factor") or {}
+            if not tf.get("enabled"):
+                raise ValueError("To-faktor-login er ikke slået til")
+            tf["mode"] = mode
+            user["two_factor"] = tf
+            self._write(data)
+            return self.two_factor_status(user["username"])
+
+    def disable_two_factor(self, username: str, current_password: str) -> None:
+        if not self.verify(username, current_password):
+            raise PermissionError("Forkert nuværende adgangskode")
+        with self.lock:
+            data = self.load()
+            user = self._find(data, username)
+            if not user:
+                raise KeyError("Brugeren findes ikke")
+            user.pop("two_factor", None)
+            self._write(data)
+
+    def reset_two_factor(self, username: str) -> None:
+        with self.lock:
+            data = self.load()
+            user = self._find(data, username)
+            if not user:
+                raise KeyError("Brugeren findes ikke")
+            user.pop("two_factor", None)
+            self._write(data)
 
     def logout(self, header):
         try:
