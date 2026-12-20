@@ -1,28 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Bell, Send, Trash2 } from "lucide-react";
 import { fetchJson, postJson } from "../api";
-
-interface PushDevice {
-  id: string;
-  label: string;
-  host: string;
-  created_at?: number | null;
-  last_ok?: number | null;
-}
-
-interface PushPreferences {
-  enabled: boolean;
-  min_severity: "info" | "warning" | "critical";
-  resolved: boolean;
-}
-
-interface PushStatus {
-  available: boolean;
-  public_key: string;
-  devices: PushDevice[];
-  total_devices: number;
-  preferences: PushPreferences;
-}
+import type { PushPreferences, PushStatus } from "../channels";
+import { CardHeader, StatusChip } from "./FeatureCard";
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
@@ -33,7 +13,16 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return output;
 }
 
-export function PushNotificationsCard({ csrf, canConfigure }: { csrf?: string | null; canConfigure: boolean }) {
+export function PushNotificationsCard({
+  csrf,
+  canConfigure,
+  onStatus,
+}: {
+  csrf?: string | null;
+  canConfigure: boolean;
+  /** Kaldes med den seneste status (til oversigten på Beskeder). */
+  onStatus?: (status: PushStatus) => void;
+}) {
   const [st, setSt] = useState<PushStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -55,6 +44,10 @@ export function PushNotificationsCard({ csrf, canConfigure }: { csrf?: string | 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (st) onStatus?.(st);
+  }, [st, onStatus]);
 
   const subscribeThisDevice = async () => {
     setBusy(true);
@@ -145,25 +138,18 @@ export function PushNotificationsCard({ csrf, canConfigure }: { csrf?: string | 
   };
 
   return (
-    <article className="panel-card">
-      <div className="panel-head">
-        <div>
-          <h3>
-            <Bell size={16} /> Push-notifikationer til telefonen
-          </h3>
-          <p className="muted small">
-            Modtag alarmer (frostlås, eftervarme, blæserfejl, følere m.m.) direkte på iPhone/Android uden Home Assistant eller e-mail.
-          </p>
-        </div>
-        <span className={st && st.devices.length > 0 ? "status-badge is-ok" : "status-badge"}>
-          {st ? `${st.devices.length} enhed(er)` : "—"}
-        </span>
-      </div>
+    <article className="s-card">
+      <CardHeader
+        icon={<Bell size={18} />}
+        title="Push-notifikationer til telefonen"
+        description="Modtag alarmer (frostlås, eftervarme, blæserfejl, følere m.m.) direkte på iPhone/Android uden Home Assistant eller e-mail."
+        side={<StatusChip tone={st && st.devices.length > 0 ? "ok" : "off"}>{st ? `${st.devices.length} enhed(er)` : "—"}</StatusChip>}
+      />
 
       {!isSecure && (
         <div className="panel-alert is-warn">
-          Du bruger HTTP lige nu. Slå <strong>Indbygget Tailscale HTTPS</strong> til under{" "}
-          <em>System &amp; Adgang → Home Assistant &amp; Adgang</em> og åbn HTTPS-adressen – så kan du aktivere push (på iPhone: Del → Føj til hjemmeskærm).
+          Du bruger HTTP lige nu. Slå <strong>Sikker HTTPS via Tailscale</strong> til under{" "}
+          <em>Adgang › Fjernadgang</em> og åbn HTTPS-adressen – så kan du aktivere push (på iPhone: Del → Føj til hjemmeskærm).
         </div>
       )}
 

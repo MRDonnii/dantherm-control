@@ -4,7 +4,7 @@ import type { Dict } from "./types";
 
 /** sessionStorage key: "Jeg skriver tallene ind senere" hides the guide for this browser session. */
 export const SNOOZE_KEY = "dc.fanCommissioning.later";
-/** Window event that opens the guide (the row in Indstillinger sends it). */
+/** Window event that opens the guide (the row in Opsætning › Luftbalance & indregulering sends it). */
 export const OPEN_EVENT = "dc:open-fan-commissioning";
 
 // Gear on the bus for step 3: the knobs are printed 46..91 and the HCP 4 sends the value + 1.

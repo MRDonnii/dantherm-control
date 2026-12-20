@@ -1,30 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-  Activity,
-  AlertTriangle,
-  Cpu,
-  Download,
-  Filter,
-  HeartPulse,
-  KeyRound,
-  Play,
-  RefreshCw,
-  RotateCcw,
-  Thermometer,
-  Wrench,
-} from "lucide-react";
-import { fetchJson, postJson } from "../api";
-import { fmt, fmtInt, fmtTemp, num, str, type AuthState, type Dict } from "../types";
+import { AlertTriangle, Cpu, Filter, HeartPulse, RefreshCw, Thermometer } from "lucide-react";
+import { fetchJson } from "../api";
+import { fmt, fmtInt, fmtTemp, num, str, type Dict } from "../types";
 import { hardwareProfile } from "../hardware";
-import { AccessHaPanel } from "../components/AccessHaPanel";
+import type { NavTab } from "../nav";
+import { CardHeader } from "../components/FeatureCard";
+import { SubTabBar } from "../components/SubTabBar";
+import { SystemToolsCard } from "../components/SystemToolsCard";
 import { UpdatesPanel } from "../components/UpdatesPanel";
-
-type SystemTab = "health" | "updates" | "access" | "pi";
-
-function normalizeSystemTab(tab?: string): SystemTab {
-  if (tab === "updates" || tab === "access" || tab === "pi") return tab;
-  return "health";
-}
 
 interface WeeklyHealthReport {
   generated_at?: number;
@@ -79,13 +62,6 @@ const HA_LINK_LABELS: Record<string, { label: string; color: string; bg: string 
   waiting: { label: "Afventer", color: "var(--text-secondary)", bg: "var(--bg-elevated)" },
   never: { label: "Ikke forbundet", color: "var(--text-secondary)", bg: "var(--bg-elevated)" },
 };
-
-const TABS: { id: SystemTab; label: string; icon: typeof HeartPulse }[] = [
-  { id: "health", label: "Sundhed & Ugerapport", icon: HeartPulse },
-  { id: "updates", label: "Opdateringer", icon: RefreshCw },
-  { id: "access", label: "Home Assistant & API", icon: KeyRound },
-  { id: "pi", label: "Pi, Services & Genstart", icon: Cpu },
-];
 
 function formatAgeSeconds(seconds: number | null): string {
   if (seconds === null) return "";
@@ -156,41 +132,27 @@ function StatusBadge({
   );
 }
 
+/** System: sundhed, opdateringer og værktøjer. */
 export function SystemView({
   unit,
   controller,
-  auth,
   csrf,
+  tabs,
   tab,
   onSelectTab,
 }: {
   unit: Dict;
   controller: Dict;
-  auth: AuthState;
   csrf?: string | null;
+  tabs: readonly NavTab[];
   tab?: string;
-  onSelectTab?: (nextTab: string) => void;
+  onSelectTab: (tab: string) => void;
 }) {
-  const [activeTab, setActiveTab] = useState<SystemTab>(() => normalizeSystemTab(tab));
-
-  useEffect(() => {
-    setActiveTab(normalizeSystemTab(tab));
-  }, [tab]);
-
-  const selectTab = (next: SystemTab) => {
-    setActiveTab(next);
-    onSelectTab?.(next);
-  };
+  const activeTab = tab;
 
   const [weekly, setWeekly] = useState<WeeklyHealthReport | null>(null);
   const [weeklyLoading, setWeeklyLoading] = useState(true);
   const [weeklyError, setWeeklyError] = useState("");
-
-  const [testRunning, setTestRunning] = useState(false);
-  const [testLines, setTestLines] = useState<{ label: string; ok: boolean; detail: string }[]>([]);
-
-  const [restarting, setRestarting] = useState(false);
-  const [actionNotice, setActionNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const loadWeekly = useCallback(async () => {
     setWeeklyLoading(true);
@@ -210,81 +172,6 @@ export function SystemView({
       void loadWeekly();
     }
   }, [activeTab, loadWeekly]);
-
-  const runSelfTest = async () => {
-    setTestRunning(true);
-    const [stateRes, ctrlRes, authRes] = await Promise.allSettled([
-      fetchJson<Dict>("/state.json", 5000),
-      fetchJson<Dict>("/api/controller/state", 5000),
-      fetchJson<Dict>("/api/auth/status", 5000),
-    ]);
-
-    const ctrlHealth = ctrlRes.status === "fulfilled" ? (ctrlRes.value.controller_health as Dict | undefined) : undefined;
-    const rs485Ok = ctrlRes.status === "fulfilled" && ctrlRes.value.rs485_healthy === true;
-    const gwOk = stateRes.status === "fulfilled" && stateRes.value.service_gateway_activestate === "active";
-    const busOk = stateRes.status === "fulfilled" && stateRes.value.bus_traffic === true;
-
-    setTestLines([
-      {
-        label: "WebUI & /state.json",
-        ok: stateRes.status === "fulfilled",
-        detail: stateRes.status === "fulfilled" ? "PASS" : "FEJL",
-      },
-      {
-        label: "Controller runtime",
-        ok: ctrlRes.status === "fulfilled" && ctrlHealth?.state === "healthy",
-        detail:
-          ctrlRes.status !== "fulfilled"
-            ? "FEJL"
-            : ctrlHealth?.state === "healthy"
-              ? "PASS (healthy)"
-              : `TJEK (${str(ctrlHealth?.state, "ukendt")})`,
-      },
-      {
-        label: "Auth / session",
-        ok: authRes.status === "fulfilled",
-        detail: authRes.status === "fulfilled" ? "PASS" : "FEJL",
-      },
-      {
-        label: "RS485-bus",
-        ok: rs485Ok && busOk,
-        detail: rs485Ok ? (busOk ? "PASS (aktiv trafik)" : "TJEK (ingen trafik)") : "TJEK",
-      },
-      {
-        label: "Gateway systemd-service",
-        ok: gwOk,
-        detail: gwOk
-          ? "PASS (active)"
-          : `TJEK (${str(stateRes.status === "fulfilled" ? stateRes.value.service_gateway_activestate : unit.service_gateway_activestate, "ukendt")})`,
-      },
-    ]);
-    setTestRunning(false);
-  };
-
-  const handleRestartGateway = async () => {
-    if (!csrf) {
-      setActionNotice({ ok: false, text: "Manglende sikkerhedstoken (CSRF) — genindlæs siden." });
-      return;
-    }
-    const confirmed = window.confirm(
-      "Genstart gateway-service? Anlæggets lokale sikkerhedslogik bevares, men WebUI er kortvarigt utilgængeligt i nogle sekunder.",
-    );
-    if (!confirmed) return;
-
-    setRestarting(true);
-    setActionNotice(null);
-    try {
-      await postJson("/api/admin/action", { action: "restart_service", target: "gateway" }, csrf);
-      setActionNotice({ ok: true, text: "Genstart af gateway-service er sat i gang." });
-    } catch (err) {
-      setActionNotice({
-        ok: false,
-        text: err instanceof Error ? err.message : "Kunne ikke genstarte gateway-service.",
-      });
-    } finally {
-      setRestarting(false);
-    }
-  };
 
   // Filter & recovery metrics
   const filterLearning = controller.filter_reference_learning === true;
@@ -345,25 +232,7 @@ export function SystemView({
 
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-      <nav className="subtab-bar" role="tablist" aria-label="System og adgang">
-        {TABS.map(item => {
-          const Icon = item.icon;
-          const isActive = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              className={`subtab-btn${isActive ? " active" : ""}`}
-              onClick={() => selectTab(item.id)}
-            >
-              <Icon size={15} />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      <SubTabBar tabs={tabs} active={activeTab} onSelect={onSelectTab} label="System" />
 
       {activeTab === "health" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
@@ -643,52 +512,20 @@ export function SystemView({
               </div>
             )}
           </article>
-        </div>
-      )}
 
-      {activeTab === "updates" && <UpdatesPanel csrf={csrf} />}
-
-      {activeTab === "access" && (
-        <AccessHaPanel controller={controller} auth={auth} csrf={csrf} />
-      )}
-
-      {activeTab === "pi" && (
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))",
-            gap: 18,
-            alignItems: "start",
-          }}
-        >
           {/* Forbindelser, 1-Wire & Raspberry Pi */}
           <article className="s-card">
-            <div className="s-card-head">
-              <div style={{ display: "flex", alignItems: "flex-start", gap: 11 }}>
-                <div
-                  style={{
-                    width: 34,
-                    height: 34,
-                    borderRadius: 10,
-                    display: "grid",
-                    placeItems: "center",
-                    background: "var(--accent-purple-soft)",
-                    color: "var(--accent-purple)",
-                    flexShrink: 0,
-                  }}
-                  aria-hidden="true"
-                >
-                  <Cpu size={18} />
-                </div>
-                <div>
-                  <h2>Forbindelser, 1-Wire & Raspberry Pi</h2>
-                  <p>Busstatus, DS18B20-følere og Pi-hardware</p>
-                </div>
-              </div>
-              <span className="chip">
-                v<strong>{softwareVersion}</strong>
-              </span>
-            </div>
+            <CardHeader
+              icon={<Cpu size={18} />}
+              tone="purple"
+              title="Forbindelser, 1-Wire & Raspberry Pi"
+              description="Busstatus, DS18B20-følere og Pi-hardware"
+              side={
+                <span className="chip">
+                  v<strong>{softwareVersion}</strong>
+                </span>
+              }
+            />
 
             <div className="kv-list">
               <div className="kv-row">
@@ -796,7 +633,7 @@ export function SystemView({
                         </div>
                         {suggested && (
                           <div style={{ fontSize: "0.69rem", color: "var(--accent-amber)" }}>
-                            Ligner luften efter eftervarmefladen. Vælg den under Controller &amp; Hardware → Ventilstyring med Shelly.
+                            Ligner luften efter eftervarmefladen. Vælg den under Opsætning › Eftervarme &amp; ventil › Ventilstyring med Shelly.
                           </div>
                         )}
                       </div>
@@ -806,115 +643,12 @@ export function SystemView({
               )}
             </div>
           </article>
-
-          {/* Værktøjer, Genstart & Klassisk v2 */}
-          <article className="s-card">
-            <div className="s-card-head">
-              <div style={{ display: "flex", alignItems: "flex-start", gap: 11 }}>
-                <div
-                  style={{
-                    width: 34,
-                    height: 34,
-                    borderRadius: 10,
-                    display: "grid",
-                    placeItems: "center",
-                    background: "var(--accent-amber-soft)",
-                    color: "var(--accent-amber)",
-                    flexShrink: 0,
-                  }}
-                  aria-hidden="true"
-                >
-                  <Wrench size={18} />
-                </div>
-                <div>
-                  <h2>Værktøjer & Klassisk v2</h2>
-                  <p>Sikker selvkontrol, fejlsøgningsrapport og servicehandlinger</p>
-                </div>
-              </div>
-            </div>
-
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={testRunning}
-                onClick={() => void runSelfTest()}
-              >
-                <Play size={14} /> {testRunning ? "Tester…" : "Kør sikker systemtest"}
-              </button>
-
-              <a className="btn-secondary" href="/api/diagnostics/report">
-                <Download size={14} /> Hent diagnosefil
-              </a>
-
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={restarting || !csrf}
-                onClick={() => void handleRestartGateway()}
-                style={{
-                  borderColor: "var(--accent-red)",
-                  color: "var(--accent-red)",
-                }}
-              >
-                <RotateCcw size={14} /> {restarting ? "Genstarter…" : "Genstart gateway-service"}
-              </button>
-            </div>
-
-            {actionNotice && (
-              <div
-                role="status"
-                style={{
-                  marginTop: 12,
-                  padding: "9px 12px",
-                  borderRadius: 10,
-                  fontSize: "0.82rem",
-                  fontWeight: 580,
-                  background: actionNotice.ok ? "var(--accent-teal-soft)" : "var(--accent-red-soft)",
-                  color: actionNotice.ok ? "var(--accent-teal)" : "var(--accent-red)",
-                }}
-              >
-                {actionNotice.text}
-              </div>
-            )}
-
-            {testLines.length > 0 && (
-              <div
-                style={{
-                  marginTop: 14,
-                  padding: "10px 14px",
-                  borderRadius: 12,
-                  background: "var(--bg-inset)",
-                  border: "1px solid var(--border-subtle)",
-                }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    fontSize: "0.76rem",
-                    color: "var(--text-muted)",
-                    marginBottom: 6,
-                  }}
-                >
-                  <Activity size={13} /> Resultat af skrivebeskyttet systemtest
-                </div>
-                <div className="kv-list">
-                  {testLines.map(line => (
-                    <div key={line.label} className="kv-row" style={{ padding: "5px 0", fontSize: "0.81rem" }}>
-                      <span>{line.label}</span>
-                      <strong style={{ color: line.ok ? "var(--accent-teal)" : "var(--accent-amber)" }}>
-                        {line.detail}
-                      </strong>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </article>
         </div>
       )}
+
+      {activeTab === "updates" && <UpdatesPanel csrf={csrf} />}
+
+      {activeTab === "tools" && <SystemToolsCard unit={unit} controller={controller} csrf={csrf} />}
     </section>
   );
 }

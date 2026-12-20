@@ -562,7 +562,7 @@ export function FanCommissioningGuide({
   );
 }
 
-/** The row on Indstillinger → Indregulering: status, and the button that opens the guide again. */
+/** The row on Opsætning › Luftbalance & indregulering: status, and the button that opens the guide again. */
 export function FanCommissioningRow({ controller, allowed, onOpen }: { controller: Dict; allowed: boolean; onOpen: () => void }) {
   const info = commissioningInfo(controller);
   if (!info.known) return null;

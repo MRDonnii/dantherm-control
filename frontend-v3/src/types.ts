@@ -1,6 +1,6 @@
 export type Dict = Record<string, unknown>;
 
-export type ViewId = "overview" | "history" | "schedule" | "settings" | "technique" | "system";
+export type { ViewId } from "./nav";
 export type ThemeChoice = "dark" | "light" | "system";
 export type DiagramStyle = "hch5" | "classic";
 export type InspectorZone = "exchanger" | "afterheat" | "fans" | "filter" | "water" | "indoor" | null;

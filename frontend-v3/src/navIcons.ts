@@ -1,0 +1,53 @@
+import {
+  BellRing,
+  CalendarClock,
+  Cpu,
+  Flame,
+  Gauge,
+  Globe,
+  HeartPulse,
+  History,
+  KeyRound,
+  LayoutDashboard,
+  Mail,
+  MessageSquare,
+  Plug,
+  RefreshCw,
+  ShieldCheck,
+  SlidersHorizontal,
+  Smartphone,
+  Sofa,
+  Users,
+  Wrench,
+  Activity,
+  Hammer,
+} from "lucide-react";
+import type { NavIconName } from "./nav";
+
+export type NavIconComponent = typeof LayoutDashboard;
+
+/** Ikonerne til menuen og fanerne (navnene står i nav.ts). */
+export const NAV_ICONS: Record<NavIconName, NavIconComponent> = {
+  overview: LayoutDashboard,
+  history: History,
+  schedule: CalendarClock,
+  comfort: Sofa,
+  messages: MessageSquare,
+  access: ShieldCheck,
+  setup: Wrench,
+  system: Cpu,
+  alarms: BellRing,
+  push: Smartphone,
+  mail: Mail,
+  remote: Globe,
+  login: KeyRound,
+  users: Users,
+  keys: Plug,
+  equipment: SlidersHorizontal,
+  afterheat: Flame,
+  balance: Gauge,
+  rooms: Activity,
+  health: HeartPulse,
+  updates: RefreshCw,
+  tools: Hammer,
+};

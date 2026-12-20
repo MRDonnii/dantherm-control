@@ -1,31 +1,43 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
-  CalendarClock,
-  Cpu,
-  History,
+  Ellipsis,
   LayoutDashboard,
   Layers,
   LogOut,
   Monitor,
   Moon,
   RefreshCw,
-  SlidersHorizontal,
   Snowflake,
   Sun,
   Wind,
-  Wrench,
+  X,
 } from "lucide-react";
 import { applyTheme, fetchLive, postJson, readDiagramStyle, readThemeChoice, saveDiagramStyle } from "./api";
-import { fmtInt, fmtTemp, num, str, valveInfo, type AlarmItem, type AuthState, type DiagramStyle, type Dict, type ThemeChoice, type ViewId } from "./types";
+import { fmtInt, fmtTemp, num, str, valveInfo, type AlarmItem, type AuthState, type DiagramStyle, type Dict, type ThemeChoice } from "./types";
 import { afterheatDriverMode, hardwareProfile, studioSubtitle } from "./hardware";
+import {
+  NAV_GROUP_LABELS,
+  resolveRoute,
+  routeRoleGated,
+  routeToHash,
+  viewTabs,
+  viewVisible,
+  visibleViews,
+  type NavContext,
+  type NavView,
+  type ViewId,
+} from "./nav";
+import { NAV_ICONS } from "./navIcons";
 import { installMotionPause } from "./motion";
 import { OverviewView } from "./views/OverviewView";
 import { HistoryView } from "./views/HistoryView";
 import { ScheduleView } from "./views/ScheduleView";
-import { SettingsView } from "./views/SettingsView";
-import { TechniqueView } from "./views/TechniqueView";
+import { ComfortView } from "./views/ComfortView";
+import { MessagesView } from "./views/MessagesView";
+import { AccessView } from "./views/AccessView";
+import { SetupView } from "./views/SetupView";
 import { SystemView } from "./views/SystemView";
 import { PullToRefresh } from "./components/PullToRefresh";
 import { FanCommissioningGuide } from "./components/FanCommissioningGuide";
@@ -39,22 +51,40 @@ function sessionStore(): Storage | null {
   }
 }
 
-function viewFromHash(): ViewId {
-  const h = window.location.hash.replace(/^#\/?/, "").split("?")[0];
-  if (h === "history" || h === "schedule" || h === "settings" || h === "technique" || h === "system") return h;
-  return "overview";
-}
-
-function tabFromHash(): string | undefined {
-  const query = window.location.hash.split("?")[1] ?? "";
-  return new URLSearchParams(query).get("tab") || undefined;
+/** Et menupunkt i venstre side eller i mobilmenuens "Mere". */
+function NavButton({
+  item,
+  active,
+  badge,
+  onSelect,
+  className,
+}: {
+  item: NavView;
+  active: boolean;
+  badge?: number;
+  onSelect: (id: ViewId) => void;
+  className: string;
+}) {
+  const Icon = NAV_ICONS[item.icon];
+  return (
+    <button
+      type="button"
+      className={`${className}${active ? " active" : ""}`}
+      aria-current={active ? "page" : undefined}
+      onClick={() => onSelect(item.id)}
+    >
+      <Icon size={18} />
+      <span>{item.label}</span>
+      {badge ? <span className="rail-badge">{badge}</span> : null}
+    </button>
+  );
 }
 
 export function App() {
-  const [view, setView] = useState<ViewId>(viewFromHash);
+  const [hash, setHash] = useState(() => window.location.hash);
   // Animationer står stille, mens fanen er skjult (1.14.0-beta.33).
   useEffect(() => installMotionPause(), []);
-  const [tab, setTab] = useState<string | undefined>(tabFromHash);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeChoice>(readThemeChoice);
   const [diagramStyle, setDiagramStyle] = useState<DiagramStyle>(readDiagramStyle);
   const [unit, setUnit] = useState<Dict>({});
@@ -79,20 +109,27 @@ export function App() {
     saveDiagramStyle(diagramStyle);
   }, [diagramStyle]);
 
+  // "Mere" på mobilen lukkes med Escape.
   useEffect(() => {
-    const onHash = () => {
-      setView(viewFromHash());
-      setTab(tabFromHash());
+    if (!moreOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreOpen(false);
     };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [moreOpen]);
+
+  useEffect(() => {
+    const onHash = () => setHash(window.location.hash);
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
   const navigate = useCallback((next: ViewId, nextTab?: string) => {
-    const query = nextTab ? `?tab=${encodeURIComponent(nextTab)}` : "";
-    window.location.hash = next === "overview" && !query ? "" : `#/${next}${query}`;
-    setView(next);
-    setTab(nextTab);
+    const nextHash = routeToHash({ view: next, tab: nextTab });
+    window.location.hash = nextHash;
+    setHash(nextHash);
+    setMoreOpen(false);
     if (!nextTab) {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
@@ -182,14 +219,36 @@ export function App() {
     loaded ? "Overvåger luftkvalitet og temperaturer" : "Forbinder til ventilationsanlægget…",
   );
 
-  const navItems: { id: ViewId; label: string; icon: typeof LayoutDashboard; badge?: number }[] = [
-    { id: "overview", label: "Overblik", icon: LayoutDashboard },
-    { id: "history", label: "Historik", icon: History },
-    { id: "schedule", label: "Ugeplan", icon: CalendarClock },
-    { id: "settings", label: "Indstillinger", icon: SlidersHorizontal },
-    { id: "technique", label: "Teknik & Styring", icon: Wrench },
-    { id: "system", label: "System & Adgang", icon: Cpu, badge: alarms.length || undefined },
-  ];
+  // Menuen: hvilke sider og faner der findes for anlægget og rollen (nav.ts).
+  const navCtx: NavContext = useMemo(
+    () => ({ afterheat: hw.afterheat, role: auth.role, authEnabled: auth.enabled }),
+    [hw.afterheat, auth.role, auth.enabled],
+  );
+  const { route, replaceWith } = useMemo(() => resolveRoute(hash, navCtx), [hash, navCtx]);
+  const view = route.view;
+  const tab = route.tab;
+  const tabs = useMemo(() => viewTabs(view, navCtx), [view, navCtx]);
+  const selectTab = useCallback((nextTab: string) => navigate(view, nextTab), [navigate, view]);
+  const canOpen = useCallback((id: ViewId) => viewVisible(id, navCtx), [navCtx]);
+  // Indtil rollen kendes (første svar fra /api/live), vises sider og faner med
+  // rollekrav ikke, så en almindelig bruger aldrig ser dem blinke.
+  const awaitingRole = !loaded && routeRoleGated(route);
+  const shownView: ViewId | null = awaitingRole ? null : view;
+
+  // Gamle bogmærker (#/settings, #/technique …), ukendte faner og sider, rollen
+  // ikke må se: skift adressen uden at lægge et ekstra trin i historikken.
+  useEffect(() => {
+    if (replaceWith === null) return;
+    const url = replaceWith || `${window.location.pathname}${window.location.search}`;
+    window.history.replaceState(window.history.state, "", url);
+    setHash(replaceWith);
+  }, [replaceWith]);
+
+  const navViews = visibleViews(navCtx);
+  const dailyViews = navViews.filter(v => v.group === "daily");
+  const adminViews = navViews.filter(v => v.group === "admin");
+  const badgeFor = (id: ViewId) => (id === "messages" && alarms.length > 0 ? alarms.length : undefined);
+  const moreActive = adminViews.some(v => v.id === view);
 
   return (
     <div className="studio-shell">
@@ -206,21 +265,17 @@ export function App() {
         </div>
 
         <nav className="rail-nav">
-          {navItems.map(item => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`rail-btn${view === item.id ? " active" : ""}`}
-                onClick={() => navigate(item.id)}
-              >
-                <Icon size={18} />
-                <span>{item.label}</span>
-                {item.badge && <span className="rail-badge">{item.badge}</span>}
-              </button>
-            );
-          })}
+          {dailyViews.map(item => (
+            <NavButton key={item.id} item={item} active={view === item.id} badge={badgeFor(item.id)} onSelect={navigate} className="rail-btn" />
+          ))}
+          {adminViews.length > 0 && (
+            <div className="rail-group" role="group" aria-label={NAV_GROUP_LABELS.admin}>
+              <span className="rail-group-label">{NAV_GROUP_LABELS.admin}</span>
+              {adminViews.map(item => (
+                <NavButton key={item.id} item={item} active={view === item.id} onSelect={navigate} className="rail-btn" />
+              ))}
+            </div>
+          )}
         </nav>
 
         <div className="rail-footer">
@@ -332,7 +387,7 @@ export function App() {
               </span>
             )}
             {alarms.length > 0 && (
-              <button type="button" className="chip amber" style={{ cursor: "pointer" }} onClick={() => navigate("system")}>
+              <button type="button" className="chip amber" style={{ cursor: "pointer" }} onClick={() => navigate("messages", "alarms")}>
                 <AlertTriangle size={14} /> {alarms.length} {alarms.length === 1 ? "advarsel" : "advarsler"}
               </button>
             )}
@@ -349,7 +404,13 @@ export function App() {
           </div>
         </header>
 
-        {view === "overview" && (
+        {awaitingRole && (
+          <section className="s-card role-pending" aria-busy="true" aria-live="polite">
+            <RefreshCw size={16} className="spin" aria-hidden="true" />
+            <span>Henter siden…</span>
+          </section>
+        )}
+        {shownView === "overview" && (
           <OverviewView
             unit={unit}
             controller={controller}
@@ -358,39 +419,47 @@ export function App() {
             onChangeDiagramStyle={setDiagramStyle}
             onUpdated={handleUpdated}
             onNavigate={navigate}
+            canOpen={canOpen}
           />
         )}
-        {view === "history" && <HistoryView controller={controller} />}
-        {view === "schedule" && <ScheduleView controller={controller} csrf={auth.csrf} onUpdated={handleUpdated} />}
-        {view === "settings" && (
-          <SettingsView
+        {shownView === "history" && <HistoryView controller={controller} />}
+        {shownView === "schedule" && <ScheduleView controller={controller} csrf={auth.csrf} onUpdated={handleUpdated} />}
+        {shownView === "comfort" && <ComfortView controller={controller} csrf={auth.csrf} onUpdated={handleUpdated} />}
+        {shownView === "messages" && (
+          <MessagesView
+            auth={auth}
+            csrf={auth.csrf}
+            tabs={tabs}
+            tab={tab}
+            onSelectTab={selectTab}
+            onNavigate={navigate}
+            canOpenRemote={viewTabs("access", navCtx).some(t => t.id === "remote")}
+          />
+        )}
+        {shownView === "access" && (
+          <AccessView
+            controller={controller}
+            auth={auth}
+            csrf={auth.csrf}
+            tabs={tabs}
+            tab={tab}
+            onSelectTab={selectTab}
+            onNavigate={navigate}
+          />
+        )}
+        {shownView === "setup" && (
+          <SetupView
             controller={controller}
             auth={auth}
             csrf={auth.csrf}
             onUpdated={handleUpdated}
+            tabs={tabs}
             tab={tab}
-            onSelectTab={(nextTab: string) => navigate("settings", nextTab)}
+            onSelectTab={selectTab}
           />
         )}
-        {view === "technique" && (
-          <TechniqueView
-            unit={unit}
-            controller={controller}
-            csrf={auth.csrf}
-            onUpdated={handleUpdated}
-            tab={tab}
-            onSelectTab={(nextTab: string) => navigate("technique", nextTab)}
-          />
-        )}
-        {view === "system" && (
-          <SystemView
-            unit={unit}
-            controller={controller}
-            auth={auth}
-            csrf={auth.csrf}
-            tab={tab}
-            onSelectTab={(nextTab: string) => navigate("system", nextTab)}
-          />
+        {shownView === "system" && (
+          <SystemView unit={unit} controller={controller} csrf={auth.csrf} tabs={tabs} tab={tab} onSelectTab={selectTab} />
         )}
       </main>
 
@@ -408,16 +477,69 @@ export function App() {
       )}
 
       <nav className="mobile-dock" aria-label="Mobilmenu">
-        {navItems.map(item => {
-          const Icon = item.icon;
-          return (
-            <button key={item.id} type="button" className={view === item.id ? "active" : ""} onClick={() => navigate(item.id)}>
-              <Icon size={19} />
-              <span>{item.label.split(" ")[0]}</span>
-            </button>
-          );
-        })}
+        {dailyViews
+          .filter(item => item.dock)
+          .map(item => {
+            const Icon = NAV_ICONS[item.icon];
+            const badge = badgeFor(item.id);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={view === item.id ? "active" : ""}
+                aria-current={view === item.id ? "page" : undefined}
+                onClick={() => navigate(item.id)}
+              >
+                <span className="dock-icon">
+                  <Icon size={19} />
+                  {badge ? <span className="dock-badge">{badge}</span> : null}
+                </span>
+                <span>{item.short}</span>
+              </button>
+            );
+          })}
+        {adminViews.length > 0 && (
+          <button
+            type="button"
+            className={moreActive || moreOpen ? "active" : ""}
+            aria-expanded={moreOpen}
+            aria-haspopup="menu"
+            onClick={() => setMoreOpen(open => !open)}
+          >
+            <span className="dock-icon">
+              <Ellipsis size={19} />
+            </span>
+            <span>Mere</span>
+          </button>
+        )}
       </nav>
+
+      {moreOpen && (
+        <div className="more-sheet-backdrop" onClick={() => setMoreOpen(false)}>
+          <div
+            className="more-sheet"
+            role="menu"
+            aria-label={NAV_GROUP_LABELS.admin}
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="more-sheet-head">
+              <strong>{NAV_GROUP_LABELS.admin}</strong>
+              <button type="button" className="btn-ghost" aria-label="Luk" onClick={() => setMoreOpen(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            {adminViews.map(item => (
+              <NavButton key={item.id} item={item} active={view === item.id} onSelect={navigate} className="rail-btn" />
+            ))}
+            {auth.enabled && auth.username && (
+              <button type="button" className="rail-btn" onClick={() => void handleLogout()}>
+                <LogOut size={18} />
+                <span>Log ud ({auth.username})</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,7 +1,8 @@
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { Check, RotateCcw, Save } from "lucide-react";
 import { postJson } from "../api";
 import { num, type Dict } from "../types";
+import { CardHeader, type IconTone } from "./FeatureCard";
 
 function valuesEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -16,55 +17,87 @@ export function SectionCard({
   subtitle,
   icon,
   badge,
+  tone,
+  id,
   children,
 }: {
   title: string;
   subtitle?: string;
   icon: ReactNode;
   badge?: ReactNode;
+  tone?: IconTone;
+  id?: string;
   children: ReactNode;
 }) {
   return (
-    <article className="s-card">
-      <div className="s-card-head">
-        <div style={{ display: "flex", alignItems: "flex-start", gap: 11 }}>
-          <div
-            style={{
-              width: 34,
-              height: 34,
-              borderRadius: 10,
-              display: "grid",
-              placeItems: "center",
-              background: "var(--accent-blue-soft)",
-              color: "var(--accent-blue)",
-              flexShrink: 0,
-              marginTop: 1,
-            }}
-            aria-hidden="true"
-          >
-            {icon}
-          </div>
-          <div>
-            <h2>{title}</h2>
-            {subtitle && <p>{subtitle}</p>}
-          </div>
-        </div>
-        {badge}
-      </div>
+    <article className="s-card" id={id}>
+      <CardHeader icon={icon} title={title} description={subtitle} tone={tone} side={badge} />
       {children}
     </article>
   );
 }
 
+/**
+ * Talfelter i controllerens indstillinger. Et felt her skal have et gyldigt tal,
+ * før der kan gemmes; felter, der ikke er rørt, betyder intet. Derfor kan alle
+ * formularer bruge samme liste.
+ */
+export const CONTROLLER_NUMERIC_KEYS: ReadonlySet<string> = new Set<string>([
+  // Komfort
+  "afterheat_setpoint",
+  "co2_setpoint",
+  "rh_setpoint",
+  "air_quality_max_level",
+  "local_normal_level",
+  "local_min_level",
+  "local_max_level",
+  "dry_tier1_rh",
+  "dry_tier1_level",
+  "dry_tier2_rh",
+  "dry_tier2_level",
+  "dry_co2_release_ppm",
+  "dry_release_step_ppm",
+  "bathroom_rh_setpoint",
+  "bathroom_max_level",
+  "cooling_room_setpoint",
+  "cooling_outdoor_min",
+  "cooling_level",
+  "fireplace_auto_on_temp",
+  "fireplace_afterrun_minutes",
+  // Opsætning
+  "afterheat_pi_band",
+  "afterheat_pi_min_dwell_ticks",
+  "afterheat_soft_floor_k",
+  "afterheat_shelly_watchdog_s",
+  "afterheat_shelly_renew_s",
+  "afterheat_valve_min_percent",
+  "afterheat_valve_max_percent",
+  "afterheat_shelly_relay_min_w",
+  "afterheat_valve_pulse_low_percent",
+  "afterheat_valve_pulse_high_percent",
+  "afterheat_valve_pulse_period_s",
+  "afterheat_valve_motor_s_per_percent",
+  "afterheat_valve_crack_percent",
+  "afterheat_hard_floor_k",
+  "frost_lock_outdoor_c",
+  "frost_lock_coil_c",
+  "frost_lock_min_setpoint_c",
+  "fan_step_count",
+  "balance_extract_excess_percent",
+  "balance_duct_ratio",
+  "airflow_max_m3h",
+  "t2_offset_k",
+]);
+
 export function useControllerConfigForm({
   controller,
   csrf,
-  numericKeys,
+  numericKeys = CONTROLLER_NUMERIC_KEYS,
   onUpdated,
 }: {
   controller: Dict;
   csrf?: string | null;
-  numericKeys: ReadonlySet<string>;
+  numericKeys?: ReadonlySet<string>;
   onUpdated: (next?: Dict) => void;
 }) {
   const [edits, setEdits] = useState<Record<string, unknown>>({});
@@ -199,6 +232,116 @@ export function useControllerConfigForm({
     handleCancel,
     handleSave,
   };
+}
+
+/** Det, useControllerConfigForm giver tilbage: kortene får det som `form`. */
+export type ControllerForm = ReturnType<typeof useControllerConfigForm>;
+
+/** Antal blæsertrin (4 eller 6) i kladden. */
+export function formStepCount(form: ControllerForm): 4 | 6 {
+  return form.numVal("fan_step_count", 4) === 6 ? 6 : 4;
+}
+
+/**
+ * En side med kort, der deler én kladde: "Gemt"-besked øverst, kortene (to
+ * kolonner på brede skærme) og én gem-bjælke, der kun sender de ændrede felter.
+ */
+export function ControllerFormPage({
+  form,
+  lead,
+  footer,
+  children,
+}: {
+  form: ControllerForm;
+  /** Første kort i kolonnerne (fx et kort, der gemmer straks). */
+  lead?: ReactNode;
+  /** Under kortene, før gem-bjælken. */
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      <ControllerSaveStatus visible={form.saveOk && !form.hasUnsaved} />
+      <div className="panel-flow">
+        {lead}
+        {children}
+      </div>
+      {footer}
+      <ControllerSaveBar
+        hasUnsaved={form.hasUnsaved}
+        changedCount={form.changedCount}
+        invalidCount={form.invalidKeys.length}
+        saving={form.saving}
+        saveError={form.saveError}
+        onCancel={form.handleCancel}
+        onSave={() => void form.handleSave()}
+      />
+    </div>
+  );
+}
+
+/** En linje med forklaring og et flueben (felt i kladden). */
+export function SwitchRow({
+  title,
+  help,
+  checked,
+  onChange,
+  style,
+}: {
+  title: string;
+  help: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  style?: CSSProperties;
+}) {
+  return (
+    <label className="switch-row" style={style}>
+      <div>
+        <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>{title}</div>
+        <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>{help}</div>
+      </div>
+      <input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} />
+    </label>
+  );
+}
+
+/** Et talfelt bundet til et felt i kladden. */
+export function NumberField({
+  form,
+  id,
+  field,
+  label,
+  fallback,
+  min,
+  max,
+  step,
+  help,
+}: {
+  form: ControllerForm;
+  id: string;
+  field: string;
+  label: string;
+  fallback: number;
+  min: number;
+  max: number;
+  step: number;
+  help?: string;
+}) {
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={form.numInputVal(field, fallback)}
+        onChange={e => form.setNumberField(field, e.target.value)}
+      />
+      {help && <small>{help}</small>}
+    </div>
+  );
 }
 
 export function ControllerSaveStatus({ visible }: { visible: boolean }) {

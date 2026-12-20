@@ -6,10 +6,8 @@ import {
   afterheatDriverMode,
   afterheatKpiTitle,
   hardwareProfile,
-  normalizeTechniqueTab,
   plantSubtitle,
   studioSubtitle,
-  techniqueTabs,
 } from "../src/hardware.ts";
 
 const full = { hw_afterheat: "yes", hw_hac1: "yes", hw_water_sensors: "yes", hw_afterheat_valve: "shelly" };
@@ -99,18 +97,6 @@ test("tekster og installatørvalg læses", () => {
   assert.equal(hw.hac1EverSeen, true);
   assert.equal(hardwareProfile({ afterheat_installed: "måske" }).afterheatInstalled, "auto");
   assert.deepEqual(AFTERHEAT_INSTALLED_CHOICES.map(c => c.id), ["auto", "yes", "no"]);
-});
-
-test("Teknik-faner: eftervarme-fanen falder bort uden eftervarme", () => {
-  const hwNone = hardwareProfile(none);
-  assert.deepEqual(techniqueTabs(hwNone), ["hardware", "diagnostics"]);
-  assert.equal(normalizeTechniqueTab("afterheat", hwNone), "hardware");
-  assert.equal(normalizeTechniqueTab(undefined, hwNone), "hardware");
-  assert.equal(normalizeTechniqueTab("diagnostics", hwNone), "diagnostics");
-  const hwFull = hardwareProfile(full);
-  assert.equal(normalizeTechniqueTab(undefined, hwFull), "afterheat");
-  assert.equal(normalizeTechniqueTab("afterheat", hwFull), "afterheat");
-  assert.equal(normalizeTechniqueTab("noget", hwFull), "afterheat");
 });
 
 test("aktiv eftervarmestyring skifter teksterne mellem 0–10 V Shelly og HAC 1", () => {

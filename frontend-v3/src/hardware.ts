@@ -114,16 +114,3 @@ export function plantSubtitle(hw: HardwareProfile, driver?: AfterheatDriverMode)
 export function afterheatKpiTitle(hw: HardwareProfile): string {
   return hw.afterheat ? "Eftervarme & Filter" : "Filter";
 }
-
-export type TechniqueTab = "afterheat" | "hardware" | "diagnostics";
-
-/** Fanerne under Teknik & Styring, der giver mening for anlægget. */
-export function techniqueTabs(hw: HardwareProfile): TechniqueTab[] {
-  return hw.afterheat ? ["afterheat", "hardware", "diagnostics"] : ["hardware", "diagnostics"];
-}
-
-/** Fanen der vises: den ønskede, hvis den findes, ellers den første der findes. */
-export function normalizeTechniqueTab(tab: string | undefined, hw: HardwareProfile): TechniqueTab {
-  const tabs = techniqueTabs(hw);
-  return tabs.find(t => t === tab) ?? tabs[0];
-}

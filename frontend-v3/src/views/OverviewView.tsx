@@ -41,6 +41,8 @@ interface OverviewViewProps {
   onChangeDiagramStyle: (style: DiagramStyle) => void;
   onUpdated: (next?: Dict) => void;
   onNavigate: (view: ViewId, tab?: string) => void;
+  /** Må brugeren åbne siden? (Genveje til sider, rollen ikke ser, skjules.) */
+  canOpen?: (view: ViewId) => boolean;
 }
 
 function ComfortRing({ loadPercent }: { loadPercent: number }) {
@@ -241,6 +243,7 @@ export function OverviewView({
   onChangeDiagramStyle,
   onUpdated,
   onNavigate,
+  canOpen = () => true,
 }: OverviewViewProps) {
   const [zone, setZone] = useState<InspectorZone>(null);
   const [chartKey, setChartKey] = useState<SensorChartKey>(null);
@@ -497,7 +500,7 @@ export function OverviewView({
           controller={controller}
           csrf={csrf}
           onUpdated={onUpdated}
-          onOpenAfterheat={hw.afterheat ? () => onNavigate("technique", "afterheat") : undefined}
+          onOpenAfterheat={hw.afterheat && canOpen("setup") ? () => onNavigate("setup", "afterheat") : undefined}
         />
       </div>
 
@@ -547,6 +550,7 @@ export function OverviewView({
         controller={controller}
         onClose={() => setZone(null)}
         onNavigate={onNavigate}
+        canOpen={canOpen}
       />
 
       <SensorChartModal

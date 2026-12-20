@@ -9,7 +9,7 @@ const TONE: Record<string, string> = {
 
 interface ModelProgressLineProps {
   controller: Dict;
-  /** Tryk åbner detaljerne (Teknik & Styring → Eftervarme). */
+  /** Tryk åbner detaljerne (Opsætning › Eftervarme & ventil). */
   onOpen?: () => void;
   /** Hele linjen uden afkortning (detaljevisningen). */
   full?: boolean;

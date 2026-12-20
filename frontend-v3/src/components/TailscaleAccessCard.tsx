@@ -1,38 +1,30 @@
 import { useCallback, useEffect, useState } from "react";
 import { ExternalLink, Lock, LogOut, RefreshCw, Shield } from "lucide-react";
 import { fetchJson, postJson } from "../api";
+import type { RemoteAccessStatus } from "../channels";
+import { CardHeader, StatusChip, type ChipTone } from "./FeatureCard";
 
-interface RemoteAccessStatus {
-  enabled: boolean;
-  available: boolean;
-  hostname: string;
-  state: string;
-  logged_in: boolean;
-  login_url: string;
-  dns_name: string;
-  tailnet: string;
-  url: string;
-  https_ok: boolean | null;
-  https_hint: string;
-  https_url: string;
-  served: boolean;
-  message: string;
-  request_via_tailscale?: boolean;
-  request_tailscale_user?: string;
-}
-
-const STATE_BADGES: Record<string, { label: string; cls: string }> = {
-  off: { label: "Fra", cls: "status-badge" },
-  installing: { label: "Henter…", cls: "status-badge is-warn" },
-  starting: { label: "Starter…", cls: "status-badge is-warn" },
-  needs_login: { label: "Afventer login", cls: "status-badge is-warn" },
-  needs_approval: { label: "Afventer godkendelse", cls: "status-badge is-warn" },
-  running: { label: "Klar (HTTPS)", cls: "status-badge is-ok" },
-  missing: { label: "Ikke tilgængelig", cls: "status-badge" },
-  error: { label: "Fejl", cls: "status-badge is-bad" },
+const STATE_BADGES: Record<string, { label: string; tone: ChipTone }> = {
+  off: { label: "Fra", tone: "off" },
+  installing: { label: "Henter…", tone: "warn" },
+  starting: { label: "Starter…", tone: "warn" },
+  needs_login: { label: "Afventer login", tone: "warn" },
+  needs_approval: { label: "Afventer godkendelse", tone: "warn" },
+  running: { label: "Klar (HTTPS)", tone: "ok" },
+  missing: { label: "Ikke tilgængelig", tone: "off" },
+  error: { label: "Fejl", tone: "bad" },
 };
 
-export function TailscaleAccessCard({ csrf, isAdmin }: { csrf?: string | null; isAdmin: boolean }) {
+export function TailscaleAccessCard({
+  csrf,
+  isAdmin,
+  onStatus,
+}: {
+  csrf?: string | null;
+  isAdmin: boolean;
+  /** Kaldes med den seneste status (til tjeklisten "Fjernadgang trin for trin"). */
+  onStatus?: (status: RemoteAccessStatus) => void;
+}) {
   const [st, setSt] = useState<RemoteAccessStatus | null>(null);
   const [hostname, setHostname] = useState("dantherm");
   const [busy, setBusy] = useState(false);
@@ -52,6 +44,10 @@ export function TailscaleAccessCard({ csrf, isAdmin }: { csrf?: string | null; i
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (st) onStatus?.(st);
+  }, [st, onStatus]);
 
   const shouldPoll =
     !!st?.enabled &&
@@ -81,22 +77,17 @@ export function TailscaleAccessCard({ csrf, isAdmin }: { csrf?: string | null; i
 
   const badge =
     st?.state === "running" && st.https_ok === false
-      ? { label: "Mangler HTTPS", cls: "status-badge is-warn" }
-      : STATE_BADGES[st?.state ?? "off"] ?? { label: st?.state ?? "Fra", cls: "status-badge" };
+      ? { label: "Mangler HTTPS", tone: "warn" as ChipTone }
+      : STATE_BADGES[st?.state ?? "off"] ?? { label: st?.state ?? "Fra", tone: "off" as ChipTone };
 
   return (
-    <article className="panel-card">
-      <div className="panel-head">
-        <div>
-          <h3>
-            <Lock size={16} /> Indbygget Tailscale HTTPS
-          </h3>
-          <p className="muted small">
-            Sikker HTTPS-fjernadgang uden port-åbning – låser både to-faktor udefra og push-notifikationer til telefonen op.
-          </p>
-        </div>
-        <span className={badge.cls}>{badge.label}</span>
-      </div>
+    <article className="s-card" id="tailscale-card">
+      <CardHeader
+        icon={<Lock size={18} />}
+        title="Sikker HTTPS via Tailscale"
+        description="Sikker adgang hjemmefra uden at åbne porte i routeren. Det åbner også for to-trins-login udefra og push til telefonen."
+        side={<StatusChip tone={badge.tone}>{badge.label}</StatusChip>}
+      />
 
       {st?.request_via_tailscale && (
         <div className="panel-alert is-ok" role="status">

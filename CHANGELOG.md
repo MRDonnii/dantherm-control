@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.14.0-beta.44 — 2026-12-21
+- **Ny menuopbygning i Studio v3:** Hovedmenuen er delt i *Hverdag* (Overblik, Historik, Ugeplan & ferie, Komfort, Beskeder) og *Administration* (Adgang, Opsætning, System). Almindelige brugere ser kun hverdagsdelen; rettighederne på Pi'en er uændrede.
+- **Adgang › Fjernadgang:** Tailscale HTTPS har fået sin egen fane med en tjekliste trin for trin (HTTPS → to-trins-login udefra → push på telefonen) og genveje til hvert punkt. Login & to-trin, Brugere samt Nøgler & Home Assistant har hver sin fane.
+- **Beskeder samlet ét sted:** Alarmer & hændelseslog, Push til telefon og E-mail ligger nu under Beskeder med en fælles kanaloversigt. Advarselsknappen i toppen og tallet i menuen fører direkte til Alarmer.
+- **Komfort på én side:** Luft & trin, Eftervarme, Tør luft om vinteren, Badeværelsestørring, Frikøling og Automatisk pejsefunktion med én gem-knap. Montør-indstillinger (udstyr, eftervarme & ventil, frostlås, luftbalance & indregulering, rum & følere) er flyttet til Opsætning.
+- **Funktionskort med tænd/sluk i toppen:** Natsænkning, Ugeplan, Ferie, Eftervarme, Tør luft, Frikøling, Pejs, Frostlås, Automatisk luftbalance og E-mail foldes sammen, når de er slået fra; "Vis indstillinger" åbner dem uden at tænde funktionen.
+- **Ryddet op:** Systemtest og diagnosefil findes nu kun ét sted (System › Værktøjer). Gamle links (fx `#/settings?tab=account`, `#/technique?tab=hardware`) sendes automatisk videre til den nye placering. Mobilmenuen har fået en "Mere"-knap med Log ud.
+- Ingen ændringer i styringen, API'et eller gemte indstillinger.
+
 ## 1.14.0-beta.43 — 2026-12-19
 - **Indbygget Tailscale HTTPS (valgfrit, admin-styret):** Selvstændig userspace-Tailscale-node (`tailscaled --tun=userspace-networking --port=0` + `tailscale serve --bg --https=443`) for `amd64`, `arm64` og `arm`/`armv7l` (Raspberry Pi 3B), SHA-256-verificeret. Styres under *System & Adgang → Home Assistant & Adgang* med engangs-loginlink og automatisk `https://<navn>.<tailnet>.ts.net`-certifikat.
 - **To-faktor-login (TOTP 2FA, RFC 6238):** Opsætning med Base32-nøgle + `otpauth://`-link, 8 engangs-gendannelseskoder og valg mellem *Kun udefra (Tailscale/proxy)* eller *Altid ved login* under *Indstillinger → Konto, Brugere & E-mail*, samt 2FA-trin direkte på login-siden og admin-nulstilling.

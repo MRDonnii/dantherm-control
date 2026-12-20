@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, KeyRound, ShieldCheck } from "lucide-react";
 import { fetchJson, postJson } from "../api";
-
-interface TwoFactorStatus {
-  enabled: boolean;
-  mode: "external" | "always";
-  recovery_remaining: number;
-}
+import type { TwoFactorStatus } from "../channels";
+import { CardHeader, StatusChip } from "./FeatureCard";
 
 interface SetupData {
   secret: string;
@@ -123,20 +119,13 @@ export function TwoFactorCard({ csrf }: { csrf?: string | null }) {
   };
 
   return (
-    <article className="panel-card">
-      <div className="panel-head">
-        <div>
-          <h3>
-            <ShieldCheck size={16} /> To-faktor-login (TOTP 2FA)
-          </h3>
-          <p className="muted small">
-            Beskyt kontoen med 6-cifret engangskode (Apple Adgangskoder, Google Authenticator m.fl.) ved login via Tailscale HTTPS eller overalt.
-          </p>
-        </div>
-        <span className={st?.enabled ? "status-badge is-ok" : "status-badge"}>
-          {st?.enabled ? "Aktiv" : "Fra"}
-        </span>
-      </div>
+    <article className="s-card">
+      <CardHeader
+        icon={<ShieldCheck size={18} />}
+        title="To-trins-login"
+        description="Beskyt kontoen med en 6-cifret engangskode fra en app (Apple Adgangskoder, Google Authenticator m.fl.), når du logger ind hjemmefra eller altid."
+        side={<StatusChip tone={st?.enabled ? "ok" : "off"}>{st?.enabled ? "Aktiv" : "Fra"}</StatusChip>}
+      />
 
       {error && (
         <div className="panel-alert is-error" role="alert">

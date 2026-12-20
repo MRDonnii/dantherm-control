@@ -8,12 +8,11 @@ import {
   Plus,
   Radio,
   RefreshCw,
-  ShieldCheck,
   Trash2,
 } from "lucide-react";
 import { fetchJson, postJson } from "../api";
 import { fmtInt, num, str, type AuthState, type Dict } from "../types";
-import { TailscaleAccessCard } from "./TailscaleAccessCard";
+import { CardHeader, StatusChip } from "./FeatureCard";
 
 type ApiScope = "read" | "control" | "admin";
 
@@ -635,35 +634,13 @@ export function AccessHaPanel({
 
       {/* 3. Kontrolrum-SSO */}
       <article className="s-card">
-        <div className="s-card-head" style={{ flexWrap: "wrap" }}>
-          <div style={{ display: "flex", alignItems: "flex-start", gap: 11 }}>
-            <div
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: 10,
-                display: "grid",
-                placeItems: "center",
-                background: "var(--accent-purple-soft)",
-                color: "var(--accent-purple)",
-                flexShrink: 0,
-              }}
-              aria-hidden="true"
-            >
-              <LogIn size={18} />
-            </div>
-            <div>
-              <h2>Kontrolrum-SSO</h2>
-              <p>Parret Single Sign-On for brugere fra Kontrolrum-serveren</p>
-            </div>
-          </div>
-
-          {sso && (
-            <span className={`badge-pill ${sso.enabled ? "ok" : "info"}`}>
-              <ShieldCheck size={13} /> {sso.enabled ? "Slået til" : "Slået fra"}
-            </span>
-          )}
-        </div>
+        <CardHeader
+          icon={<LogIn size={18} />}
+          tone="purple"
+          title="Kontrolrum-SSO"
+          description="Fælles login for brugere fra Kontrolrum-serveren"
+          side={sso ? <StatusChip tone={sso.enabled ? "ok" : "off"}>{sso.enabled ? "Slået til" : "Slået fra"}</StatusChip> : undefined}
+        />
 
         {ssoError && (
           <div className="badge-pill err" role="alert" style={{ marginBottom: 12 }}>
@@ -839,7 +816,6 @@ export function AccessHaPanel({
           </div>
         ) : null}
       </article>
-      <TailscaleAccessCard csrf={csrf} isAdmin={isAdmin} />
     </div>
   );
 }

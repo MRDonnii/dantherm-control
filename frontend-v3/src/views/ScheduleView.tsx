@@ -14,6 +14,7 @@ import {
 import { postJson } from "../api";
 import { fmt, formatRemaining, num, str, type Dict } from "../types";
 import { hardwareProfile } from "../hardware";
+import { FeatureCard, StatusChip } from "../components/FeatureCard";
 
 type PeriodMode = "set" | "min";
 
@@ -474,18 +475,18 @@ export function ScheduleView({
         </article>
       </div>
 
-      {/* 1. Night Setback Card */}
-      <section className="s-card">
-        <div className="s-card-head" style={{ flexWrap: "wrap" }}>
-          <div>
-            <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <Moon size={18} style={{ color: "var(--accent-purple)" }} />
-              Natsænkning (Nattero)
-            </h2>
-            <p>Sænk ventilationen om natten for lavest muligt lydniveau, mens luftkvaliteten stadig overvåges</p>
-          </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      {/* 1. Natsænkning */}
+      <FeatureCard
+        icon={<Moon size={18} />}
+        tone="purple"
+        title="Natsænkning (Nattero)"
+        description="Sænk ventilationen om natten for lavest muligt lydniveau, mens luftkvaliteten stadig overvåges"
+        enabled={night.night_enabled}
+        onToggle={next => setNight(n => ({ ...n, night_enabled: next }))}
+        status={night.night_enabled && nightActive ? <StatusChip tone="info">Aktiv nu</StatusChip> : undefined}
+        offHint={serverNight.night_enabled ? "Tryk på Gem natsænkning for at slå den fra." : "Ventilationen sænkes ikke om natten."}
+        actions={
+          <>
             {nightDirty && (
               <button
                 type="button"
@@ -517,24 +518,10 @@ export function ScheduleView({
               <Save size={15} />
               {busySection === "night" ? "Gemmer…" : "Gem natsænkning"}
             </button>
-          </div>
-        </div>
-
+          </>
+        }
+      >
         <div className="form-grid" style={{ alignItems: "end" }}>
-          <label className="switch-row">
-            <div>
-              <strong style={{ display: "block", fontSize: "0.86rem" }}>Aktivér natsænkning</strong>
-              <span style={{ fontSize: "0.74rem", color: "var(--text-muted)" }}>
-                Gælder automatisk i tidsrummet nedenfor
-              </span>
-            </div>
-            <input
-              type="checkbox"
-              checked={night.night_enabled}
-              onChange={e => setNight(n => ({ ...n, night_enabled: e.target.checked }))}
-            />
-          </label>
-
           <div className="field">
             <label htmlFor="night-start">Starttidspunkt</label>
             <input
@@ -598,34 +585,27 @@ export function ScheduleView({
             <small>Begrænser støj om natten, hvis luftkvaliteten kræver ekstra luft</small>
           </div>
         </div>
-      </section>
+      </FeatureCard>
 
-      {/* 2. Weekly Schedule Card */}
-      <section className="s-card">
-        <div className="s-card-head" style={{ flexWrap: "wrap" }}>
-          <div>
-            <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <CalendarClock size={18} style={{ color: "var(--accent-blue)" }} />
-              Ugeplan
-            </h2>
-            <p>
-              Visuel 7-dages oversigt. Klik på en blok for at redigere, eller klik på{" "}
-              <strong>+ Tilføj</strong> ud for en dag.
-            </p>
-          </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <label className="switch-row" style={{ padding: "7px 12px", gap: 10 }}>
-              <span style={{ fontSize: "0.83rem", fontWeight: 600 }}>
-                {scheduleEnabled ? "Ugeplan aktiv" : "Ugeplan slået fra"}
-              </span>
-              <input
-                type="checkbox"
-                checked={scheduleEnabled}
-                onChange={e => setScheduleEnabled(e.target.checked)}
-              />
-            </label>
-
+      {/* 2. Ugeplan */}
+      <FeatureCard
+        icon={<CalendarClock size={18} />}
+        title="Ugeplan"
+        description={
+          <>
+            Visuel 7-dages oversigt. Klik på en blok for at redigere, eller klik på <strong>+ Tilføj</strong> ud for en dag.
+          </>
+        }
+        enabled={scheduleEnabled}
+        onToggle={setScheduleEnabled}
+        status={scheduleEnabled && scheduleActive ? <StatusChip tone="info">Aktiv nu</StatusChip> : undefined}
+        offHint={
+          serverScheduleEnabled
+            ? "Tryk på Gem ugeplan for at slå den fra. Perioderne gemmes."
+            : "Anlægget følger ikke ugeplanen. Perioderne er gemt og kommer igen, når den slås til."
+        }
+        actions={
+          <>
             {scheduleDirty && (
               <button
                 type="button"
@@ -656,9 +636,9 @@ export function ScheduleView({
               <Save size={15} />
               {busySection === "schedule" ? "Gemmer…" : "Gem ugeplan"}
             </button>
-          </div>
-        </div>
-
+          </>
+        }
+      >
         {/* Preset Templates */}
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
           <span style={{ fontSize: "0.78rem", color: "var(--text-muted)", fontWeight: 560 }}>Skabeloner:</span>
@@ -993,24 +973,30 @@ export function ScheduleView({
             </div>
           </div>
         )}
-      </section>
+      </FeatureCard>
 
-      {/* 3. Vacation Mode Card */}
-      <section className="s-card">
-        <div className="s-card-head" style={{ flexWrap: "wrap" }}>
-          <div>
-            <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <Palmtree size={18} style={{ color: "var(--accent-teal)" }} />
-              Ferietilstand
-            </h2>
-            <p>
-              {hw.afterheat
-                ? "Kører anlægget stabilt på et lavere trin og kan automatisk sænke eftervarmens måltemperatur, når huset står tomt"
-                : "Kører anlægget stabilt på et lavere trin, når huset står tomt"}
-            </p>
-          </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      {/* 3. Ferietilstand */}
+      <FeatureCard
+        icon={<Palmtree size={18} />}
+        tone="teal"
+        title="Ferietilstand"
+        description={
+          hw.afterheat
+            ? "Kører anlægget stabilt på et lavere trin og kan automatisk sænke eftervarmens måltemperatur, når huset står tomt"
+            : "Kører anlægget stabilt på et lavere trin, når huset står tomt"
+        }
+        enabled={vacation.vacation_enabled}
+        onToggle={next => setVacation(v => ({ ...v, vacation_enabled: next }))}
+        status={
+          vacation.vacation_enabled && vacationActive ? (
+            <StatusChip tone="ok">Aktiv nu</StatusChip>
+          ) : vacation.vacation_enabled && vacationPending ? (
+            <StatusChip tone="info">Planlagt</StatusChip>
+          ) : undefined
+        }
+        offHint={serverVacation.vacation_enabled ? "Tryk på Gem ferietilstand for at slå den fra." : "Anlægget kører normalt. Ferie går forud for ugeplan og natsænkning, når den er slået til."}
+        actions={
+          <>
             {vacationDirty && (
               <button
                 type="button"
@@ -1051,24 +1037,10 @@ export function ScheduleView({
               <Save size={15} />
               {busySection === "vacation" ? "Gemmer…" : "Gem ferietilstand"}
             </button>
-          </div>
-        </div>
-
+          </>
+        }
+      >
         <div className="form-grid" style={{ alignItems: "end" }}>
-          <label className="switch-row">
-            <div>
-              <strong style={{ display: "block", fontSize: "0.86rem" }}>Aktivér ferietilstand</strong>
-              <span style={{ fontSize: "0.74rem", color: "var(--text-muted)" }}>
-                Går forud for ugeplan og natsænkning
-              </span>
-            </div>
-            <input
-              type="checkbox"
-              checked={vacation.vacation_enabled}
-              onChange={e => setVacation(v => ({ ...v, vacation_enabled: e.target.checked }))}
-            />
-          </label>
-
           <div className="field">
             <label htmlFor="vac-level">Ventilationstrin under ferie</label>
             <select
@@ -1169,7 +1141,7 @@ export function ScheduleView({
             Ryd datoer
           </button>
         </div>
-      </section>
+      </FeatureCard>
     </div>
   );
 }

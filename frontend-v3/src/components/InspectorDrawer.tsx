@@ -22,20 +22,22 @@ import {
   str,
   type Dict,
   type InspectorZone,
-  type ViewId,
   valveInfo,
   unitFrostInfo,
   valveShortText,
 } from "../types";
 import { ValveDetails, ValveTakeoverNotice } from "./ValveStatus";
 import { hardwareProfile } from "../hardware";
+import type { NavRoute, ViewId } from "../nav";
 
 interface InspectorDrawerProps {
   zone: InspectorZone;
   unit: Dict;
   controller: Dict;
   onClose: () => void;
-  onNavigate: (view: ViewId) => void;
+  onNavigate: (view: ViewId, tab?: string) => void;
+  /** Må brugeren åbne siden? (Knapper til sider, rollen ikke ser, skjules.) */
+  canOpen?: (view: ViewId) => boolean;
 }
 
 type ZoneBadge = {
@@ -79,9 +81,9 @@ function zoneMeta(
   subtitle: string;
   explanation: string;
   badge: ZoneBadge;
-  primaryTarget: ViewId;
+  primaryTarget: NavRoute;
   primaryLabel: string;
-  secondaryTarget: ViewId;
+  secondaryTarget: NavRoute;
   secondaryLabel: string;
 } {
   if (zone === "filter") {
@@ -101,10 +103,10 @@ function zoneMeta(
       explanation:
         "Filtermætningen beregnes ud fra blæsernes strømforbrug og omdrejninger sammenlignet med rene filtre de første 72 timer efter et filterskift. Anlæggets egen timer tæller desuden driftstimer ned.",
       badge,
-      primaryTarget: "history",
+      primaryTarget: { view: "history" },
       primaryLabel: "Se filterhistorik",
-      secondaryTarget: "settings",
-      secondaryLabel: "Filterindstillinger",
+      secondaryTarget: { view: "system", tab: "health" },
+      secondaryLabel: "Filter og sundhed",
     };
   }
 
@@ -125,9 +127,9 @@ function zoneMeta(
       explanation:
         "Veksleren overfører varmen fra den brugte boligluft (T3) til den friske udeluft (T1), uden at luftstrømmene blandes. Når bypass-klappen åbner om sommeren, ledes udeluften uden om veksleren for frikøling.",
       badge,
-      primaryTarget: "history",
+      primaryTarget: { view: "history" },
       primaryLabel: "Se genvindingskurver",
-      secondaryTarget: "settings",
+      secondaryTarget: { view: "comfort" },
       secondaryLabel: "Bypass & frikøling",
     };
   }
@@ -150,9 +152,9 @@ function zoneMeta(
       explanation:
         "Begge EC-blæsere reguleres trinløst for at holde balanceret luftskifte gennem boligen. Ved pejsetilstand skabes let overtryk, mens Smart Auto tilpasser trinnet efter rummenes CO₂ og fugt.",
       badge,
-      primaryTarget: "history",
+      primaryTarget: { view: "history" },
       primaryLabel: "Se blæserhistorik",
-      secondaryTarget: "settings",
+      secondaryTarget: { view: "setup", tab: "balance" },
       secondaryLabel: "Trin & balancering",
     };
   }
@@ -192,9 +194,9 @@ function zoneMeta(
           : "HAC 1 hæver indblæsningstemperaturen fra T2 (før flade) til T2AH (efter flade), så luften føles behagelig i rummene om vinteren. " +
             "Ventilen åbner i 10 trin efter det valgte reguleringsprincip."),
       badge,
-      primaryTarget: "history",
+      primaryTarget: { view: "history" },
       primaryLabel: "Se temperaturkurver",
-      secondaryTarget: "settings",
+      secondaryTarget: { view: "setup", tab: "afterheat" },
       secondaryLabel: "Regulering & PI-parametre",
     };
   }
@@ -212,9 +214,9 @@ function zoneMeta(
       explanation:
         "1-Wire følere måler vandets fremløbs- og returtemperatur ved eftervarmefladen. Når udeluften eller frostføleren nærmer sig frysepunktet, aktiveres frostlås for at beskytte vandbatteriet mod frostsprængning.",
       badge,
-      primaryTarget: "history",
+      primaryTarget: { view: "history" },
       primaryLabel: "Se vandtemperaturer",
-      secondaryTarget: "settings",
+      secondaryTarget: { view: "setup", tab: "afterheat" },
       secondaryLabel: "Frostsikring & grænser",
     };
   }
@@ -235,9 +237,9 @@ function zoneMeta(
     explanation:
       "Smart Auto læser CO₂, luftfugtighed og temperatur fra rummene i Home Assistant og hæver automatisk ventilationen, når et rum nærmer sig sin grænseværdi – f.eks. ved bad eller mange personer i stuen.",
     badge,
-    primaryTarget: "settings",
-    primaryLabel: "Rum & CO₂-grænser",
-    secondaryTarget: "history",
+    primaryTarget: { view: "comfort" },
+    primaryLabel: "CO₂- og fugtgrænser",
+    secondaryTarget: { view: "history" },
     secondaryLabel: "Se indeklimahistorik",
   };
 }
@@ -248,6 +250,7 @@ export function InspectorDrawer({
   controller,
   onClose,
   onNavigate,
+  canOpen = () => true,
 }: InspectorDrawerProps) {
   useEffect(() => {
     if (!zone) return;
@@ -283,9 +286,9 @@ export function InspectorDrawer({
   const deltaWater =
     flowTemp !== null && returnTemp !== null ? flowTemp - returnTemp : null;
 
-  const jumpTo = (view: ViewId) => {
+  const jumpTo = (target: NavRoute) => {
     onClose();
-    onNavigate(view);
+    onNavigate(target.view, target.tab);
   };
 
   return (
@@ -741,31 +744,23 @@ export function InspectorDrawer({
             flexWrap: "wrap",
           }}
         >
-          <button
-            type="button"
-            className="btn-primary"
-            style={{ flex: 1 }}
-            onClick={() => jumpTo(meta.primaryTarget)}
-          >
-            {meta.primaryTarget === "history" ? (
-              <History size={15} />
-            ) : (
-              <SlidersHorizontal size={15} />
-            )}
-            <span>{meta.primaryLabel}</span>
-          </button>
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => jumpTo(meta.secondaryTarget)}
-          >
-            {meta.secondaryTarget === "history" ? (
-              <History size={15} />
-            ) : (
-              <SlidersHorizontal size={15} />
-            )}
-            <span>{meta.secondaryLabel}</span>
-          </button>
+          {[
+            { target: meta.primaryTarget, label: meta.primaryLabel, primary: true },
+            { target: meta.secondaryTarget, label: meta.secondaryLabel, primary: false },
+          ]
+            .filter(link => canOpen(link.target.view))
+            .map(link => (
+              <button
+                key={link.label}
+                type="button"
+                className={link.primary ? "btn-primary" : "btn-secondary"}
+                style={link.primary ? { flex: 1 } : undefined}
+                onClick={() => jumpTo(link.target)}
+              >
+                {link.target.view === "history" ? <History size={15} /> : <SlidersHorizontal size={15} />}
+                <span>{link.label}</span>
+              </button>
+            ))}
         </div>
       </div>
     </div>
