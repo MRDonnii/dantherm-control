@@ -29,6 +29,7 @@ from balance_calibration import BalanceCalibration, build_report, efficiencies
 from onewire_extras import OneWireExtras
 from house_pressure import HousePressureSensor
 from overpressure import OverpressureControl, OverpressureInputs
+from pressure_drift import LOOKBACK_SECONDS, PRESSURE_TREND_FIELDS, analyze_pressure_drift
 import extract_duct_sensor
 from extract_duct_sensor import ExtractAirChooser, T3OffsetLearner
 from afterheat_air_source import AIR_RANGE_C, ONEWIRE_STALE_S, AirChoice, AirSourceSelector, suggest_after_coil
@@ -93,6 +94,8 @@ class ControllerRuntime:
         # state of the history, which only the dashboard knows (set by the dashboard server).
         self.pi_health = PiHealth()
         self.history_status_provider = None
+        self.history_rows_provider = None
+        self._pressure_trend_cache: tuple[float, dict[str, object]] | None = None
         self._history_published_at: float | None = None
         self._pilot_fallbacks_logged = 0
         # Controller enable is no longer a user option. The Pi is always ready
@@ -1063,6 +1066,9 @@ class ControllerRuntime:
         if energy_update:
             self.energy_signals.update(energy_update)
             self.energy_signals_until = time.time() + valid_for
+            if "electricity_price_dkk_kwh" in energy_update:
+                with self.engine.lock:
+                    self.engine.external["electricity_price_dkk_kwh"] = energy_update["electricity_price_dkk_kwh"]
         # The district-heating unit's heating supply (measured and wanted) for the afterheat's water side
         # (1.14.0-beta.20, afterheat_water): fresh only DISTRICT_FRESH_S after it came, whatever valid_for_s says.
         for field, value in water_update.items():
@@ -1183,13 +1189,35 @@ class ControllerRuntime:
         self.overpressure_view = result
         return result
 
+    def _pressure_trend_snapshot(self, force: bool = False) -> dict[str, object]:
+        """Cached 14-day quiet-operation house-pressure drift check (refreshed every 5 min)."""
+        now = time.time()
+        cached = self._pressure_trend_cache
+        if not force and cached is not None and now - cached[0] < 300.0:
+            return dict(cached[1])
+        provider = self.history_rows_provider
+        baseline = self.config.data.get("pressure_baseline_pa")
+        if provider is None:
+            result = analyze_pressure_drift([], baseline_pa=baseline, now=now)
+        else:
+            try:
+                rows = provider(LOOKBACK_SECONDS, PRESSURE_TREND_FIELDS)
+                result = analyze_pressure_drift(rows, baseline_pa=baseline, now=now)
+            except Exception as error:  # noqa: BLE001
+                LOG.debug("Pressure trend calculation skipped: %s", error)
+                result = analyze_pressure_drift([], baseline_pa=baseline, now=now)
+        self._pressure_trend_cache = (now, result)
+        return dict(result)
+
     def _house_pressure_snapshot(self) -> dict[str, object]:
-        """The pressure meter's values and the controlled overpressure's status for the state."""
+        """The pressure meter's values, filter drift watch and the controlled overpressure's status."""
         view = {key: value for key, value in self.overpressure_view.items() if key != "overpressure_supply_wish"}
         if not view:
             view = {"overpressure_active": False, "overpressure_status": "off", "overpressure_text": "Slået fra.",
                     "overpressure_supply_percent": None, "overpressure_remaining_seconds": None}
-        return {**self.house_pressure.snapshot(), **view}
+        snap = self.house_pressure.snapshot()
+        trend = self._pressure_trend_snapshot() if snap.get("house_pressure_status") in ("ok", "lost") or snap.get("house_pressure_pa") is not None else {}
+        return {**snap, **view, **trend}
 
     def _fireplace_signal_active(self, now: float) -> bool:
         if self.fireplace_signal_until is None or now > self.fireplace_signal_until:
@@ -2734,6 +2762,8 @@ class ControllerRuntime:
         fresh_energy = self.energy_signals_until is not None and time.time() <= self.energy_signals_until
         for field in ("unit_energy_measured_today_kwh", "electricity_price_dkk_kwh", "heat_price_dkk_kwh"):
             result[field] = self.energy_signals.get(field) if fresh_energy else None
+        with self.engine.lock:
+            self.engine.external["electricity_price_dkk_kwh"] = result["electricity_price_dkk_kwh"]
         result.update(supply_air_metrics(
             # The own intake duct sensor (role "intake") stands in for T1 while it is healthy (1.14.0-beta.34).
             recovery_air["recovery_outdoor_temperature"], extract, before_heater, supply_air, supply_m3h,
@@ -2860,6 +2890,24 @@ class ControllerRuntime:
         patch = self._fan_commissioning_actions(patch)
         patch = self._t3_suggestion_actions(patch)
         patch = self._balance_calibration_actions(patch)
+        if "pressure_baseline_action" in patch:
+            action = str(patch.get("pressure_baseline_action") or "").strip().lower()
+            patch = {k: v for k, v in patch.items() if k != "pressure_baseline_action"}
+            if action == "set_now":
+                trend = self._pressure_trend_snapshot(force=True)
+                ref = trend.get("pressure_trend_current_pa")
+                if ref is None:
+                    ref = self.house_pressure.snapshot().get("house_pressure_pa")
+                if ref is None:
+                    raise ControllerError("Ingen gyldig trykmåling at gemme som udgangspunkt endnu.")
+                patch["pressure_baseline_pa"] = round(float(ref), 2)
+            elif action == "clear":
+                patch["pressure_baseline_pa"] = None
+            else:
+                raise ControllerError("pressure_baseline_action skal være set_now eller clear")
+            self._pressure_trend_cache = None
+        if "pressure_baseline_pa" in patch:
+            self._pressure_trend_cache = None
         if not patch:
             return self.snapshot()
         before = json.loads(json.dumps(self.config.data, default=str))

@@ -89,6 +89,14 @@ export const CONTROLLER_NUMERIC_KEYS: ReadonlySet<string> = new Set<string>([
   "t2_offset_k",
   "overpressure_target_pa",
   "overpressure_max_minutes",
+  "night_cool_forecast_c",
+  "night_cool_today_c",
+  "night_cool_season_c",
+  "night_cool_delta_k",
+  "night_cool_min_indoor_c",
+  "night_cool_level",
+  "peak_price_max_level",
+  "peak_price_threshold_dkk",
 ]);
 
 export function useControllerConfigForm({

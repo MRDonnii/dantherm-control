@@ -659,19 +659,55 @@ function FanStepsCard({ form, controller }: HardwareCardProps) {
 }
 
 /** 4c. Trykmåler og styret overtryk (vises kun, når Pi'en har en trykmåler på I2C). */
-function HousePressureCard({ form, controller }: HardwareCardProps) {
+function HousePressureCard({ form, controller, csrf, onUpdated }: HardwareCardProps) {
   const { boolVal, numInputVal, setField, setNumberField } = form;
+  const [baseBusy, setBaseBusy] = useState(false);
+  const [baseErr, setBaseErr] = useState("");
   const pressureStatus = str(controller.house_pressure_status);
   const pressureShown = pressureStatus === "ok" || pressureStatus === "lost"
     || num(controller.house_pressure_pa) !== null || controller.overpressure_enabled === true;
   if (!pressureShown) return null;
 
   const overpressureOn = boolVal("overpressure_enabled", false);
+  const trendStatus = str(controller.pressure_trend_status);
+  const trendDrift = num(controller.pressure_trend_drift_pa);
+  const trendBase = num(controller.pressure_trend_baseline_pa);
+  const trendCurr = num(controller.pressure_trend_current_pa);
+  const trendText = str(controller.pressure_trend_text);
+  const trendTone =
+    trendStatus === "supply_clogging" || trendStatus === "extract_clogging"
+      ? "warn"
+      : trendStatus === "ok"
+        ? "ok"
+        : "info";
+  const trendLabel =
+    trendStatus === "supply_clogging"
+      ? "Tjek indblæsningsfilter"
+      : trendStatus === "extract_clogging"
+        ? "Tjek udsugningsfilter"
+        : trendStatus === "watch"
+          ? "Hold øje"
+          : trendStatus === "ok"
+            ? "Stabil balance"
+            : "Indsamler data";
+
+  const sendBaseline = async (action: "set_now" | "clear") => {
+    setBaseBusy(true);
+    setBaseErr("");
+    try {
+      const res = await postJson<Dict>("/api/controller/config", { pressure_baseline_action: action }, csrf);
+      onUpdated(res);
+    } catch (err) {
+      setBaseErr(err instanceof Error ? err.message : "Kunne ikke opdatere udgangspunkt");
+    } finally {
+      setBaseBusy(false);
+    }
+  };
 
   return (
     <SectionCard
       title="Trykmåler & styret overtryk"
-      subtitle="Trykket inde i forhold til ude, og overtryk mens pejsefunktionen kører"
+      subtitle="Trykket inde i forhold til ude, filter-/balancevagt og overtryk under pejsefunktion"
       icon={<Gauge size={18} />}
       badge={<span className="chip tabular">{fmtSignedPa(controller.house_pressure_pa)}</span>}
     >
@@ -692,6 +728,44 @@ function HousePressureCard({ form, controller }: HardwareCardProps) {
               {pressureStatus === "ok" ? str(controller.house_pressure_sensor, "Fundet") : str(controller.house_pressure_note, "—")}
             </strong>
           </div>
+          <div className="kv-row">
+            <span>Filter- &amp; balancevagt</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <StatusChip tone={trendTone}>{trendLabel}</StatusChip>
+              {trendDrift !== null && <strong className="tabular">{fmtSignedPa(trendDrift)}</strong>}
+            </span>
+          </div>
+          {trendText && (
+            <div style={{ fontSize: "0.76rem", color: "var(--text-secondary)", padding: "2px 0 4px" }}>
+              {trendText}
+              {trendCurr !== null && trendBase !== null && (
+                <span> (7d snit {fmtSignedPa(trendCurr)} · udgangspunkt {fmtSignedPa(trendBase)})</span>
+              )}
+            </div>
+          )}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", paddingBottom: 4 }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={baseBusy}
+              onClick={() => void sendBaseline("set_now")}
+              style={{ fontSize: "0.78rem", padding: "6px 10px" }}
+            >
+              Gem nuværende tryk som udgangspunkt
+            </button>
+            {trendBase !== null && (
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={baseBusy}
+                onClick={() => void sendBaseline("clear")}
+                style={{ fontSize: "0.78rem", padding: "6px 10px" }}
+              >
+                Nulstil udgangspunkt
+              </button>
+            )}
+          </div>
+          {baseErr && <div style={{ fontSize: "0.78rem", color: "var(--accent-red)" }}>{baseErr}</div>}
           <div className="kv-row">
             <span>Styret overtryk</span>
             <strong style={{ maxWidth: "62%", textAlign: "right" }}>{str(controller.overpressure_text, "—")}</strong>

@@ -53,7 +53,7 @@ from afterheat_control import (HARD_FLOOR_DEFAULT_K as AFTERHEAT_HARD_FLOOR_DEFA
                                SOFT_FLOOR_RANGE_K as AFTERHEAT_SOFT_FLOOR_RANGE_K,
                                WARM_BIAS_K as AFTERHEAT_WARM_BIAS_DEFAULT_K,
                                WARM_BIAS_RANGE_K as AFTERHEAT_WARM_BIAS_RANGE_K)
-from night_cooling import NightCooling, OutdoorHistory
+from night_cooling import NightCooling, OutdoorHistory, in_window
 from room_cascade import SATURATION_MARGIN_K, RoomCascade
 from advanced_control import (
     BALANCE_EXCESS_DEFAULT,
@@ -477,6 +477,15 @@ class ControllerState:
         "night_cool_delta_k": 2.0,
         "night_cool_min_indoor_c": 20.5,
         "night_cool_level": 4,
+        # Saved house-pressure baseline (Pa) for filter/imbalance drift watch (pressure_drift.py).
+        "pressure_baseline_pa": None,
+        # Soft peak-price fan cap during expensive electricity hours / evening peak.
+        "peak_price_limit_enabled": False,
+        "peak_price_max_level": 3,
+        "peak_price_threshold_dkk": 2.5,
+        "peak_price_window_enabled": True,
+        "peak_price_start": "17:00",
+        "peak_price_end": "20:00",
         # Completed daily outdoor means [[date, mean, hours], ...] for the cooling season (set by the engine).
         "outdoor_daily_means": [],
         # Frost lock for a water afterheat coil (see FROST_LOCK_*): T1 or the
@@ -934,8 +943,14 @@ class ControllerState:
                  "cooling_afterheat_hold_enabled", "dry_dynamic_enabled",
                  "dry_co2_soft_enabled", "afterheat_shelly_ble", "afterheat_valve_pulse_enabled",
                  "balance_calibration_monthly", "balance_calibration_auto_apply",
-                 "overpressure_enabled", "house_pressure_invert")
-    TIME_KEYS = (("night_cool_start", "Natkøling start", "23:00"), ("night_cool_end", "Natkøling slut", "07:00"))
+                 "overpressure_enabled", "house_pressure_invert",
+                 "peak_price_limit_enabled", "peak_price_window_enabled")
+    TIME_KEYS = (
+        ("night_cool_start", "Natkøling start", "23:00"),
+        ("night_cool_end", "Natkøling slut", "07:00"),
+        ("peak_price_start", "Elpris-dæmpning start", "17:00"),
+        ("peak_price_end", "Elpris-dæmpning slut", "20:00"),
+    )
 
     def _sanitize_advanced(self) -> None:
         for key in self.BOOL_KEYS:
@@ -945,6 +960,9 @@ class ControllerState:
         value = self.data.get("afterheat_room_value")
         self.data["afterheat_room_value"] = (
             round(float(value), 2) if _is_number(value) and 10 <= float(value) <= 35 else None)
+        pbase = self.data.get("pressure_baseline_pa")
+        self.data["pressure_baseline_pa"] = (
+            round(float(pbase), 2) if _is_number(pbase) and not isinstance(pbase, bool) and -50.0 <= float(pbase) <= 50.0 else None)
         self.data["outdoor_daily_means"] = OutdoorHistory.clean(self.data.get("outdoor_daily_means"))
         for key, label, default in self.TIME_KEYS:
             try:
@@ -1091,6 +1109,7 @@ class ControllerState:
         ("afterheat_shelly_relay_min_w", 0.0, 20.0),
         ("afterheat_valve_motor_s_per_percent", 0.0, 10.0), ("afterheat_valve_crack_percent", 0.0, 40.0),
         ("overpressure_target_pa", *OVERPRESSURE_TARGET_RANGE),
+        ("peak_price_threshold_dkk", 0.5, 15.0),
     )
     ADVANCED_INTS = (
         ("house_bathrooms", 0, 10), ("house_utility_rooms", 0, 10),
@@ -1098,6 +1117,7 @@ class ControllerState:
         ("afterheat_room_min", 10, 35), ("afterheat_room_max", 10, 35),
         ("afterheat_room_step_minutes", 2, 60), ("fireplace_afterrun_minutes", 0, 120),
         ("fireplace_max_hours", 1, 24), ("dry_max_level", 1, None), ("pm25_max_level", 1, None),
+        ("peak_price_max_level", 1, None),
         ("overpressure_max_minutes", *OVERPRESSURE_MAX_MINUTES_RANGE),
         ("bathroom_rise_minutes", 3, 30), ("bathroom_max_minutes", 0, 720),
         ("winter_level", 1, None), ("winter_hold_minutes", 5, 240),
@@ -1827,6 +1847,9 @@ class ControllerState:
         "fireplace_auto_on_temp", "fireplace_auto_off_temp", "fireplace_afterrun_minutes",
         "fireplace_max_hours", "fireplace_cold_guard_enabled",
         "overpressure_enabled", "overpressure_target_pa", "overpressure_max_minutes", "house_pressure_invert",
+        "pressure_baseline_pa",
+        "peak_price_limit_enabled", "peak_price_max_level", "peak_price_threshold_dkk",
+        "peak_price_window_enabled", "peak_price_start", "peak_price_end",
         "humidity_rise_min_rh", "humidity_smart_enabled", "outdoor_humidity_source", "duct_extract_source",
         "duct_rooms_offset_k", "duct_t3_offset_k",
         "t2_offset_k",
@@ -2059,6 +2082,18 @@ class ControllerState:
             self.data["balance_learned"] = {"windows": [], "idle_power_w": learned.get("idle_power_w")}
         elif "balance_learning_reset" in patch and patch["balance_learning_reset"] is not False:
             raise ControllerError("balance_learning_reset skal være true")
+        if "pressure_baseline_pa" in patch:
+            raw_pb = patch["pressure_baseline_pa"]
+            if raw_pb is None or raw_pb == "":
+                self.data["pressure_baseline_pa"] = None
+            else:
+                try:
+                    val_pb = float(raw_pb)
+                except (TypeError, ValueError) as error:
+                    raise ControllerError("pressure_baseline_pa skal være et tal") from error
+                if not -50.0 <= val_pb <= 50.0:
+                    raise ControllerError("pressure_baseline_pa skal være mellem -50 og 50 Pa")
+                self.data["pressure_baseline_pa"] = round(val_pb, 2)
         for key, low, high in self.ADVANCED_FLOATS:
             if key in patch:
                 try:
@@ -2878,6 +2913,65 @@ class ControllerEngine:
             reason = f"{reason}; tør luft slipper i trin: højst trin {cap} lige nu"
             if self.dry_reason and self.dry_state in ("co2_high", "co2_wait"):
                 self.dry_reason = f"{self.dry_reason} · slipper i trin: højst trin {cap} lige nu"
+
+        flags["peak_price_limit_active"] = False
+        self.peak_price_active = False
+        self.peak_price_triggered = False
+        self.peak_price_uncapped_level = None
+        self.peak_price_text = "Slået fra."
+        if d.get("peak_price_limit_enabled"):
+            price = self.external.get("electricity_price_dkk_kwh")
+            threshold = float(d.get("peak_price_threshold_dkk", 2.5))
+            price_high = _is_number(price) and float(price) >= threshold
+            window_hit = bool(d.get("peak_price_window_enabled", True)) and in_window(
+                now, str(d.get("peak_price_start", "17:00")), str(d.get("peak_price_end", "20:00"))
+            )
+            triggered = price_high or window_hit
+            self.peak_price_triggered = triggered
+            cap_lvl = int(d.get("peak_price_max_level", 3))
+            # Never cap bathroom drying, severe humidity (+10 %-points), severe CO2 (+300 ppm),
+            # manual mode, fireplace, cooling, or boost.
+            severe_rh = False
+            max_rh = self.external.get("max_room_rh")
+            if _is_number(max_rh) and float(max_rh) >= float(d["rh_setpoint"]) + 10.0:
+                severe_rh = True
+            unit_rh = self.measurements.get("rh")
+            if _is_number(unit_rh) and float(unit_rh) >= float(d["rh_setpoint"]) + 10.0:
+                severe_rh = True
+            severe_co2 = any(
+                val >= float(d["co2_setpoint"]) + 300.0 for val, _, _, _ in self._co2_inputs()
+            )
+            urgent_bypass = (
+                d["mode"] == "manual"
+                or d.get("fireplace") is True
+                or flags.get("cooling_active") is True
+                or flags.get("night_cool_active") is True
+                or (self._ha_live(d, now_ts) and d.get("ha_bathroom_drying") is True)
+                or severe_rh
+                or severe_co2
+            )
+            why_parts = []
+            if price_high:
+                why_parts.append(f"{float(price):.2f} kr/kWh".replace(".", ","))
+            if window_hit:
+                why_parts.append(f"{d.get('peak_price_start', '17:00')}–{d.get('peak_price_end', '20:00')}")
+            why_str = " · ".join(why_parts)
+            if not triggered:
+                if _is_number(price):
+                    self.peak_price_text = f"Klar · elpris {float(price):.2f} kr/kWh (grænse {threshold:.2f})".replace(".", ",")
+                else:
+                    self.peak_price_text = f"Klar · uden for spidstid ({d.get('peak_price_start', '17:00')}–{d.get('peak_price_end', '20:00')})"
+            elif urgent_bypass:
+                self.peak_price_text = f"Sat på pause ({why_str}): fuldt behov har forrang"
+            elif level > cap_lvl:
+                self.peak_price_uncapped_level = level
+                level = cap_lvl
+                flags["peak_price_limit_active"] = True
+                self.peak_price_active = True
+                self.peak_price_text = f"Aktiv ({why_str}): holder mild luftkvalitet på maks. trin {cap_lvl}"
+                reason = f"{reason}; elpris-dæmpning ({why_str}): højst trin {cap_lvl}"
+            else:
+                self.peak_price_text = f"Spidstid ({why_str}): allerede på trin {level} (≤ maks. trin {cap_lvl})"
 
         flags["sizing_floor_active"] = False
         if d.get("sizing_enabled") and d["mode"] != "manual":
@@ -4048,6 +4142,10 @@ class ControllerEngine:
                 "dry_protection_state": self.dry_state,
                 "dry_protection_indoor_rh": _round(self.ha_indoor_rh(), 1),
                 **self._dry_dynamic_snapshot(d),
+                "peak_price_limit_active": getattr(self, "peak_price_active", False),
+                "peak_price_limit_triggered": getattr(self, "peak_price_triggered", False),
+                "peak_price_limit_text": getattr(self, "peak_price_text", "Slået fra."),
+                "peak_price_uncapped_level": getattr(self, "peak_price_uncapped_level", None),
                 "level_changes_last_hour": level_changes,
                 "level_change_quiet_seconds": self.level_change_quiet_seconds(now),
             }

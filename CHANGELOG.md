@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.14.0-beta.47 — 2026-12-21
+- **Filter- og balancevagt på hustrykket (`pressure_drift.py`):** Overvåger stille-drift-medianen (7 dage) mod et gemt eller automatisk 14-dages udgangspunkt og advarer, hvis undertrykket kryber dybere (indblæsningsfilter sætter sig) eller stiger mod overtryk (udsugningsfilter / ubalance). Inkl. knappen *Gem nuværende tryk som udgangspunkt* i kortet *Trykmåler & styret overtryk*.
+- **Sommer-natkøling (DMI-prognose) i Studio v3:** Nyt funktionskort under *Komfort → Sommer-natkøling (DMI-prognose)* med live visning af DMI's prognose for næste døgn, 5-dages sæsonsnit, natvindue, startgrænser, minimum rumtemperatur og blæsertrin.
+- **Elpris-dæmpning i spidstimer (`peak_price_limit_*`):** Nyt funktionskort under *Komfort → Elpris-dæmpning i spidstimer*, der blidt begrænser mild CO₂/fugt-opjustering til et valgt maks.-trin når elprisen fra Home Assistant overstiger en grænse og/eller i et fast spids-tidsrum (fx 17:00–20:00). Badeværelsestørring, kraftig fugt (+10 %-point), meget høj CO₂ (+300 ppm), pejsefunktion og manuelt boost har altid fuld forrang.
+
 ## 1.14.0-beta.46 — 2026-12-21
 - **Hustryk (inde − ude) på Overblik og med graf i Historik:** Når en Sensirion SDP-trykmåler er tilsluttet på I2C, logger Pi'en nu både hustryk (`house_pressure_pa`) og målerens temperatur (`house_pressure_temperature`) i 30-dages historikken.
   - **Overblik:** Nyt klikbart nøgletal-kort **Hustryk (inde − ude)** med live tryk i Pa, retning (*Undertryk / Næsten i balance / Overtryk*), 10 s-middel og målerens temperatur; klik åbner en live 6t/24t/7d/30d graf-modal med `0 Pa`-balancelinje og blæsere til sammenligning.

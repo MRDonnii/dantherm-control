@@ -151,6 +151,8 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         # The runtime's diagnostics raise an alarm when the history stops recording.
         if hasattr(controller_runtime, "history_status_provider"):
             controller_runtime.history_status_provider = self.history.status
+        if hasattr(controller_runtime, "history_rows_provider"):
+            controller_runtime.history_rows_provider = self.history.rows
         self._record_version()
 
     def t2_offset_k(self) -> float:

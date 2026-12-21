@@ -1,4 +1,4 @@
-import { Droplets, Flame, ShowerHead, Snowflake, Thermometer, Wind } from "lucide-react";
+import { Droplets, Flame, Moon, ShowerHead, Snowflake, Thermometer, Wind, Zap } from "lucide-react";
 import { fmt, fmtInt, num, str, type Dict } from "../types";
 import { NumberField, SectionCard, SwitchRow, formStepCount, type ControllerForm } from "./ControllerFormHelpers";
 import { FeatureCard, StatusChip } from "./FeatureCard";
@@ -307,6 +307,169 @@ export function FireplaceCard({ form, controller }: ComfortCardProps) {
       <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" }}>
         <NumberField form={form} id="tech-fp-on" field="fireplace_auto_on_temp" label="Pejs starttemperatur (°C)" fallback={25} min={15} max={400} step={0.5} />
         <NumberField form={form} id="tech-fp-after" field="fireplace_afterrun_minutes" label="Efterløb efter slukning (min)" fallback={15} min={0} max={120} step={5} />
+      </div>
+    </FeatureCard>
+  );
+}
+
+/** Proaktiv sommer-natkøling ud fra DMI-vejrprognose og dagens højeste. */
+export function NightCoolingCard({ form, controller }: ComfortCardProps) {
+  const stepCount = formStepCount(form);
+  const enabled = form.boolVal("night_cool_enabled", false);
+  const active = controller.night_cool_active === true;
+  const reason = str(controller.night_cool_reason);
+  const forecastHigh = num(controller.forecast_high_c);
+  const seasonMean = num(controller.night_cool_season_mean_c);
+
+  return (
+    <FeatureCard
+      icon={<Moon size={18} />}
+      title="Sommer-natkøling (DMI-prognose)"
+      description="Køler huset ned med kølig natteluft før varme sommerdage"
+      tone="blue"
+      enabled={enabled}
+      onToggle={next => form.setField("night_cool_enabled", next)}
+      status={enabled && active ? <StatusChip tone="info">Natkøler nu</StatusChip> : undefined}
+      offHint="Huset forkøles ikke automatisk om natten inden varme dage."
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="kv-list">
+          <div className="kv-row">
+            <span>Status</span>
+            <strong style={{ maxWidth: "65%", textAlign: "right" }}>{reason || (enabled ? "Klar til sommersæson" : "Slået fra")}</strong>
+          </div>
+          {forecastHigh !== null && (
+            <div className="kv-row">
+              <span>DMI prognose (næste døgn)</span>
+              <strong className="tabular">{fmt(forecastHigh, 1, "°C")}</strong>
+            </div>
+          )}
+          {seasonMean !== null && (
+            <div className="kv-row">
+              <span>5-dages udesnit (sæson)</span>
+              <strong className="tabular">{fmt(seasonMean, 1, "°C")}</strong>
+            </div>
+          )}
+        </div>
+
+        <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(165px, 1fr))" }}>
+          <div className="field">
+            <label htmlFor="nc-start">Natvindue start</label>
+            <input
+              id="nc-start"
+              type="time"
+              value={form.strVal("night_cool_start", "23:00")}
+              onChange={e => form.setField("night_cool_start", e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="nc-end">Natvindue slut</label>
+            <input
+              id="nc-end"
+              type="time"
+              value={form.strVal("night_cool_end", "07:00")}
+              onChange={e => form.setField("night_cool_end", e.target.value)}
+            />
+          </div>
+          <NumberField form={form} id="nc-forecast" field="night_cool_forecast_c" label="Varm dag i morgen (°C)" fallback={23} min={15} max={40} step={0.5} help="Starter natkøling når DMI-maks. når dette." />
+          <NumberField form={form} id="nc-today" field="night_cool_today_c" label="Varm dag i dag (°C)" fallback={22} min={15} max={40} step={0.5} />
+          <NumberField form={form} id="nc-min-in" field="night_cool_min_indoor_c" label="Køl aldrig under (°C)" fallback={20.5} min={16} max={26} step={0.5} />
+          <NumberField form={form} id="nc-delta" field="night_cool_delta_k" label="Mindst køligere ude (K)" fallback={2.0} min={0.5} max={8} step={0.5} />
+          <NumberField form={form} id="nc-lvl" field="night_cool_level" label="Trin under natkøling" fallback={Math.min(4, stepCount)} min={1} max={stepCount} step={1} />
+        </div>
+      </div>
+    </FeatureCard>
+  );
+}
+
+/** Blød effektgrænse i dyre el-timer (fx 17–20 eller høj spotpris). */
+export function PeakPriceLimitCard({ form, controller }: ComfortCardProps) {
+  const stepCount = formStepCount(form);
+  const enabled = form.boolVal("peak_price_limit_enabled", false);
+  const windowOn = form.boolVal("peak_price_window_enabled", true);
+  const active = controller.peak_price_limit_active === true;
+  const price = num(controller.electricity_price_dkk_kwh);
+  const statusText = str(controller.peak_price_limit_text);
+
+  return (
+    <FeatureCard
+      icon={<Zap size={18} />}
+      title="Elpris-dæmpning i spidstimer"
+      description="Holder mild CO₂/fugt på et roligere blæsertrin, når strømmen er dyr"
+      tone="amber"
+      enabled={enabled}
+      onToggle={next => form.setField("peak_price_limit_enabled", next)}
+      status={enabled && active ? <StatusChip tone="warn">Dæmper nu</StatusChip> : undefined}
+      offHint="Blæserne må skrue frit op i alle døgnets timer."
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="kv-list">
+          <div className="kv-row">
+            <span>Status</span>
+            <strong style={{ maxWidth: "65%", textAlign: "right" }}>{statusText || (enabled ? "Klar" : "Slået fra")}</strong>
+          </div>
+          {price !== null && (
+            <div className="kv-row">
+              <span>Aktuel elpris (fra HA)</span>
+              <strong className="tabular">{fmt(price, 2, "kr/kWh")}</strong>
+            </div>
+          )}
+        </div>
+
+        <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" }}>
+          <NumberField
+            form={form}
+            id="pp-max-lvl"
+            field="peak_price_max_level"
+            label="Maks. trin ved mild luftkvalitet"
+            fallback={Math.min(3, stepCount)}
+            min={1}
+            max={stepCount}
+            step={1}
+            help="Bad, høj fugt (+10 %) og høj CO₂ (+300 ppm) har altid fuld forrang."
+          />
+          <NumberField
+            form={form}
+            id="pp-thresh"
+            field="peak_price_threshold_dkk"
+            label="Elpris-grænse (kr/kWh)"
+            fallback={2.5}
+            min={0.5}
+            max={15}
+            step={0.1}
+            help="Dæmper automatisk, når elprisen fra HA når denne grænse."
+          />
+        </div>
+
+        <SwitchRow
+          title="Dæmp også i fast spidslast-tidsrum"
+          help="Typisk kogespids kl. 17:00–20:00 (virker også uden elpris-sensor)"
+          checked={windowOn}
+          onChange={next => form.setField("peak_price_window_enabled", next)}
+        />
+
+        {windowOn && (
+          <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))" }}>
+            <div className="field">
+              <label htmlFor="pp-start">Spidstid start</label>
+              <input
+                id="pp-start"
+                type="time"
+                value={form.strVal("peak_price_start", "17:00")}
+                onChange={e => form.setField("peak_price_start", e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="pp-end">Spidstid slut</label>
+              <input
+                id="pp-end"
+                type="time"
+                value={form.strVal("peak_price_end", "20:00")}
+                onChange={e => form.setField("peak_price_end", e.target.value)}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </FeatureCard>
   );
