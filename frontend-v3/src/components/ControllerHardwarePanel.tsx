@@ -40,18 +40,23 @@ import { hardwareProfile, type HardwareProfile } from "../hardware";
 // Kortene under Opsætning. Hver fane viser sine kort med én fælles kladde og
 // én gem-bjælke, der kun sender de ændrede felter (POST /api/controller/config).
 
-/** Tryk med fortegn, fx "+2,9 Pa" (inde minus ude: plus = overtryk). */
-function fmtSignedPa(v: unknown, digits = 1): string {
+/** Tryk med fortegn, fx "+2,9 Pa" eller "−0,04 Pa" (inde minus ude: plus = overtryk). */
+function fmtSignedPa(v: unknown, digits?: number): string {
   const n = num(v);
   if (n === null) return "—";
-  const text = Math.abs(n).toLocaleString("da-DK", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  const d = digits ?? (Math.abs(n) < 1 ? 2 : 1);
+  const text = Math.abs(n).toLocaleString("da-DK", { minimumFractionDigits: d, maximumFractionDigits: d });
   return `${n > 0 ? "+" : n < 0 ? "−" : ""}${text} Pa`;
 }
 
 function pressureWord(v: unknown): string {
   const n = num(v);
   if (n === null) return "";
-  return n > 0.5 ? "overtryk" : n < -0.5 ? "undertryk" : "næsten lige";
+  if (n > 0.2) return "overtryk";
+  if (n < -0.2) return "undertryk";
+  if (n < -0.02) return "svagt undertryk";
+  if (n > 0.02) return "svagt overtryk";
+  return "i balance";
 }
 
 const ALGORITHMS: { key: string; label: string; help: string }[] = [
@@ -721,6 +726,20 @@ function HousePressureCard({ form, controller, csrf, onUpdated }: HardwareCardPr
             </strong>
           </div>
           <div className="kv-row"><span>Inde − ude, 10 sekunder</span><strong className="tabular">{fmtSignedPa(controller.house_pressure_10s_pa)}</strong></div>
+          {controller.house_pressure_compensated === true && num(controller.house_pressure_raw_pa) !== null && (
+            <div className="kv-row">
+              <span>Rå måling / kompensation</span>
+              <strong className="tabular" style={{ maxWidth: "64%", textAlign: "right" }}>
+                {fmtSignedPa(controller.house_pressure_raw_pa)}
+                {num(controller.house_pressure_stack_offset_pa) !== null && Math.abs(num(controller.house_pressure_stack_offset_pa) ?? 0) > 0.005
+                  ? ` · skorsten −${Math.abs(num(controller.house_pressure_stack_offset_pa) ?? 0).toLocaleString("da-DK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Pa`
+                  : ""}
+                {num(controller.house_pressure_zero_offset_pa) !== null && Math.abs(num(controller.house_pressure_zero_offset_pa) ?? 0) > 0.005
+                  ? ` · nulpunkt ${fmtSignedPa(controller.house_pressure_zero_offset_pa)}`
+                  : ""}
+              </strong>
+            </div>
+          )}
           <div className="kv-row"><span>Temperatur i måleren</span><strong className="tabular">{fmtTemp(controller.house_pressure_temperature)}</strong></div>
           <div className="kv-row">
             <span>Måler</span>
@@ -833,6 +852,39 @@ function HousePressureCard({ form, controller, csrf, onUpdated }: HardwareCardPr
             onChange={e => setField("house_pressure_invert", e.target.checked)}
           />
         </label>
+
+        <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
+          <div className="field">
+            <label htmlFor="tech-hp-stack">Skorstenshøjde over nulplan (m)</label>
+            <input
+              id="tech-hp-stack"
+              type="number"
+              min={0}
+              max={3}
+              step={0.05}
+              value={numInputVal("house_pressure_stack_height_m", 0)}
+              onChange={e => setNumberField("house_pressure_stack_height_m", e.target.value)}
+            />
+            <span className="field-hint">
+              Kompenserer for varm opdrift ved loftslange (0 = fra; fx 0,25–1,0 m)
+            </span>
+          </div>
+          <div className="field">
+            <label htmlFor="tech-hp-zero">Nulpunktsjustering (Pa)</label>
+            <input
+              id="tech-hp-zero"
+              type="number"
+              min={-5}
+              max={5}
+              step={0.05}
+              value={numInputVal("house_pressure_zero_offset_pa", 0)}
+              onChange={e => setNumberField("house_pressure_zero_offset_pa", e.target.value)}
+            />
+            <span className="field-hint">
+              Fast forskydning, hvis måleren ikke viser 0,0 Pa med slukket anlæg
+            </span>
+          </div>
+        </div>
       </div>
     </SectionCard>
   );

@@ -27,7 +27,7 @@ from air_balance import HeatBalanceLearner, adopt, balance_from_temperatures, su
 import balance_calibration as calibration_rules
 from balance_calibration import BalanceCalibration, build_report, efficiencies
 from onewire_extras import OneWireExtras
-from house_pressure import HousePressureSensor
+from house_pressure import HousePressureSensor, apply_pressure_compensation
 from overpressure import OverpressureControl, OverpressureInputs
 from pressure_drift import LOOKBACK_SECONDS, PRESSURE_TREND_FIELDS, analyze_pressure_drift
 import extract_duct_sensor
@@ -497,7 +497,7 @@ class ControllerRuntime:
             "dry_limit_active": 1 if snapshot.get("dry_protection_active") or snapshot.get("dry_release_active") else 0,
             "dry_tier": snapshot.get("dry_tier"),
             # 1.14.0-beta.46: record I2C house differential pressure (Pa) and sensor temperature into history.
-            "house_pressure_pa": self.house_pressure.snapshot().get("house_pressure_pa"),
+            "house_pressure_pa": self._compensated_house_pressure_snapshot().get("house_pressure_pa"),
             "house_pressure_temperature": self.house_pressure.snapshot().get("house_pressure_temperature"),
         })
         # Memory-only annotation. No extra polling, file I/O or actuator call.
@@ -1169,7 +1169,7 @@ class ControllerRuntime:
                 target_pa=float(d.get("overpressure_target_pa", 3.0)),
                 max_minutes=int(d.get("overpressure_max_minutes", 30)),
                 fireplace=d.get("fireplace") is True,
-                pressure_pa=self.house_pressure.snapshot().get("house_pressure_10s_pa"),
+                pressure_pa=self._compensated_house_pressure_snapshot().get("house_pressure_10s_pa"),
                 base_supply=int(base) if isinstance(base, (int, float)) and not isinstance(base, bool) else None,
                 min_supply=low, max_supply=high,
                 writes_allowed=self.master.writes_allowed(),
@@ -1209,13 +1209,55 @@ class ControllerRuntime:
         self._pressure_trend_cache = (now, result)
         return dict(result)
 
+    def _pressure_compensation_inputs(self) -> tuple[float | None, float | None, float, float]:
+        """(indoor_c, outdoor_c, stack_height_m, zero_offset_pa) for house pressure compensation."""
+        d = self.config.data
+        height_m = float(d.get("house_pressure_stack_height_m") or 0.0)
+        zero_offset = float(d.get("house_pressure_zero_offset_pa") or 0.0)
+        ext = self.engine.external
+        local = self._local_state()
+        indoor_c = None
+        for candidate in (
+            ext.get("afterheat_room_temperature"),
+            ext.get("rooms_temperature"),
+            ext.get("indoor_temperature_average"),
+            ext.get("extract_temp"),
+            self._first(local, "extract_temp", "extract_temperature"),
+        ):
+            indoor_c = self._safe_number(candidate, -10, 50)
+            if indoor_c is not None:
+                break
+        outdoor_c = None
+        for candidate in (
+            ext.get("outdoor_temperature"),
+            self._first(local, "outdoor_temp", "outdoor_temperature"),
+            ext.get("attic_temperature"),
+            self.onewire.by_role("attic"),
+        ):
+            outdoor_c = self._safe_number(candidate, -50, 60)
+            if outdoor_c is not None:
+                break
+        return indoor_c, outdoor_c, height_m, zero_offset
+
+    def _compensated_house_pressure_snapshot(self) -> dict[str, object]:
+        """Raw I2C snapshot adjusted for ceiling stack effect and optional static zero offset."""
+        raw = self.house_pressure.snapshot()
+        indoor_c, outdoor_c, height_m, zero_offset = self._pressure_compensation_inputs()
+        return apply_pressure_compensation(
+            raw,
+            indoor_temp_c=indoor_c,
+            outdoor_temp_c=outdoor_c,
+            stack_height_m=height_m,
+            zero_offset_pa=zero_offset,
+        )
+
     def _house_pressure_snapshot(self) -> dict[str, object]:
         """The pressure meter's values, filter drift watch and the controlled overpressure's status."""
         view = {key: value for key, value in self.overpressure_view.items() if key != "overpressure_supply_wish"}
         if not view:
             view = {"overpressure_active": False, "overpressure_status": "off", "overpressure_text": "Slået fra.",
                     "overpressure_supply_percent": None, "overpressure_remaining_seconds": None}
-        snap = self.house_pressure.snapshot()
+        snap = self._compensated_house_pressure_snapshot()
         trend = self._pressure_trend_snapshot() if snap.get("house_pressure_status") in ("ok", "lost") or snap.get("house_pressure_pa") is not None else {}
         return {**snap, **view, **trend}
 
@@ -2414,7 +2456,7 @@ class ControllerRuntime:
     def _house_pressure(self) -> float | None:
         """Indoor minus outdoor pressure in Pa (negative: underpressure): the own pressure meter's
         60 s mean (1.14.0-beta.42), else one sent by Home Assistant; None without either."""
-        own = self.house_pressure.snapshot().get("house_pressure_pa")
+        own = self._compensated_house_pressure_snapshot().get("house_pressure_pa")
         if isinstance(own, (int, float)) and not isinstance(own, bool):
             return float(own)
         value = self.engine.external.get("house_pressure_pa")
@@ -2897,7 +2939,7 @@ class ControllerRuntime:
                 trend = self._pressure_trend_snapshot(force=True)
                 ref = trend.get("pressure_trend_current_pa")
                 if ref is None:
-                    ref = self.house_pressure.snapshot().get("house_pressure_pa")
+                    ref = self._compensated_house_pressure_snapshot().get("house_pressure_pa")
                 if ref is None:
                     raise ControllerError("Ingen gyldig trykmåling at gemme som udgangspunkt endnu.")
                 patch["pressure_baseline_pa"] = round(float(ref), 2)

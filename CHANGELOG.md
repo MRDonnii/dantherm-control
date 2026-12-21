@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.0-beta.49 — 2026-12-21
+- **Skorstenseffekt- og nulpunktskompensation for hustrykmåleren:** Når indeslangen sidder oppe under loftet, skaber varm luft-opdrift (skorstenseffekt, beregnet løbende ud fra inde- og udetemperatur) et naturligt overtryk ved loftet i koldt vejr. To nye valgfrie indstillinger under *Opsætning → Luftbalance & indregulering → Trykmåler & styret overtryk* (**Skorstenshøjde over nulplan** og **Nulpunktsjustering**, begge `0` som standard) gør det muligt at vise det faktiske beregnede hustryk på Overblik, i 30-dages grafen, i filtervagten, ved styret overtryk og i Home Assistant — samtidig med at den rå måling og selve kompensationen stadig vises gennemsigtigt.
+- **Tydeligere små trykvisninger:** Hustryk under `1 Pa` vises nu med 2 decimaler (`−0,04 Pa`) og skarpere retningstekst (*Svagt undertryk / Undertryk / I balance / Svagt overtryk / Overtryk*).
+
 ## 1.14.0-beta.48 — 2026-12-21
 - **HCH5 3D Ventilator-kort rettet for tekst-overlap:** Procent-pillen (`39%` / `40%`) sidder nu rent på øverste linje ud for *Tilluft* / *Fraluft*, så 4-cifrede omdrejningstal (`1.494 RPM`) har fuld bredde på nederste linje uden at overlappe procenten.
 

@@ -326,12 +326,15 @@ export function OverviewView({
   // Optional I2C house differential pressure (indoor minus outdoor, Pa)
   const pressurePa = num(controller.house_pressure_pa);
   const pressure10sPa = num(controller.house_pressure_10s_pa);
+  const pressureRawPa = num(controller.house_pressure_raw_pa);
+  const pressureCompensated = controller.house_pressure_compensated === true;
   const pressureTemp = num(controller.house_pressure_temperature);
   const pressureStatus = str(controller.house_pressure_status);
   const hasPressure = pressureStatus === "ok" || pressurePa !== null;
   const fmtSignedPa = (v: number | null) => {
     if (v === null) return "—";
-    const text = Math.abs(v).toLocaleString("da-DK", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const digits = Math.abs(v) < 1 ? 2 : 1;
+    const text = Math.abs(v).toLocaleString("da-DK", { minimumFractionDigits: digits, maximumFractionDigits: digits });
     return `${v > 0 ? "+" : v < 0 ? "−" : ""}${text}`;
   };
   const pressureAccent =
@@ -339,17 +342,21 @@ export function OverviewView({
       ? "var(--accent-blue)"
       : Math.abs(pressurePa) > 5
         ? "var(--accent-amber)"
-        : pressurePa > 0.5
-          ? "var(--accent-green)"
+        : pressurePa > 0.2
+          ? "var(--accent-amber)"
           : "var(--accent-teal)";
   const pressureLabel =
     pressurePa === null
       ? "Venter på måling"
-      : pressurePa > 0.5
+      : pressurePa > 0.2
         ? "Overtryk i huset"
-        : pressurePa < -0.5
+        : pressurePa < -0.2
           ? "Undertryk i huset"
-          : "Næsten i balance";
+          : pressurePa < -0.02
+            ? "Svagt undertryk"
+            : pressurePa > 0.02
+              ? "Svagt overtryk"
+              : "I balance";
 
   return (
     <>
@@ -461,7 +468,11 @@ export function OverviewView({
             <div className="kpi-sub">
               {pressureLabel}
               {pressure10sPa !== null ? ` · 10s ${fmtSignedPa(pressure10sPa)} Pa` : ""}
-              {pressureTemp !== null ? ` · ${fmtTemp(pressureTemp, 1)}` : ""}
+              {pressureCompensated && pressureRawPa !== null
+                ? ` · rå ${fmtSignedPa(pressureRawPa)} Pa`
+                : pressureTemp !== null
+                  ? ` · ${fmtTemp(pressureTemp, 1)}`
+                  : ""}
             </div>
             <KpiMeter value={pressurePa === null ? null : Math.min(1, Math.max(0, (pressurePa + 5) / 10))} />
           </button>

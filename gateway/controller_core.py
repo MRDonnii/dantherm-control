@@ -548,6 +548,10 @@ class ControllerState:
         "overpressure_max_minutes": 30,
         # The pressure meter's hoses the other way round: the sign of every value is turned.
         "house_pressure_invert": False,
+        # Optional ceiling stack-effect height (m above neutral plane) and static zero offset (Pa).
+        # Both default to 0.0 (off) so existing setups keep raw sensor readings until configured.
+        "house_pressure_stack_height_m": 0.0,
+        "house_pressure_zero_offset_pa": 0.0,
         # A humidity rise (shower, cooking) only boosts when the room RH is at
         # least this high; 0 = any RH (as before). Saves moisture in dry air.
         "humidity_rise_min_rh": 0.0,
@@ -1109,6 +1113,8 @@ class ControllerState:
         ("afterheat_shelly_relay_min_w", 0.0, 20.0),
         ("afterheat_valve_motor_s_per_percent", 0.0, 10.0), ("afterheat_valve_crack_percent", 0.0, 40.0),
         ("overpressure_target_pa", *OVERPRESSURE_TARGET_RANGE),
+        ("house_pressure_stack_height_m", 0.0, 3.0),
+        ("house_pressure_zero_offset_pa", -5.0, 5.0),
         ("peak_price_threshold_dkk", 0.5, 15.0),
     )
     ADVANCED_INTS = (
@@ -1847,6 +1853,7 @@ class ControllerState:
         "fireplace_auto_on_temp", "fireplace_auto_off_temp", "fireplace_afterrun_minutes",
         "fireplace_max_hours", "fireplace_cold_guard_enabled",
         "overpressure_enabled", "overpressure_target_pa", "overpressure_max_minutes", "house_pressure_invert",
+        "house_pressure_stack_height_m", "house_pressure_zero_offset_pa",
         "pressure_baseline_pa",
         "peak_price_limit_enabled", "peak_price_max_level", "peak_price_threshold_dkk",
         "peak_price_window_enabled", "peak_price_start", "peak_price_end",
@@ -1898,6 +1905,8 @@ class ControllerState:
         "fireplace_cold_guard_enabled": "Pejs stopper ved kold indblæsning",
         "overpressure_enabled": "Styret overtryk", "overpressure_target_pa": "Overtryk mål",
         "overpressure_max_minutes": "Overtryk højst i minutter", "house_pressure_invert": "Trykmåler vendt om",
+        "house_pressure_stack_height_m": "Trykmåler skorstenshøjde (m)",
+        "house_pressure_zero_offset_pa": "Trykmåler nulpunktsjustering (Pa)",
         "humidity_rise_min_rh": "Fugtstigning tæller fra",
         "humidity_margin_gm3": "Fugtmargin", "dry_rh_limit": "Tør luft-grænse",
         "dry_max_level": "Maks. trin ved tør luft", "dry_hold_minutes": "Tør luft: mindste tid",

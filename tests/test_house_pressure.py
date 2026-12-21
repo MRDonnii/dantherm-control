@@ -249,3 +249,49 @@ def test_one_disturbed_value_is_skipped():
     sdp.garbage = False
     run(sensor, 7.0, 5)
     assert sensor.status == "ok" and len(sensor.samples) == 10 and sensor.crc_errors == 1
+
+
+def test_stack_effect_pa_physics_and_guards():
+    # 23.2 C indoor vs 4.2 C outdoor at h = 0.25 m -> ~0.20 Pa buoyancy
+    pa = hp.stack_effect_pa(23.2, 4.2, 0.25)
+    assert 0.19 <= pa <= 0.21
+    # Equal temperatures (summer) -> 0.0 Pa
+    assert hp.stack_effect_pa(22.0, 22.0, 0.5) == 0.0
+    # Height disabled or missing temp -> 0.0 Pa
+    assert hp.stack_effect_pa(23.0, 4.0, 0.0) == 0.0
+    assert hp.stack_effect_pa(None, 4.0, 0.5) == 0.0
+    assert hp.stack_effect_pa(23.0, None, 0.5) == 0.0
+
+
+def test_apply_pressure_compensation_preserves_raw_and_adjusts_both_means():
+    raw_snap = {
+        "house_pressure_pa": 0.18,
+        "house_pressure_10s_pa": 0.19,
+        "house_pressure_status": "ok",
+    }
+    comp = hp.apply_pressure_compensation(
+        raw_snap,
+        indoor_temp_c=23.2,
+        outdoor_temp_c=4.2,
+        stack_height_m=0.25,
+        zero_offset_pa=-0.05,
+    )
+    assert comp["house_pressure_compensated"] is True
+    assert comp["house_pressure_raw_pa"] == 0.18
+    assert comp["house_pressure_raw_10s_pa"] == 0.19
+    assert comp["house_pressure_stack_offset_pa"] == 0.2
+    assert comp["house_pressure_zero_offset_pa"] == -0.05
+    # 0.18 - 0.20 - 0.05 = -0.07
+    assert comp["house_pressure_pa"] == -0.07
+    assert comp["house_pressure_10s_pa"] == -0.06
+
+    # Disabled compensation leaves values untouched
+    plain = hp.apply_pressure_compensation(raw_snap, indoor_temp_c=23.2, outdoor_temp_c=4.2)
+    assert plain["house_pressure_compensated"] is False
+    assert plain["house_pressure_pa"] == 0.18
+    assert plain["house_pressure_stack_offset_pa"] == 0.0
+
+    # Missing readings remain None
+    empty = hp.apply_pressure_compensation({"house_pressure_pa": None, "house_pressure_10s_pa": None},
+                                           indoor_temp_c=23.2, outdoor_temp_c=4.2, stack_height_m=0.25)
+    assert empty["house_pressure_pa"] is None and empty["house_pressure_10s_pa"] is None

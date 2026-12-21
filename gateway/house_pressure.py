@@ -47,6 +47,9 @@ CRC_POLYNOMIAL = 0x31
 CRC_INIT = 0xFF
 # Measuring range by scale factor (Pa per count), for the status line only.
 RANGE_BY_SCALE = {20: 1500, 60: 500, 240: 125}
+# Dry-air density*g factor: (101325 Pa / 287.05 J/(kg*K)) * 9.80665 m/s^2 = 3461.8 Pa*K/m.
+# Stack effect: dP_stack = (rho_out - rho_in) * g * h_eff = STACK_RHO_G_FACTOR * h_eff * (1/T_out - 1/T_in).
+STACK_RHO_G_FACTOR = (101325.0 / 287.05) * 9.80665
 
 READ_INTERVAL_S = 1.0
 # A value older than this is not a measurement any more.
@@ -357,7 +360,73 @@ class HousePressureSensor:
         }
 
 
+def stack_effect_pa(
+    indoor_temp_c: float | None,
+    outdoor_temp_c: float | None,
+    height_m: float,
+) -> float:
+    """Thermal buoyancy pressure at ``height_m`` above the house's neutral plane (Pa).
+
+    Positive when indoor air is warmer than outdoor air (warm air pushing up at the ceiling).
+    Returns 0.0 when disabled (height_m == 0) or if either temperature is missing/unreasonable.
+    """
+    try:
+        h = float(height_m)
+    except (TypeError, ValueError):
+        return 0.0
+    if abs(h) < 1e-9 or indoor_temp_c is None or outdoor_temp_c is None:
+        return 0.0
+    t_in_k = float(indoor_temp_c) + 273.15
+    t_out_k = float(outdoor_temp_c) + 273.15
+    if t_in_k <= 200.0 or t_out_k <= 200.0:
+        return 0.0
+    return STACK_RHO_G_FACTOR * h * (1.0 / t_out_k - 1.0 / t_in_k)
+
+
+def apply_pressure_compensation(
+    snapshot: dict[str, object],
+    *,
+    indoor_temp_c: float | None = None,
+    outdoor_temp_c: float | None = None,
+    stack_height_m: float = 0.0,
+    zero_offset_pa: float = 0.0,
+) -> dict[str, object]:
+    """Return a copy of a pressure snapshot adjusted for stack effect and static zero offset.
+
+    Raw (sign-corrected) readings are preserved in ``house_pressure_raw_pa`` and
+    ``house_pressure_raw_10s_pa`` while ``house_pressure_pa`` and ``house_pressure_10s_pa``
+    hold the calculated real indoor-minus-outdoor house pressure.
+    """
+    out = dict(snapshot)
+    try:
+        h = float(stack_height_m or 0.0)
+    except (TypeError, ValueError):
+        h = 0.0
+    try:
+        zero = float(zero_offset_pa or 0.0)
+    except (TypeError, ValueError):
+        zero = 0.0
+    stack_pa = stack_effect_pa(indoor_temp_c, outdoor_temp_c, h)
+    adjust = -stack_pa + zero
+    compensated = abs(h) > 1e-9 or abs(zero) > 1e-9
+
+    raw_60 = out.get("house_pressure_pa")
+    raw_10 = out.get("house_pressure_10s_pa")
+    out["house_pressure_raw_pa"] = raw_60
+    out["house_pressure_raw_10s_pa"] = raw_10
+    if isinstance(raw_60, (int, float)) and not isinstance(raw_60, bool):
+        out["house_pressure_pa"] = round(float(raw_60) + adjust, 2)
+    if isinstance(raw_10, (int, float)) and not isinstance(raw_10, bool):
+        out["house_pressure_10s_pa"] = round(float(raw_10) + adjust, 2)
+    out["house_pressure_stack_offset_pa"] = round(stack_pa, 2)
+    out["house_pressure_stack_height_m"] = round(h, 2)
+    out["house_pressure_zero_offset_pa"] = round(zero, 2)
+    out["house_pressure_compensated"] = compensated
+    return out
+
+
 __all__ = [
     "ADDRESSES", "CMD_START_DP_AVERAGE", "CMD_STOP", "HousePressureSensor", "MeasurementError",
-    "crc8", "find_sensor", "parse_measurement",
+    "STACK_RHO_G_FACTOR", "apply_pressure_compensation", "crc8", "find_sensor",
+    "parse_measurement", "stack_effect_pa",
 ]
