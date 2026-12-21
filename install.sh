@@ -97,6 +97,12 @@ fi
 runuser -u passivelink-webui -- /opt/dantherm-passivelink-webui/venv/bin/pip install --upgrade pip
 runuser -u passivelink-webui -- /opt/dantherm-passivelink-webui/venv/bin/pip install \
   pyserial==3.5 paho-mqtt PyYAML
+# Optional pressure meter on I2C (1.14.0-beta.42): best effort, the meter stays off without them.
+runuser -u passivelink-webui -- /opt/dantherm-passivelink-webui/venv/bin/pip install -q 'smbus2>=0.4,<1' \
+  || echo "Warning: could not install smbus2; the optional pressure meter stays off until it is installed." >&2
+if getent group i2c >/dev/null; then
+  usermod -aG i2c passivelink-webui || true
+fi
 
 random_token(){ openssl rand -hex 32 2>/dev/null || python3 -c 'import secrets; print(secrets.token_hex(32))'; }
 existing_env=/etc/dantherm-passivelink-webui/gateway.env

@@ -263,7 +263,7 @@ Findings and their thresholds: no crossing even at the limits (a T1/T4 measuring
 
 The report also has the points, the crossing (`crossing.supply_percent`), the old and new ratio (`ratio_old`, `ratio_new`, `ratio_measured`), `recovery_at_balance`, the normal step before and after the fix against the house's need from the airflow plan (`airflow`: `supply_percent_now`, `supply_real_m3h`, `supply_model_m3h`, `supply_percent_new`, `supply_new_m3h`, `extract_m3h`, `required_m3h`; estimates from the fans) and `airflow_text`, a `checklist` of signs of under- and overpressure the owner can check (an outer door that is hard to close means underpressure, a paper at an extract valve, a stove that draws badly), and `method_note`: the calibration finds the **balance through the exchanger**, not the airflow itself (that needs a measurement at the valves).
 
-`house_pressure_pa` (indoor minus outdoor, negative = underpressure) is reserved for a later differential pressure sensor (e.g. on I2C) or Home Assistant: when the engine has it, the report quotes it. No driver exists yet.
+`house_pressure_pa` (indoor minus outdoor, negative = underpressure): since 1.14.0-beta.42 the own pressure meter's 1-minute mean (see [Pressure meter](#pressure-meter-indoor-outdoor-and-controlled-overpressure-1140-beta42)), else a value sent by Home Assistant. When there is one, the report quotes it.
 
 **"Ret det"** (`apply`) sets `balance_ratio_mode` to `fixed`, `balance_duct_ratio` to the suggested ratio (capped to 0.70–1.50), switches the balance on and recalculates every step. When the measured ratio needs supply more than 35 points below extract on a step, it also raises the balance's gap limit `balance_max_gap` to what is needed (at most 50; the 35-point limit is a sanity limit from the first controller, not a Dantherm or fan limit). The previous `balance_ratio_mode`, `balance_duct_ratio`, `balance_enabled` and `balance_max_gap` are kept, and **"Fortryd"** (`undo`) puts them back. A monthly run with `balance_calibration_auto_apply` applies by itself only a "Kun justering" with high confidence.
 
@@ -282,6 +282,25 @@ The WebUI shows the card under Teknik → Blæsertrin & Luftbalance only while t
 ### Intake and exhaust sensors (1-Wire roles `intake`, `exhaust`)
 
 Optional DS18B20 sensors in the outdoor-air duct before the unit (`intake`, "Udeluft ind (før veksleren)") and in the exhaust duct after it (`exhaust`, "Afkast (efter veksleren)"), one sensor per role. While healthy (read within 90 s, −40..60 °C, within 6 K of the unit's T1/T4) they stand in for T1/T4 in the calibration, `supply_recovery_percent` and `extract_recovery_percent`; the control itself keeps the unit's T1/T4. Raw values, never corrected. Fields: `intake_onewire_temperature`, `exhaust_onewire_temperature`, `intake_onewire_status`, `exhaust_onewire_status` (`ok`, `not_configured`, `missing`, `stale`, `range`, `disagree`), `recovery_outdoor_temperature` / `recovery_outdoor_source` (`onewire_intake`/`t1`), `recovery_exhaust_temperature` / `recovery_exhaust_source` (`onewire_exhaust`/`t4`).
+
+## Pressure meter indoor/outdoor and controlled overpressure (1.14.0-beta.42)
+
+An optional Sensirion SDP3x or SDP8xx differential pressure sensor on the Pi's I2C bus (`/dev/i2c-1`, override with `DANTHERM_I2C_DEVICE`). The gateway looks for it on 0x21, 0x22, 0x23 and 0x25, starts continuous measurement with averaging (`0x3615`), reads the 9 bytes about once a second in its own thread (CRC-8 0x31/0xFF checked, pressure = raw / the scale factor the sensor sends, temperature = raw / 200) and keeps the last minute. The RS485 control never waits for I2C. Wiring and hoses: [Trykmåler inde/ude](trykmaaler.da.md).
+
+State (`GET /api/controller/state`), all `null` without a fresh value (the last value older than 5 s):
+
+- `house_pressure_pa`: indoor minus outdoor, 1-minute mean in Pa (positive = overpressure; needs 20 values);
+- `house_pressure_10s_pa`: the 10-second mean (needs 5 values), used by the controlled overpressure;
+- `house_pressure_temperature` (°C, the sensor's own), `house_pressure_age_seconds`, `house_pressure_read_errors`, `house_pressure_inverted`;
+- `house_pressure_status`: `ok`, `starting`, `no_driver` (smbus2 missing), `no_bus` (I2C off), `no_access` (the service user is not in the group `i2c`), `not_found`, `lost`; `house_pressure_sensor` (e.g. `SDP8xx på 0x25 (±125 Pa)`); `house_pressure_note`: one plain-Danish line while there is no working meter (shown under Diagnostik), else `null`.
+
+Without a bus, driver or sensor the reader logs one line, looks again every 5 minutes and reports no values, so Home Assistant creates no entities.
+
+Settings (`POST /api/controller/config` or `/command`): `overpressure_enabled` (bool, default `false`), `overpressure_target_pa` (1.0..5.0, default 3.0), `overpressure_max_minutes` (5..180, default 30), `house_pressure_invert` (bool, default `false`; turns the sign of every value when the hoses sit the other way round; admin keys only, not a "control" key).
+
+**Controlled overpressure** (MK1 only): the fireplace pattern the Pi writes every second is register 68 = 0, 76 = 1, 67 = supply percent, 66 = 0. Normally 67 is the supply the unit ran with when the fireplace started (`fireplace_base_supply_percent` in the gateway state). With `overpressure_enabled` and a fresh value the controller moves only that supply percent (hardware action `fireplace_supply`, written at once and then every second in the pattern; `null` = the fireplace's own): it holds `overpressure_target_pa` ± 0.5 Pa on the 10-second mean, waits 30 s between changes and moves at most 2 points (1 point per Pa); after a change that overshot it only turns back when more than 1 Pa off. Above 5 Pa it always goes down, 3 points every 10 s. Limits: the supply of the lowest and the highest fan step (above 5 Pa down to 20 %, never 0, which would be standby). It never raises the supply during the frost lock, the unit's own frost protection or with supply air under 10 °C (and goes back to the fireplace's own supply then). It stands down, and the fireplace runs with its own supply exactly as before, when the fireplace ends, on standby or bonfire, while the HCP4 panel is master, 30 s after the measurement is lost, and after `overpressure_max_minutes` (until the next fireplace). Not offered on an HCH5 MKII (its own fireplace mode). Stopping the fireplace restores the saved pair as always.
+
+State: `overpressure_active`, `overpressure_status` (`off`, `waiting_fireplace`, `waiting_base`, `no_measurement`, `holding`, `raising`, `lowering`, `too_high`, `frost`, `standby`, `bonfire`, `panel`, `max_time`, `unsupported`, `error`), `overpressure_text` (plain Danish), `overpressure_supply_percent`, `overpressure_remaining_seconds`.
 
 ## Extract duct sensor (1-Wire role `extract_duct`)
 

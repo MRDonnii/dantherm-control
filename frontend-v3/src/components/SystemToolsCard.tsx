@@ -135,6 +135,12 @@ export function SystemToolsCard({ unit, controller, csrf }: { unit: Dict; contro
         </div>
       )}
 
+      {str(controller.house_pressure_note) !== "" && (
+        <div role="note" style={{ fontSize: "0.8rem", color: "var(--text-secondary)", marginTop: 12 }}>
+          {str(controller.house_pressure_note)}
+        </div>
+      )}
+
       {lines.length > 0 && (
         <div className="table-wrap" style={{ marginTop: 14 }}>
           <table className="data-table">

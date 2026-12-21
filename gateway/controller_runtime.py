@@ -27,6 +27,8 @@ from air_balance import HeatBalanceLearner, adopt, balance_from_temperatures, su
 import balance_calibration as calibration_rules
 from balance_calibration import BalanceCalibration, build_report, efficiencies
 from onewire_extras import OneWireExtras
+from house_pressure import HousePressureSensor
+from overpressure import OverpressureControl, OverpressureInputs
 import extract_duct_sensor
 from extract_duct_sensor import ExtractAirChooser, T3OffsetLearner
 from afterheat_air_source import AIR_RANGE_C, ONEWIRE_STALE_S, AirChoice, AirSourceSelector, suggest_after_coil
@@ -200,6 +202,11 @@ class ControllerRuntime:
         self._frost_lock_logged: bool | None = None
         # Extra 1-Wire sensors (T2 before the coil, loft, ...), read in the background.
         self.onewire = OneWireExtras(lambda: self.config.data.get("onewire_roles") or {})
+        # The pressure meter indoor/outdoor on I2C (house_pressure.py), read in its own thread, and
+        # the controlled overpressure during the fireplace mode (overpressure.py, off by default).
+        self.house_pressure = HousePressureSensor(invert=lambda: self.config.data.get("house_pressure_invert") is True)
+        self.overpressure = OverpressureControl()
+        self.overpressure_view: dict[str, object] = {}
         # Which optional parts exist (HAC 1, afterheat, water sensors, valve); see hardware_profile.
         self.hardware_profile = HardwareProfile(self.config.data, self.config.save, self.config.lock)
         # Which after-coil air the Pi steers by: HAC1's T2AH or the own 1-Wire sensor (afterheat_air_source).
@@ -1120,6 +1127,66 @@ class ControllerRuntime:
                     and AIR_RANGE_C[0] <= own <= AIR_RANGE_C[1]):
                 return float(own), "onewire_after_coil"
         return (t2ah, "hac1_t2ah_fallback") if t2ah is not None else (None, None)
+
+    def _profile_supply_range(self) -> tuple[int, int]:
+        """Supply percent of the lowest and the highest fan step in use."""
+        top = self.config.max_level()
+        supplies = []
+        for level, profile in (self.config.data.get("profiles") or {}).items():
+            try:
+                if 1 <= int(level) <= top:
+                    supplies.append(int(profile["supply"]))
+            except (TypeError, ValueError, KeyError):
+                continue
+        return (min(supplies), max(supplies)) if supplies else (30, 70)
+
+    def _update_overpressure(self, now: float | None = None) -> dict[str, object]:
+        """Controlled overpressure (overpressure.py): the supply wish inside the fireplace pattern.
+
+        Runs every tick before anything is written (under apply_lock). The engine sends the
+        wish (fireplace_supply_wish) with the fireplace in apply(); None = the fireplace's own.
+        """
+        now = time.monotonic() if now is None else now
+        d = self.config.data
+        state = self.gateway_state
+        flags = self.engine.last_flags
+        low, high = self._profile_supply_range()
+        fireplace_running = state.get("fireplace_gateway") == "ON"
+        base = state.get("fireplace_base_supply_percent") if fireplace_running else None
+        supply_air = self._fireplace_supply_temperature()
+        try:
+            inputs = OverpressureInputs(
+                enabled=d.get("overpressure_enabled") is True,
+                target_pa=float(d.get("overpressure_target_pa", 3.0)),
+                max_minutes=int(d.get("overpressure_max_minutes", 30)),
+                fireplace=d.get("fireplace") is True,
+                pressure_pa=self.house_pressure.snapshot().get("house_pressure_10s_pa"),
+                base_supply=int(base) if isinstance(base, (int, float)) and not isinstance(base, bool) else None,
+                min_supply=low, max_supply=high,
+                writes_allowed=self.master.writes_allowed(),
+                standby=flags.get("standby_active") is True,
+                bonfire=flags.get("bonfire_active") is True,
+                frost=d.get("frost_lock_latched") is True or state.get("unit_frost_protection") is True,
+                cold_supply=supply_air is not None and supply_air < FIREPLACE_COLD_SUPPLY_C + 1.0,
+                supported=(getattr(self.engine.hardware, "set_fireplace_supply", None) is not None
+                           and state.get("gateway_mode") != "mk2_controller"),
+            )
+            result = self.overpressure.update(now, inputs)
+        except Exception as error:  # noqa: BLE001 - the overpressure must never stop the controller
+            LOG.warning("Overpressure control failed: %s", error)
+            self.overpressure.reset()
+            result = self.overpressure._result("error", "Fejl i styret overtryk. Pejsefunktionen kører som normalt.")
+        self.engine.fireplace_supply_wish = result.get("overpressure_supply_wish")  # type: ignore[assignment]
+        self.overpressure_view = result
+        return result
+
+    def _house_pressure_snapshot(self) -> dict[str, object]:
+        """The pressure meter's values and the controlled overpressure's status for the state."""
+        view = {key: value for key, value in self.overpressure_view.items() if key != "overpressure_supply_wish"}
+        if not view:
+            view = {"overpressure_active": False, "overpressure_status": "off", "overpressure_text": "Slået fra.",
+                    "overpressure_supply_percent": None, "overpressure_remaining_seconds": None}
+        return {**self.house_pressure.snapshot(), **view}
 
     def _fireplace_signal_active(self, now: float) -> bool:
         if self.fireplace_signal_until is None or now > self.fireplace_signal_until:
@@ -2314,8 +2381,11 @@ class ControllerRuntime:
                 "intake_ok": self.recovery_air()["recovery_outdoor_source"] == "onewire_intake"}
 
     def _house_pressure(self) -> float | None:
-        """Indoor minus outdoor pressure in Pa (negative: underpressure), reserved for a later
-        differential pressure sensor (or Home Assistant); None until one exists."""
+        """Indoor minus outdoor pressure in Pa (negative: underpressure): the own pressure meter's
+        60 s mean (1.14.0-beta.42), else one sent by Home Assistant; None without either."""
+        own = self.house_pressure.snapshot().get("house_pressure_pa")
+        if isinstance(own, (int, float)) and not isinstance(own, bool):
+            return float(own)
         value = self.engine.external.get("house_pressure_pa")
         return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
@@ -2585,6 +2655,7 @@ class ControllerRuntime:
             "attic_temperature": self.onewire.by_role("attic"),
             **self._extract_duct_loss(),
             **self._extract_duct_status(),
+            **self._house_pressure_snapshot(),
             "actual_supply_before_heater_temperature_source": before_source,
             "actual_supply_before_heater_age_seconds": round(sample_age, 1) if sample_age is not None else None,
             "actual_supply_air_temperature": supply_air,
@@ -2874,6 +2945,7 @@ class ControllerRuntime:
             if self.config.data.get("mode") == "smart_auto" and self._smart_inputs_fresh():
                 self._recalculate_smart_demand()
             self._evaluate_master()
+            self._update_overpressure()
             if not self.master.writes_allowed():
                 self.engine.resolve()
                 self.engine.want_valve("Pi er ikke master", keep_hold=self._master_pending())
@@ -3043,6 +3115,8 @@ class ControllerRuntime:
             self._recalculate_smart_demand()
         self._evaluate_master()
         if not self.master.writes_allowed():
+            with self.apply_lock:
+                self._update_overpressure()
             self._publish_history_values(self.engine.resolve())
             self.engine.want_valve("Pi er ikke master", keep_hold=self._master_pending())
             self._note_frost_lock()
@@ -3208,6 +3282,7 @@ class ControllerRuntime:
         self.thread = threading.Thread(target=self._run, name="hch-controller", daemon=True)
         self.thread.start()
         self.onewire.start()
+        self.house_pressure.start()
         self.valve_driver.start()
 
     def stop(self) -> None:
@@ -3215,6 +3290,10 @@ class ControllerRuntime:
         if self.thread:
             self.thread.join(timeout=self.tick_seconds + 2)
             self.thread = None
+        try:
+            self.house_pressure.stop()
+        except Exception:  # noqa: BLE001 - shutdown must finish
+            LOG.exception("Unable to stop the pressure meter reader")
         # The Shelly off once more (the relay gives the valve back to HAC1) before the gateway
         # restores HAC1's own setpoint (run() and run_mk2() both stop the runtime first). The
         # driver's stop is bounded (shelly_valve.STOP_DEADLINE_S, 10 s), so join + stop stay well

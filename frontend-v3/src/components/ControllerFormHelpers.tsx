@@ -87,6 +87,8 @@ export const CONTROLLER_NUMERIC_KEYS: ReadonlySet<string> = new Set<string>([
   "balance_duct_ratio",
   "airflow_max_m3h",
   "t2_offset_k",
+  "overpressure_target_pa",
+  "overpressure_max_minutes",
 ]);
 
 export function useControllerConfigForm({

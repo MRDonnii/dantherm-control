@@ -43,6 +43,7 @@ from afterheat_water import WaterSide
 from afterheat_air_source import AIR_SOURCE_DEFAULT, AIR_SOURCES
 from hardware_profile import AFTERHEAT_INSTALLED_CHOICES, AFTERHEAT_INSTALLED_DEFAULT
 from hardware_profile import clean_choice as clean_installed_choice
+from overpressure import MAX_MINUTES_RANGE as OVERPRESSURE_MAX_MINUTES_RANGE, TARGET_RANGE as OVERPRESSURE_TARGET_RANGE
 from shelly_valve import HOST_ERROR as SHELLY_HOST_ERROR, MAC_ERROR as SHELLY_MAC_ERROR
 from shelly_valve import ValveLink, clean_host as clean_shelly_host, clean_mac as clean_shelly_mac
 from afterheat_control import ALGORITHM_DEFAULT as AFTERHEAT_ALGORITHM_DEFAULT, ALGORITHMS as AFTERHEAT_ALGORITHMS
@@ -305,12 +306,16 @@ class HardwareAdapter:
         set_fireplace: Callable[[bool], object] | None = None,
         set_afterheat_setpoint: Callable[[int | None], object] | None = None,
         set_standby: Callable[[bool], object] | None = None,
+        set_fireplace_supply: Callable[[int | None], object] | None = None,
     ) -> None:
         self.write_fan_pair = write_fan_pair
         self.set_bypass = set_bypass
         self.set_fireplace = set_fireplace
         self.set_afterheat_setpoint = set_afterheat_setpoint
         self.set_standby = set_standby
+        # Controlled overpressure: the supply percent inside the running fireplace pattern
+        # (None = the fireplace's own). Only the MK1 gateway has it.
+        self.set_fireplace_supply = set_fireplace_supply
 
 
 class ControllerState:
@@ -526,6 +531,14 @@ class ControllerState:
         # afterheat coil stays below FIREPLACE_COLD_SUPPLY_C: with the extract
         # fan stopped there is no heat recovery. Off until chosen.
         "fireplace_cold_guard_enabled": False,
+        # Controlled overpressure (1.14.0-beta.42, overpressure.py): while the fireplace mode runs, the
+        # supply percent inside the fireplace pattern is moved so the measured pressure indoor minus
+        # outdoor stays at the target. Off until chosen; only with the pressure meter on I2C.
+        "overpressure_enabled": False,
+        "overpressure_target_pa": 3.0,
+        "overpressure_max_minutes": 30,
+        # The pressure meter's hoses the other way round: the sign of every value is turned.
+        "house_pressure_invert": False,
         # A humidity rise (shower, cooking) only boosts when the room RH is at
         # least this high; 0 = any RH (as before). Saves moisture in dry air.
         "humidity_rise_min_rh": 0.0,
@@ -920,7 +933,8 @@ class ControllerState:
                  "top_level_limit_enabled", "dry_release_steps_enabled", "vacation_afterheat_enabled",
                  "cooling_afterheat_hold_enabled", "dry_dynamic_enabled",
                  "dry_co2_soft_enabled", "afterheat_shelly_ble", "afterheat_valve_pulse_enabled",
-                 "balance_calibration_monthly", "balance_calibration_auto_apply")
+                 "balance_calibration_monthly", "balance_calibration_auto_apply",
+                 "overpressure_enabled", "house_pressure_invert")
     TIME_KEYS = (("night_cool_start", "Natkøling start", "23:00"), ("night_cool_end", "Natkøling slut", "07:00"))
 
     def _sanitize_advanced(self) -> None:
@@ -1076,6 +1090,7 @@ class ControllerState:
         ("afterheat_valve_min_percent", 1.0, 30.0), ("afterheat_valve_max_percent", 20.0, 100.0),
         ("afterheat_shelly_relay_min_w", 0.0, 20.0),
         ("afterheat_valve_motor_s_per_percent", 0.0, 10.0), ("afterheat_valve_crack_percent", 0.0, 40.0),
+        ("overpressure_target_pa", *OVERPRESSURE_TARGET_RANGE),
     )
     ADVANCED_INTS = (
         ("house_bathrooms", 0, 10), ("house_utility_rooms", 0, 10),
@@ -1083,6 +1098,7 @@ class ControllerState:
         ("afterheat_room_min", 10, 35), ("afterheat_room_max", 10, 35),
         ("afterheat_room_step_minutes", 2, 60), ("fireplace_afterrun_minutes", 0, 120),
         ("fireplace_max_hours", 1, 24), ("dry_max_level", 1, None), ("pm25_max_level", 1, None),
+        ("overpressure_max_minutes", *OVERPRESSURE_MAX_MINUTES_RANGE),
         ("bathroom_rise_minutes", 3, 30), ("bathroom_max_minutes", 0, 720),
         ("winter_level", 1, None), ("winter_hold_minutes", 5, 240),
         ("dry_hold_minutes", 1, 240), ("dry_release_step_ppm", 50, 500),
@@ -1809,7 +1825,9 @@ class ControllerState:
         "afterheat_room_min", "afterheat_room_max", "afterheat_room_step_minutes",
         "afterheat_room_source", "fireplace_auto_enabled", "fireplace_auto_source",
         "fireplace_auto_on_temp", "fireplace_auto_off_temp", "fireplace_afterrun_minutes",
-        "fireplace_max_hours", "fireplace_cold_guard_enabled", "humidity_rise_min_rh", "humidity_smart_enabled", "outdoor_humidity_source", "duct_extract_source",
+        "fireplace_max_hours", "fireplace_cold_guard_enabled",
+        "overpressure_enabled", "overpressure_target_pa", "overpressure_max_minutes", "house_pressure_invert",
+        "humidity_rise_min_rh", "humidity_smart_enabled", "outdoor_humidity_source", "duct_extract_source",
         "duct_rooms_offset_k", "duct_t3_offset_k",
         "t2_offset_k",
         "humidity_margin_gm3", "dry_protection_enabled", "dry_rh_limit", "dry_max_level",
@@ -1855,6 +1873,8 @@ class ControllerState:
         "fireplace_auto_on_temp": "Pejs start", "fireplace_auto_off_temp": "Pejs stop",
         "fireplace_afterrun_minutes": "Efterløb", "fireplace_max_hours": "Maks. varighed",
         "fireplace_cold_guard_enabled": "Pejs stopper ved kold indblæsning",
+        "overpressure_enabled": "Styret overtryk", "overpressure_target_pa": "Overtryk mål",
+        "overpressure_max_minutes": "Overtryk højst i minutter", "house_pressure_invert": "Trykmåler vendt om",
         "humidity_rise_min_rh": "Fugtstigning tæller fra",
         "humidity_margin_gm3": "Fugtmargin", "dry_rh_limit": "Tør luft-grænse",
         "dry_max_level": "Maks. trin ved tør luft", "dry_hold_minutes": "Tør luft: mindste tid",
@@ -2390,6 +2410,9 @@ class ControllerEngine:
         # {"level", "supply", "extract", "step", "steps", "until" (monotonic)}. Never stored.
         self.calibration_hold: dict[str, object] | None = None
         self.last_flags: dict[str, bool] = {}
+        # Controlled overpressure: the supply percent the runtime wants inside the fireplace
+        # pattern (overpressure.py), None for the fireplace's own. Set by the runtime every tick.
+        self.fireplace_supply_wish: int | None = None
         self.last_effective_bypass = "off"
         self.last_valve: dict[str, object] = {}
         self.current_auto_level: int | None = None
@@ -4150,6 +4173,26 @@ class ControllerEngine:
             keep_retrying=frost_lock,
         )
 
+    def _apply_fireplace_supply(self, fireplace: bool) -> None:
+        """Controlled overpressure: the supply percent inside the fireplace pattern.
+
+        Sent only while the fireplace runs and the runtime wants a value; once it stops wanting
+        one, None gives the fireplace its own supply back. Nothing is sent when nothing was ever
+        asked for. Resent every minute while on, like the fireplace itself (a gateway restarted
+        in between has forgotten it).
+        """
+        setter = getattr(self.hardware, "set_fireplace_supply", None)
+        if setter is None:
+            return
+        wish = self.fireplace_supply_wish if fireplace else None
+        if wish is not None:
+            wish = int(wish)
+        try:
+            self._call("fireplace_supply", wish, setter, wish,
+                       refresh_seconds=FIREPLACE_REFRESH_SECONDS if wish is not None else None)
+        except Exception:  # noqa: BLE001 - kept in pending_commands and retried; never holds back the other writes
+            pass
+
     def apply(self) -> dict[str, object]:
         """Apply only changed desired values; arbitration is enforced below this layer."""
         snapshot = self.resolve()
@@ -4179,6 +4222,7 @@ class ControllerEngine:
                    refresh_seconds=FIREPLACE_REFRESH_SECONDS if fireplace else None)
         if previous_fireplace is True and not fireplace:
             self.last_applied.pop("fan_pair", None)
+        self._apply_fireplace_supply(fireplace and not standby)
         bypass = str(snapshot.get("effective_bypass", snapshot["bypass"]))
         if self.hardware.set_bypass is not None:
             self._call("bypass", bypass, self.hardware.set_bypass, bypass)

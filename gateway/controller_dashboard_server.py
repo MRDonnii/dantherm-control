@@ -60,6 +60,7 @@ API_ADMIN_ONLY_KEYS = frozenset({
     "fan_step_count", "six_step_source",
     "balance_calibration_action", "balance_calibration_monthly", "balance_calibration_auto_apply",
     "t2_offset_k", "duct_t3_offset_k", "duct_extract_source",
+    "house_pressure_invert",
 })
 
 # Sign-in from Kontrolrum is an extra. If the module cannot be loaded the WebUI

@@ -55,6 +55,14 @@ fi
 if ! "${venv}/bin/python" -c 'import cryptography' 2>/dev/null; then
   "${venv}/bin/pip" install -q 'cryptography>=38' || echo "Warning: could not install cryptography; Web Push notifications stay disabled until installed." >&2
 fi
+# Optional pressure meter on I2C (1.14.0-beta.45): the bus belongs to the group i2c, and the
+# reader needs smbus2. Best effort only - without them the meter just stays switched off.
+if getent group i2c >/dev/null && ! id -nG passivelink-webui 2>/dev/null | tr ' ' '\n' | grep -qx i2c; then
+  usermod -aG i2c passivelink-webui || echo "Warning: could not add passivelink-webui to the group i2c." >&2
+fi
+if ! "${venv}/bin/python" -c 'import smbus2' 2>/dev/null; then
+  "${venv}/bin/pip" install -q --retries 1 --timeout 15 'smbus2>=0.4,<1' || echo "Warning: could not install smbus2; the pressure meter stays off until it is installed." >&2
+fi
 
 read_env() {
   local key=$1

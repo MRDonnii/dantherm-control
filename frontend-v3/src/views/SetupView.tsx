@@ -68,7 +68,7 @@ export function SetupView({
         <>
           <ControllerHardwarePanel
             key="balance"
-            sections={["fanSteps", "autoBalance"]}
+            sections={["fanSteps", "autoBalance", "pressure"]}
             controller={controller}
             csrf={csrf}
             onUpdated={onUpdated}
