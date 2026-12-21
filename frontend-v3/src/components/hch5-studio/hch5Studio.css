@@ -282,13 +282,14 @@ html[data-theme="light"] .hch5s-wrap {
 .hch5s-fan-ico.is-ccw svg { animation: hch5sSpin var(--fan-dur, 1.8s) linear infinite reverse; }
 .hch5s-fans-card.is-stopped .hch5s-fan-ico svg { animation-play-state: paused; opacity: 0.45; }
 
-.hch5s-fan-txt { min-width: 0; flex: 1 1 auto; }
-.hch5s-fan-txt small { display: block; font-size: 9.5px; font-weight: 700; color: var(--text-secondary); line-height: 1.1; }
+.hch5s-fan-txt { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; }
+.hch5s-fan-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
+.hch5s-fan-txt small { display: block; font-size: 9.5px; font-weight: 700; color: var(--text-secondary); line-height: 1.1; white-space: nowrap; }
 .hch5s-fan-txt strong {
   display: flex;
   align-items: baseline;
-  gap: 2px;
-  font-size: clamp(11.5px, 1vw, 13.5px);
+  gap: 3px;
+  font-size: clamp(11.5px, 0.95vw, 13.5px);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
@@ -296,14 +297,15 @@ html[data-theme="light"] .hch5s-wrap {
 }
 .hch5s-fan-txt strong em { font-style: normal; font-size: 8.5px; font-weight: 650; color: var(--text-secondary); }
 .hch5s-fan-pct {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
-  padding: 2px 5px;
+  padding: 1px 5px;
   border-radius: 6px;
   background: color-mix(in srgb, var(--fc, #38bdf8) 16%, transparent);
   color: var(--fc, #38bdf8);
   flex: none;
+  line-height: 1.25;
 }
 
 /* ==================== 2.5D HCH5 SVG STYLING ==================== */

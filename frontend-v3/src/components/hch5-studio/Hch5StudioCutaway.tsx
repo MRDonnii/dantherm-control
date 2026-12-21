@@ -555,10 +555,12 @@ export function Hch5StudioCutaway({
               >
                 <span className="hch5s-fan-ico is-cw"><MiniFanIcon /></span>
                 <div className="hch5s-fan-txt">
-                  <small>Tilluft</small>
+                  <div className="hch5s-fan-top">
+                    <small>Tilluft</small>
+                    <span className="hch5s-fan-pct">{supplyPct !== null ? `${Math.round(supplyPct)}%` : "—"}</span>
+                  </div>
                   <strong>{supplyRpm !== null ? fmtInt(supplyRpm) : "—"}<em>RPM</em></strong>
                 </div>
-                <span className="hch5s-fan-pct">{supplyPct !== null ? `${Math.round(supplyPct)}%` : "—"}</span>
               </button>
               <button
                 type="button"
@@ -568,10 +570,12 @@ export function Hch5StudioCutaway({
               >
                 <span className="hch5s-fan-ico is-ccw"><MiniFanIcon /></span>
                 <div className="hch5s-fan-txt">
-                  <small>Fraluft</small>
+                  <div className="hch5s-fan-top">
+                    <small>Fraluft</small>
+                    <span className="hch5s-fan-pct">{extractPct !== null ? `${Math.round(extractPct)}%` : "—"}</span>
+                  </div>
                   <strong>{extractRpm !== null ? fmtInt(extractRpm) : "—"}<em>RPM</em></strong>
                 </div>
-                <span className="hch5s-fan-pct">{extractPct !== null ? `${Math.round(extractPct)}%` : "—"}</span>
               </button>
             </div>
           </div>

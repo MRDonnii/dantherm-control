@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.14.0-beta.48 — 2026-12-21
+- **HCH5 3D Ventilator-kort rettet for tekst-overlap:** Procent-pillen (`39%` / `40%`) sidder nu rent på øverste linje ud for *Tilluft* / *Fraluft*, så 4-cifrede omdrejningstal (`1.494 RPM`) har fuld bredde på nederste linje uden at overlappe procenten.
+
 ## 1.14.0-beta.47 — 2026-12-21
 - **Filter- og balancevagt på hustrykket (`pressure_drift.py`):** Overvåger stille-drift-medianen (7 dage) mod et gemt eller automatisk 14-dages udgangspunkt og advarer, hvis undertrykket kryber dybere (indblæsningsfilter sætter sig) eller stiger mod overtryk (udsugningsfilter / ubalance). Inkl. knappen *Gem nuværende tryk som udgangspunkt* i kortet *Trykmåler & styret overtryk*.
 - **Sommer-natkøling (DMI-prognose) i Studio v3:** Nyt funktionskort under *Komfort → Sommer-natkøling (DMI-prognose)* med live visning af DMI's prognose for næste døgn, 5-dages sæsonsnit, natvindue, startgrænser, minimum rumtemperatur og blæsertrin.
