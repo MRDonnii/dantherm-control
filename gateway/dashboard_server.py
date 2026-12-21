@@ -41,16 +41,20 @@ HISTORY_FIELDS = ("humidity", "outdoor_temp", "supply_temp", "extract_temp", "ex
                   "status_code",
                   # Added 1.14.0-beta.32: extract_temp is the own duct sensor while it is healthy; the unit's own T3
                   # and whether the duct sensor was in use (0/1), so a change of basis shows in the history.
-                  "extract_temp_raw", "extract_air_from_duct")
+                  "extract_temp_raw", "extract_air_from_duct",
+                  # Added 1.14.0-beta.46: optional I2C differential pressure meter (indoor minus outdoor, Pa) and its temperature.
+                  "house_pressure_pa", "house_pressure_temperature")
 # Values outside these limits are sensor glitches (T1 read 655 C for a day before the signed decode): they are
 # never stored, and rows stored before are read as missing and cleaned when the history is opened.
-AIR_RANGE, WATER_RANGE = (-50.0, 60.0), (-20.0, 110.0)
+AIR_RANGE, WATER_RANGE, PRESSURE_RANGE = (-50.0, 60.0), (-20.0, 110.0), (-150.0, 150.0)
 HISTORY_RANGES = {**{field: AIR_RANGE for field in ("outdoor_temp", "supply_temp", "extract_temp", "exhaust_temp",
                                                       "heating_coil_after_temperature", "heating_coil_frost_temperature",
                                                       "afterheat_before_temperature",
                                                       "afterheat_after_onewire_temperature",
-                                                      "supply_air_temperature", "extract_temp_raw")},
-                  **{field: WATER_RANGE for field in ("flow_temperature", "return_temperature")}}
+                                                      "supply_air_temperature", "extract_temp_raw",
+                                                      "house_pressure_temperature")},
+                  **{field: WATER_RANGE for field in ("flow_temperature", "return_temperature")},
+                  "house_pressure_pa": PRESSURE_RANGE}
 HISTORY_SENSOR_MARKERS = {
     "humidity": "humidity_sample_fresh",
     "co2": "co2_sample_fresh",

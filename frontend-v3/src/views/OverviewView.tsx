@@ -5,6 +5,7 @@ import {
   Fan,
   Filter,
   Flame,
+  Gauge,
   Leaf,
   Wind,
 } from "lucide-react";
@@ -322,10 +323,38 @@ export function OverviewView({
     Array.isArray(controller.diagnostics_alarms) ? controller.diagnostics_alarms : []
   ) as AlarmItem[];
 
+  // Optional I2C house differential pressure (indoor minus outdoor, Pa)
+  const pressurePa = num(controller.house_pressure_pa);
+  const pressure10sPa = num(controller.house_pressure_10s_pa);
+  const pressureTemp = num(controller.house_pressure_temperature);
+  const pressureStatus = str(controller.house_pressure_status);
+  const hasPressure = pressureStatus === "ok" || pressurePa !== null;
+  const fmtSignedPa = (v: number | null) => {
+    if (v === null) return "—";
+    const text = Math.abs(v).toLocaleString("da-DK", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    return `${v > 0 ? "+" : v < 0 ? "−" : ""}${text}`;
+  };
+  const pressureAccent =
+    pressurePa === null
+      ? "var(--accent-blue)"
+      : Math.abs(pressurePa) > 5
+        ? "var(--accent-amber)"
+        : pressurePa > 0.5
+          ? "var(--accent-green)"
+          : "var(--accent-teal)";
+  const pressureLabel =
+    pressurePa === null
+      ? "Venter på måling"
+      : pressurePa > 0.5
+        ? "Overtryk i huset"
+        : pressurePa < -0.5
+          ? "Undertryk i huset"
+          : "Næsten i balance";
+
   return (
     <>
-      {/* Top 4 KPI tiles */}
-      <section className="kpi-strip" aria-label="Nøgletal">
+      {/* Top KPI tiles (4 standard, 5 when I2C pressure meter is active) */}
+      <section className={hasPressure ? "kpi-strip has-5" : "kpi-strip"} aria-label="Nøgletal">
         <button type="button" className="kpi-tile" style={accent("var(--accent-blue)")} onClick={() => setZone("fans")}>
           <div className="kpi-label">
             <span>Blæser &amp; Luftmængde</span>
@@ -410,6 +439,31 @@ export function OverviewView({
             </div>
             <div className="kpi-sub">Indblæsning {fmtTemp(supplyTemp)}</div>
             <KpiMeter value={filterSat !== null ? filterSat / 100 : filterLife !== null ? filterLife / 100 : null} />
+          </button>
+        )}
+
+        {hasPressure && (
+          <button
+            type="button"
+            className="kpi-tile"
+            style={accent(pressureAccent)}
+            onClick={() => setChartKey("pressure")}
+            title="Klik for at se graf over hustryk (inde − ude)"
+          >
+            <div className="kpi-label">
+              <span>Hustryk (inde − ude)</span>
+              <span className="kpi-icon"><Gauge size={15} /></span>
+            </div>
+            <div className="kpi-value">
+              <AnimatedNumber value={pressurePa} format={v => fmtSignedPa(v)} />
+              <small>Pa</small>
+            </div>
+            <div className="kpi-sub">
+              {pressureLabel}
+              {pressure10sPa !== null ? ` · 10s ${fmtSignedPa(pressure10sPa)} Pa` : ""}
+              {pressureTemp !== null ? ` · ${fmtTemp(pressureTemp, 1)}` : ""}
+            </div>
+            <KpiMeter value={pressurePa === null ? null : Math.min(1, Math.max(0, (pressurePa + 5) / 10))} />
           </button>
         )}
       </section>

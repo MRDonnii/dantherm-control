@@ -4,6 +4,7 @@ import {
   Droplets,
   Fan,
   Flame,
+  Gauge,
   RefreshCw,
   Snowflake,
   Thermometer,
@@ -84,6 +85,8 @@ const PLAUSIBLE_BOUNDS: Record<string, [number, number]> = {
   fan_supply_percent: [0, 100],
   fan_extract_percent: [0, 100],
   heat_recovery_efficiency: [0, 100],
+  house_pressure_pa: [-150, 150],
+  house_pressure_temperature: [-30, 80],
 };
 
 function cleanSamples(raw: Record<string, unknown>[]): Sample[] {
@@ -567,6 +570,54 @@ function getSensorConfig(
         ],
         rightUnit: "%",
         leftMinSpan: 100,
+      };
+
+    case "pressure":
+      return {
+        title: "Hustryk · Inde − Ude (Pa)",
+        note: "Trykforskellen mellem inde i huset og loft/ude. Negativt tal er undertryk i huset (normal drift); positivt tal er overtryk (fx ved pejsefunktion).",
+        icon: <Gauge size={18} style={{ color: "var(--accent-blue)" }} />,
+        liveValue: num(controller.house_pressure_pa),
+        primary: {
+          id: "house_pressure_pa",
+          key: "house_pressure_pa",
+          label: "Hustryk",
+          unit: "Pa",
+          decimals: 1,
+          color: "var(--accent-blue)",
+          axis: "left",
+        },
+        comparisons: [
+          {
+            id: "fan_supply_percent",
+            key: "fan_supply_percent",
+            label: "Indblæsning %",
+            unit: "%",
+            decimals: 0,
+            color: "var(--accent-teal)",
+            dashed: true,
+            axis: "right",
+          },
+          {
+            id: "fan_extract_percent",
+            key: "fan_extract_percent",
+            label: "Udsugning %",
+            unit: "%",
+            decimals: 0,
+            color: "var(--accent-purple)",
+            dashed: true,
+            axis: "right",
+          },
+        ],
+        referenceLine: {
+          value: 0,
+          label: "Balance (0 Pa)",
+          unit: "Pa",
+          decimals: 0,
+          color: "var(--text-muted)",
+        },
+        rightUnit: "%",
+        leftMinSpan: 4,
       };
   }
 }

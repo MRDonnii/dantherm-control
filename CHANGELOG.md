@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.14.0-beta.46 — 2026-12-21
+- **Hustryk (inde − ude) på Overblik og med graf i Historik:** Når en Sensirion SDP-trykmåler er tilsluttet på I2C, logger Pi'en nu både hustryk (`house_pressure_pa`) og målerens temperatur (`house_pressure_temperature`) i 30-dages historikken.
+  - **Overblik:** Nyt klikbart nøgletal-kort **Hustryk (inde − ude)** med live tryk i Pa, retning (*Undertryk / Næsten i balance / Overtryk*), 10 s-middel og målerens temperatur; klik åbner en live 6t/24t/7d/30d graf-modal med `0 Pa`-balancelinje og blæsere til sammenligning.
+  - **Historik:** Nyt synkroniseret grafpanel **Hustryk (inde − ude)** med `0 Pa`-balancelinje og måler-temperatur (skjules automatisk på anlæg uden trykmåler).
+
 ## 1.14.0-beta.45 — 2026-12-21
 - **Trykmåler inde/ude (valgfri):** En lille trykmåler fra Sensirion (SDP3x eller SDP8xx) kan nu sættes på Pi'ens I2C-stifter. Pi'en finder den selv, læser den cirka én gang i sekundet i sin egen tråd (styringen af anlægget venter aldrig på den) og viser trykket inde minus ude over 1 minut og 10 sekunder samt målerens temperatur. Plus er overtryk i huset. Sidder slangerne omvendt, rettes det med **Slangerne sidder omvendt**. Uden I2C eller uden måler sker der ingenting: én linje under *System → Værktøjer*, ingen nye enheder i Home Assistant. Guide til ledninger, slanger og I2C: [Trykmåler inde/ude](docs/trykmaaler.da.md).
 - **Styret overtryk under pejsefunktion (slået fra, til afprøvning):** Mens pejsefunktionen kører, kan Pi'en holde et lille overtryk i huset (mål 1–5 Pa, normalt 3 Pa), så røg ikke suges ind. Den skruer kun for luften ind i pejsefunktionen, langsomt og roligt: et halvt minut mellem ændringerne, højst 2 procent ad gangen, aldrig under laveste eller over højeste trin. Over 5 Pa skrues der altid ned. Den skruer aldrig op under frostsikring eller med kold luft ind, og den stopper efter den valgte tid (normalt 30 min), når pejsefunktionen slutter, uden frisk måling, ved standby, bål i haven, eller når panelet bruges. Kortet **Trykmåler & styret overtryk** under *Opsætning → Luftbalance & indregulering* viser med almindelige ord, hvad den gør og hvorfor. Kun HCH5 MK1.

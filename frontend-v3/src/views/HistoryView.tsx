@@ -5,6 +5,7 @@ import {
   Clock,
   Fan,
   Flame,
+  Gauge,
   History,
   RefreshCw,
   SlidersHorizontal,
@@ -80,6 +81,8 @@ const PLAUSIBLE_BOUNDS: Record<string, [number, number]> = {
   fan_supply_percent: [0, 100],
   fan_extract_percent: [0, 100],
   heat_recovery_efficiency: [0, 100],
+  house_pressure_pa: [-150, 150],
+  house_pressure_temperature: [-30, 80],
 };
 
 function cleanSamples(raw: Record<string, unknown>[]): Sample[] {
@@ -299,6 +302,7 @@ interface SyncChartPanelProps {
   rightUnit?: string;
   leftDomain?: [number, number];
   rightDomain?: [number, number];
+  zeroLine?: boolean;
   hoverIndex: number | null;
   activeChart: string | null;
   onHover: (index: number | null, chartId: string | null) => void;
@@ -316,6 +320,7 @@ function SyncChartPanel({
   rightUnit,
   leftDomain,
   rightDomain,
+  zeroLine,
   hoverIndex,
   activeChart,
   onHover,
@@ -606,6 +611,28 @@ function SyncChartPanel({
                 {t.label}
               </text>
             ))}
+
+            {/* Optional 0-reference line (e.g. 0 Pa balance line) */}
+            {zeroLine && leftMin < 0 && leftMax > 0 && (() => {
+              const y0 = padTop + plotH - ((0 - leftMin) / Math.max(0.0001, leftMax - leftMin)) * plotH;
+              return (
+                <g>
+                  <line
+                    x1={padLeft}
+                    y1={y0}
+                    x2={width - padRight}
+                    y2={y0}
+                    stroke="var(--text-muted)"
+                    strokeWidth={1.25}
+                    strokeDasharray="4 4"
+                    opacity={0.75}
+                  />
+                  <text x={padLeft + 4} y={y0 - 4} fill="var(--text-muted)" fontSize="9.5" fontWeight={600}>
+                    0 {leftUnit} (balance)
+                  </text>
+                </g>
+              );
+            })()}
 
             {/* Series fills & lines */}
             {paths.map(({ series: s, d, fillD }) => (
@@ -1179,6 +1206,45 @@ export function HistoryView({ controller }: { controller: Dict }) {
             },
           ]}
         />
+
+        {(str(controller.house_pressure_status) === "ok"
+          || num(controller.house_pressure_pa) !== null
+          || samples.some(s => s.house_pressure_pa !== null && s.house_pressure_pa !== undefined)) && (
+          <SyncChartPanel
+            id="pressure"
+            title="Hustryk (inde − ude)"
+            subtitle="Differenstryk fra SDP810-måleren i Pascal (negativ = undertryk, positiv = overtryk) samt sensortemperatur"
+            icon={<Gauge size={17} style={{ color: "var(--accent-blue)" }} />}
+            samples={samples}
+            range={range}
+            leftUnit="Pa"
+            rightUnit="°C"
+            zeroLine
+            hoverIndex={hoverIndex}
+            activeChart={activeChart}
+            onHover={handleHover}
+            series={[
+              {
+                key: "house_pressure_pa",
+                label: "Hustryk (inde − ude)",
+                unit: "Pa",
+                color: "var(--accent-blue)",
+                decimals: 1,
+                fill: true,
+                axis: "left",
+              },
+              {
+                key: "house_pressure_temperature",
+                label: "Måler-temp.",
+                unit: "°C",
+                color: "var(--accent-amber)",
+                decimals: 1,
+                dashed: true,
+                axis: "right",
+              },
+            ]}
+          />
+        )}
       </div>
 
       {/* Decision & Event Timeline */}

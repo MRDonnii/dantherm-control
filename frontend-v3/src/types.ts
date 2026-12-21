@@ -17,6 +17,7 @@ export type SensorChartKey =
   | "recovery"
   | "fans"
   | "indoor"
+  | "pressure"
   | null;
 
 export interface AuthState {

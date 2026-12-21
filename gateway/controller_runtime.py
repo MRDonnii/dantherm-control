@@ -493,6 +493,9 @@ class ControllerRuntime:
             # 1.13.0-beta.16: whether the dry-air protection is holding the level down, and the tier.
             "dry_limit_active": 1 if snapshot.get("dry_protection_active") or snapshot.get("dry_release_active") else 0,
             "dry_tier": snapshot.get("dry_tier"),
+            # 1.14.0-beta.46: record I2C house differential pressure (Pa) and sensor temperature into history.
+            "house_pressure_pa": self.house_pressure.snapshot().get("house_pressure_pa"),
+            "house_pressure_temperature": self.house_pressure.snapshot().get("house_pressure_temperature"),
         })
         # Memory-only annotation. No extra polling, file I/O or actuator call.
         now = time.monotonic()
