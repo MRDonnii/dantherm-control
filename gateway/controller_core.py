@@ -1556,6 +1556,7 @@ class ControllerState:
         with self.lock:
             # What the frost lock compares a resent form against.
             before_afterheat = (self.data.get("afterheat_enabled"), float(self.data.get("afterheat_setpoint", 20)))
+            self._check_frost_lock(patch, *before_afterheat)
             allowed = {
                 "mode", "manual_level", "local_normal_level", "local_min_level", "local_max_level", "air_quality_max_level",
                 "rh_setpoint", "rh_hysteresis", "co2_setpoint", "co2_hysteresis", "co2_offset",
@@ -1835,7 +1836,6 @@ class ControllerState:
                 # Six steps: switching the balance off keeps the balanced supply.
                 self.data["six_step_profiles"] = _copy_profiles(self.data["profiles"])
             self._configure_advanced(patch)
-            self._check_frost_lock(patch, *before_afterheat)
             self._sanitize()
             self._rebalance(strict=True)
             self.data["updated_at"] = time.time()
@@ -1980,15 +1980,30 @@ class ControllerState:
         """
         if not self.frost_lock_in_force():
             return
+        # Admin may explicitly disable the frost lock itself (even in the same patch).
+        if patch.get("frost_lock_enabled") is False:
+            return
         if patch.get("afterheat_enabled") is False and enabled_before is not False:
+            raise ControllerError(FROST_LOCK_OFF_ERROR)
+        if patch.get("afterheat_installed") == "no":
+            raise ControllerError(FROST_LOCK_OFF_ERROR)
+        if patch.get("afterheat_coil") == "electric" or patch.get("afterheat_coil_choice") == "electric":
             raise ControllerError(FROST_LOCK_OFF_ERROR)
         if "afterheat_setpoint" in patch:
             floor = self.frost_lock_floor()
-            value = float(patch["afterheat_setpoint"])
+            try:
+                value = float(patch["afterheat_setpoint"])
+            except (TypeError, ValueError):
+                value = setpoint_before
             if value < floor and value < setpoint_before:
                 raise ControllerError(FROST_LOCK_FLOOR_ERROR.format(floor=_danish_number(floor)))
-        if "cool_boost_minutes" in patch and int(patch["cool_boost_minutes"]) > 0:
-            raise ControllerError(FROST_LOCK_COOL_ERROR)
+        if "cool_boost_minutes" in patch:
+            try:
+                cool_minutes = int(patch["cool_boost_minutes"])
+            except (TypeError, ValueError):
+                cool_minutes = 0
+            if cool_minutes > 0:
+                raise ControllerError(FROST_LOCK_COOL_ERROR)
 
     def _configure_six_steps(self, patch: dict[str, object]) -> None:
         """Six steps: extract and supply gear set per step, as before."""
@@ -2813,7 +2828,11 @@ class ControllerEngine:
 
             room = self.measurements.get("room")
             outdoor = self.measurements.get("outdoor")
-            if d.get("cooling_enabled") and isinstance(room, (int, float)) and isinstance(outdoor, (int, float)):
+            if self.frost_lock_active:
+                self._stop_cooling(now_ts, "frost_lock")
+            elif d.get("fireplace"):
+                self._stop_cooling(now_ts, "fireplace")
+            elif d.get("cooling_enabled") and isinstance(room, (int, float)) and isinstance(outdoor, (int, float)):
                 setpoint = float(d["cooling_room_setpoint"])
                 hysteresis = float(d["cooling_hysteresis"])
                 minimum = float(d["cooling_outdoor_min"])
@@ -4024,24 +4043,27 @@ class ControllerEngine:
                 and self.afterheat_room_output < frost_floor
                 else None)
             afterheat_setpoint, afterheat_reason = self._afterheat_setpoint(now, locked)
-            afterheat_target = float(afterheat_setpoint)
             if cooling_down:
                 # Cool lets cold outdoor air in on purpose: the afterheat must not warm it up again.
                 afterheat_setpoint = COOL_BOOST_AFTERHEAT_SETPOINT
                 afterheat_reason = ("Køl: eftervarme holdt nede" if flags.get("cool_boost_active")
                                     else "Natkøling: eftervarme holdt nede" if flags.get("night_cool_active")
                                     else "Frikøling: eftervarme holdt nede")
-            if frost_lock:
-                afterheat_target = max(afterheat_target, frost_floor)
             if frost_lock and afterheat_setpoint < frost_floor:
-                afterheat_setpoint = math.ceil(frost_floor)
+                afterheat_setpoint = frost_floor
                 afterheat_reason = f"Frostsikring: mindst {_danish_number(frost_floor)} °C, mens det fryser"
             if override is not None:
                 afterheat_setpoint = max(override, frost_floor) if frost_lock else override
                 afterheat_reason = f"Forsøg: setpunkt {_danish_number(afterheat_setpoint, 2)} °C"
-            elif not float(afterheat_setpoint).is_integer():
-                # HAC1 uses whole degrees: natively the target is rounded.
-                afterheat_setpoint = math.floor(float(afterheat_setpoint) + 0.5)
+            afterheat_target = float(afterheat_setpoint)
+            if frost_lock:
+                afterheat_target = max(afterheat_target, frost_floor)
+            if override is None and not float(afterheat_setpoint).is_integer():
+                # HAC1 uses whole degrees: natively the target is rounded (up when frost lock enforces floor).
+                if frost_lock and afterheat_setpoint <= frost_floor:
+                    afterheat_setpoint = math.ceil(frost_floor)
+                else:
+                    afterheat_setpoint = math.floor(float(afterheat_setpoint) + 0.5)
             inputs = self._pilot_inputs(now, d, afterheat_target, afterheat_on, frost_lock, frost_floor,
                                         flags, fans_stopped, override is not None)
             self._afterheat_relearn(now, d)

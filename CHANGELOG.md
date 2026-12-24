@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.14.0-beta.51 — 2026-12-25
+- Frostbeskyttelse uden HAC 1: direkte Shelly-styring sættes ikke længere på 30 minutters pause ved kold frostføler eller kold luft, når der ikke findes en HAC 1 til at overtage.
+- Vandføler ved frostfare: koldt vand under 5 °C vises nu direkte i stedet for at blive skjult bag en gammel varm værdi.
+- Frikøling blokeres nu under både aktiv frostlås og pejsefunktion, og konfigurationen afviser skift væk fra vandflade under aktiv frostlås (medmindre administrator eksplicit slår frostlåsen fra).
+- Eftervarmens måltemperatur til telemetri opdateres nu ved Køl, natkøling, frikøling og forsøgs-override, og fraktionelle setpunkter afrundes ikke længere væk i gatewayen.
+- Fejlsikring og drift: beskyttet pejse-/standby-skrivninger ved bus-overtagelse, seriel fejlhåndtering i hovedløkken, aktiv MKII-watchdog, friskhedstjek før temperaturer sendes til HAC 1, låst master-skifte, overtryksnedregulering på trin 1 samt håndtering af baglæns urspring i telemetri.
+
 ## 1.14.0-beta.50 — 2026-12-25
 - HCH5 MK1 læser den relative luftfugtighed direkte fra register 4. Den tidligere omregning med afkasttemperaturen gav for lave værdier i kulde. Kontrollér eventuelle fugtgrænser efter opdatering.
 - Filtervagten venter på stabil drift og sammenligner strømforbrug ved samme blæserprocenter. En sent indlært reference viser kun relative ændringer. Mætningen er ukendt, indtil en ren reference er tilgængelig.

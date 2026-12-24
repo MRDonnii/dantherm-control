@@ -58,6 +58,10 @@ class Telemetry:
                vent_step: float | None = None) -> None:
         if num(air) is None or num(target) is None:
             return
+        if self.samples and now < self.samples[-1][0]:
+            self.samples.clear()
+            self._step_anchor = None
+            self._step_learned_at = None
         if self.samples and now - self.samples[-1][0] < SAMPLE_EVERY_S:
             return
         if self.samples and now - self.samples[-1][0] > 2 * SAMPLE_EVERY_S:
@@ -195,7 +199,9 @@ class Telemetry:
         if today != self.energy_date:
             self.energy_date, self.energy_kwh = today, 0.0
             self._power_at = self._power_kw = None
-        if self._power_at is not None and now - self._power_at < 1.0:
+        if self._power_at is not None and now < self._power_at:
+            self._power_at = now
+        elif self._power_at is not None and now - self._power_at < 1.0:
             return
         if self._power_at is not None and self._power_kw is not None and 0 < now - self._power_at <= GAP_S:
             self.energy_kwh += self._power_kw * (now - self._power_at) / 3600.0
@@ -238,8 +244,8 @@ class MpcWatch:
     def sample(self, now: float, air: float | None, target: float | None) -> None:
         if num(air) is None or num(target) is None:
             return
-        if self.samples and now - self.samples[-1][0] > GAP_S:
-            self.samples.clear()  # a hole: the 2 h must be the MPC's own, unbroken
+        if self.samples and (now < self.samples[-1][0] or now - self.samples[-1][0] > GAP_S):
+            self.samples.clear()  # a hole or clock step back: the 2 h must be the MPC's own, unbroken
         if not self.samples or now - self.samples[-1][0] >= SAMPLE_EVERY_S:
             self.samples.append((now, float(air), float(target)))
         while self.samples and self.samples[0][0] < now - WATCH_SPAN_S:

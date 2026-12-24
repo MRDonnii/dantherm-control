@@ -29,7 +29,7 @@ DISTRICT_FRESH_S = 120.0     # the unit's values from Home Assistant count this 
 LOSS_TAU_S = 1800.0          # the pipe's loss (unit supply - coil supply), smoothed this slowly ...
 LOSS_MIN_S = 600.0           # ... and used only after this long with both readings
 LOSS_RANGE_K = (-2.0, 12.0)  # a difference outside this is not the same water (a wrong entity, a fault)
-WATER_RANGE_C = (5.0, 95.0)  # a plausible water temperature
+WATER_RANGE_C = (-10.0, 95.0)  # a plausible water temperature (keep cold readings near freezing visible)
 LEARN_DT_MAX_S = 60.0
 # The leased signals Home Assistant may send (controller_runtime.external_signals), °C.
 WATER_SIGNAL_FIELDS = ("heating_supply_c", "heating_supply_wanted_c")

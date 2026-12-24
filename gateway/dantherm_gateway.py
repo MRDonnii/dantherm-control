@@ -34,7 +34,7 @@ import yaml
 from controller_core import FROST_LOCK_OUTDOOR_WORD_CAP_C, HardwareAdapter
 from controller_dashboard_server import ControllerDashboardHttpServer
 from controller_runtime import ControllerRuntime
-from sensor_freshness import SENSOR_SAMPLE_TIMESTAMPS, CONTROL_SENSOR_TIMESTAMPS, fresh_sensor_value
+from sensor_freshness import SENSOR_SAMPLE_TIMESTAMPS, CONTROL_SENSOR_TIMESTAMPS, fresh_sensor_value, sensor_sample_age
 from diagnostics import WATCHDOG_RESTART_FILE, record_watchdog_restart
 from hardware_profile import ANSWER_KEY as HAC1_ANSWER_KEY, PROBE_SECONDS as HAC1_PROBE_SECONDS
 
@@ -896,7 +896,7 @@ class Gateway:
                     result["value"] = self.write_bypass_request(ser, str(value))
                 elif action == "afterheat_setpoint":
                     result["value"] = self.write_afterheat_setpoint(
-                        ser, None if value is None else int(value)
+                        ser, None if value is None else float(value)
                     )
                 else:
                     raise RuntimeError(f"unknown controller hardware action: {action}")
@@ -1986,9 +1986,13 @@ class Gateway:
         raise RuntimeError(f"missing FC16 acknowledgement for register {start}")
 
     def _afterheat_temperature_words(self, ser: serial.Serial) -> list[int]:
-        def valid(key: str) -> bool:
-            value = self.state.get(key)
-            return isinstance(value, (int, float)) and -35 <= float(value) <= 100
+        def fresh_temp(key: str) -> float | None:
+            tracked = (self.state.get("sensor_freshness_tracking") is True
+                       or sensor_sample_age(self.state, key) is not None)
+            value = fresh_sensor_value(self.state, key) if tracked else self.state.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                return None
+            return float(value) if -35 <= float(value) <= 100 else None
 
         # HRC2 is disconnected when Pi is master. Preserve HAC1's raw T5 word;
         # substituting T3 here would invent a room measurement in register 184.
@@ -2006,9 +2010,9 @@ class Gateway:
         frost_lock = self._afterheat_frost_lock_active()
         words: list[int] = []
         for key in keys:
-            if not valid(key):
+            value = fresh_temp(key)
+            if value is None:
                 raise RuntimeError(f"afterheat temperature unavailable: {key}")
-            value = float(self.state[key])
             raw = self.state.get(f"{key}_raw")
             if key in T3_KEYS and isinstance(raw, (int, float)) and not isinstance(raw, bool):
                 # HAC1 gets the unit's own T3, never the extract duct sensor
@@ -3169,14 +3173,30 @@ class Gateway:
         self.publish("gateway_mode", "mk2_controller")
         self.publish("control_status", "idle")
         self.reader_started_at = time.monotonic()
-        self.mk2_bridge.poll()
+        try:
+            self.mk2_bridge.poll()
+        except Exception as error:
+            LOG.warning("MK2 initial poll failed: %s", error)
         self.controller.start()
-        self.main_loop_heartbeat = time.monotonic()
-        self.start_main_loop_watchdog()
+        self.last_main_loop_monotonic = time.monotonic()
+        main_loop_watchdog = self.start_main_loop_watchdog()
         last_poll = time.monotonic()
         try:
             while self.running:
-                self.main_loop_heartbeat = time.monotonic()
+                self.last_main_loop_monotonic = time.monotonic()
+                loop_health = getattr(self.controller, "loop_health", None)
+                if callable(loop_health):
+                    health = loop_health()
+                    if getattr(self.controller, "thread", None) is not None and not health["thread_alive"]:
+                        raise self.watchdog_exit("Controller thread stopped; restarting gateway")
+                    age = health["last_success_age_seconds"]
+                    started = getattr(self.controller, "started_monotonic", None)
+                    if age is not None and age > CONTROLLER_STALL_SECONDS:
+                        raise self.watchdog_exit("Controller has not completed a cycle for 120 s; restarting gateway")
+                    if (age is None and started is not None
+                            and time.monotonic() - started > CONTROLLER_FIRST_CYCLE_GRACE_SECONDS):
+                        raise self.watchdog_exit(
+                            "Controller has not completed its first cycle in 300 s; restarting gateway")
                 if self.controller_reload_requested:
                     self.controller_reload_requested = False
                     with self.controller.config.lock:
@@ -3184,10 +3204,14 @@ class Gateway:
                     LOG.info("Controller configuration reloaded")
                 self.process_controller_hardware(ser)
                 if time.monotonic() - last_poll >= 3.0:
-                    self.mk2_bridge.poll()
+                    try:
+                        self.mk2_bridge.poll()
+                    except Exception as error:
+                        LOG.warning("MK2 poll failed: %s", error)
                     last_poll = time.monotonic()
                 time.sleep(0.2)
         finally:
+            main_loop_watchdog.set()
             self.controller.stop()
             if proxy is not None:
                 proxy.stop()
@@ -3312,68 +3336,78 @@ class Gateway:
                             self.stop_fireplace(ser)
                     while self.control_enabled and not self.control_queue.empty():
                         self.apply_control_command(ser, self.control_queue.get())
-                    data = self.serial_read(ser, 4096)
-                    if data:
-                        if tcp_mirror is not None:
-                            tcp_mirror.broadcast(data)
-                        for frame in sniffer.feed(data):
-                            self.decode(frame)
-                    if (
-                        (self.master_mode or bool(self.cfg.get("controller")))
-                        and time.monotonic() - self.last_master_poll >= 3.0
-                        and self._active_read_allowed()
-                    ):
-                        self.poll_master_blocks(ser)
-                    if (
-                        self.override_mode is not None
-                        and time.monotonic() - self.last_override_write >= self.hold_interval
-                    ):
-                        self.write_pair(ser, *CONTROL_STEPS[self.override_mode])
-                        self.last_override_write = time.monotonic()
-                    if (
-                        self.override_mode is not None
-                        and time.monotonic() - self.last_control_verify >= 5.0
-                    ):
-                        self.verify_control_pair(ser)
-                        self.last_control_verify = time.monotonic()
-                    if self.standby_gateway_active and time.monotonic() - self.last_standby_write >= 1.0:
-                        self.write_fireplace_pattern(ser, 0, 1, 0, 0)
-                        self.last_standby_write = time.monotonic()
-                    if self.fireplace_gateway_active:
-                        if time.monotonic() >= self.fireplace_until_monotonic:
-                            self.stop_fireplace(ser)
-                        elif time.monotonic() - self.last_fireplace_write >= 1.0:
-                            assert self.fireplace_restore is not None
-                            supply = self.fireplace_supply()
-                            self.write_fireplace_pattern(ser, 0, 1, 0, supply)
-                            self.last_fireplace_write = time.monotonic()
-                            self.publish_fireplace_timer()
-                    self.refresh_afterheat_temperature_block_if_due(ser)
-                    self.feed_unit_supply_temperature_if_due(ser)
-                    if (
-                        self.active_reads_enabled
-                        and time.monotonic() - self.last_afterheat_poll >= 15.0
-                    ):
-                        self.poll_afterheat_setpoint(ser)
-                        self.last_afterheat_poll = time.monotonic()
-                    if (
-                        self.active_reads_enabled
-                        and time.monotonic() - self.last_hrc2_t5_poll >= 15.0
-                    ):
-                        self.poll_hrc2_t5(ser)
-                        self.last_hrc2_t5_poll = time.monotonic()
-                    if (
-                        self.active_reads_enabled
-                        and time.monotonic() - self.last_temperature_snapshot_poll >= 10.0
-                    ):
-                        self.poll_temperature_snapshot(ser)
-                        self.last_temperature_snapshot_poll = time.monotonic()
-                    if (
-                        self.active_reads_enabled
-                        and time.monotonic() - self.last_bypass_request_poll >= 10.0
-                    ):
-                        self.poll_bypass_request(ser)
-                        self.last_bypass_request_poll = time.monotonic()
+                    try:
+                        data = self.serial_read(ser, 4096)
+                        if data:
+                            if tcp_mirror is not None:
+                                tcp_mirror.broadcast(data)
+                            for frame in sniffer.feed(data):
+                                self.decode(frame)
+                        if (
+                            (self.master_mode or bool(self.cfg.get("controller")))
+                            and time.monotonic() - self.last_master_poll >= 3.0
+                            and self._active_read_allowed()
+                        ):
+                            self.poll_master_blocks(ser)
+                        if (
+                            self.override_mode is not None
+                            and time.monotonic() - self.last_override_write >= self.hold_interval
+                            and self.controller.hardware_writes_allowed()
+                        ):
+                            self.write_pair(ser, *CONTROL_STEPS[self.override_mode])
+                            self.last_override_write = time.monotonic()
+                        if (
+                            self.override_mode is not None
+                            and time.monotonic() - self.last_control_verify >= 5.0
+                            and self.controller.hardware_writes_allowed()
+                        ):
+                            self.verify_control_pair(ser)
+                            self.last_control_verify = time.monotonic()
+                        if (
+                            self.standby_gateway_active
+                            and time.monotonic() - self.last_standby_write >= 1.0
+                            and self.controller.hardware_writes_allowed()
+                        ):
+                            self.write_fireplace_pattern(ser, 0, 1, 0, 0)
+                            self.last_standby_write = time.monotonic()
+                        if self.fireplace_gateway_active and self.controller.hardware_writes_allowed():
+                            if time.monotonic() >= self.fireplace_until_monotonic:
+                                self.stop_fireplace(ser)
+                            elif time.monotonic() - self.last_fireplace_write >= 1.0:
+                                assert self.fireplace_restore is not None
+                                supply = self.fireplace_supply()
+                                self.write_fireplace_pattern(ser, 0, 1, 0, supply)
+                                self.last_fireplace_write = time.monotonic()
+                                self.publish_fireplace_timer()
+                        self.refresh_afterheat_temperature_block_if_due(ser)
+                        self.feed_unit_supply_temperature_if_due(ser)
+                        if (
+                            self.active_reads_enabled
+                            and time.monotonic() - self.last_afterheat_poll >= 15.0
+                        ):
+                            self.poll_afterheat_setpoint(ser)
+                            self.last_afterheat_poll = time.monotonic()
+                        if (
+                            self.active_reads_enabled
+                            and time.monotonic() - self.last_hrc2_t5_poll >= 15.0
+                        ):
+                            self.poll_hrc2_t5(ser)
+                            self.last_hrc2_t5_poll = time.monotonic()
+                        if (
+                            self.active_reads_enabled
+                            and time.monotonic() - self.last_temperature_snapshot_poll >= 10.0
+                        ):
+                            self.poll_temperature_snapshot(ser)
+                            self.last_temperature_snapshot_poll = time.monotonic()
+                        if (
+                            self.active_reads_enabled
+                            and time.monotonic() - self.last_bypass_request_poll >= 10.0
+                        ):
+                            self.poll_bypass_request(ser)
+                            self.last_bypass_request_poll = time.monotonic()
+                    except (serial.SerialException, OSError, RuntimeError) as error:
+                        LOG.warning("Seriel hovedløkke-fejl (fortsætter): %s", error)
+                        time.sleep(0.2)
                     if time.monotonic() - self.last_bus_health_publish >= 5.0:
                         now = time.monotonic()
                         age = round(now - self.last_bus_frame, 1) if self.last_bus_frame else 9999

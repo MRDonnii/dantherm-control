@@ -157,7 +157,7 @@ class OverpressureControl:
         wanted = current
         if pressure > HARD_MAX_PA:
             if since >= FAST_INTERVAL_S:
-                wanted = max(ABSOLUTE_MIN_SUPPLY_PERCENT, current - FAST_STEP_PERCENT)
+                wanted = max(min(current, ABSOLUTE_MIN_SUPPLY_PERCENT), current - FAST_STEP_PERCENT)
             text = f"Over {_fmt(HARD_MAX_PA)} Pa: skruer ned for indblæsningen."
             status = "too_high"
         elif no_rise and current > base:

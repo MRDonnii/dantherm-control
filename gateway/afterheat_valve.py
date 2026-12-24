@@ -1598,11 +1598,13 @@ class ValveSupervisor:
         frost = num(inp.frost_sensor)
         coil_warm = AfterheatPilot.coil_warm(inp)
         # Rows 6 and 8 hold HAC1 for a while after their condition (refreshed while it lasts).
-        if frost is not None and frost <= s.coil_c:
+        # Only hand back to HAC1 when a HAC1 is actually present: without HAC1 the Shelly is the only
+        # actuator and must stay active to open the valve under frost risk.
+        if inp.hac1_present and frost is not None and frost <= s.coil_c:
             self.frost_hold_until = clock + FROST_HOLD_S
         # The colder of the after-coil readings (the own 1-Wire sensor may steer): frost is never hidden.
         cold_air = _air_low(raw, num(inp.air_low)) if raw is not None else None
-        if (inp.frost_lock and not coil_warm and cold_air is not None
+        if (inp.hac1_present and inp.frost_lock and not coil_warm and cold_air is not None
                 and cold_air < float(inp.frost_floor) - COLD_AIR_BELOW_FLOOR_K):
             self.cold_hold_until = clock + FROST_HOLD_S
         block = self._blocker(inp, s, frost, clock)

@@ -267,21 +267,24 @@ class ControllerRuntime:
 
     def _on_master_transition(self, old: str, new: str) -> None:
         self._last_master = new
+        with self.engine.lock:
+            if new == MasterArbitrator.PI:
+                self.engine.last_applied.clear()
+                self.engine._failure_values.clear()
+                self.engine._failure_counts.clear()
+                self.engine._retry_at.clear()
+                self.engine.command_errors.clear()
+                self.engine.last_error = None
+            elif old == MasterArbitrator.PI:
+                # Writes are paused: a command that failed as master is no longer pending.
+                self.engine._retry_at.clear()
+                self.engine._failure_values.clear()
+                self.engine._failure_counts.clear()
+                self.engine.command_errors.clear()
+                self.engine.last_error = None
         if new == MasterArbitrator.PI:
-            self.engine.last_applied.clear()
-            self.engine._failure_values.clear()
-            self.engine._failure_counts.clear()
-            self.engine._retry_at.clear()
-            self.engine.command_errors.clear()
-            self.engine.last_error = None
             LOG.warning("Raspberry Pi became active master; desired state will be reapplied")
         elif old == MasterArbitrator.PI:
-            # Writes are paused: a command that failed as master is no longer pending.
-            self.engine._retry_at.clear()
-            self.engine._failure_values.clear()
-            self.engine._failure_counts.clear()
-            self.engine.command_errors.clear()
-            self.engine.last_error = None
             LOG.warning("Raspberry Pi released mastership to %s; controller writes paused", new)
 
     def _evaluate_master(self) -> None:
@@ -964,11 +967,15 @@ class ControllerRuntime:
         return round(sum(temperatures) / len(temperatures), 2) if temperatures else None
 
     def _indoor_room_humidity(self) -> dict[str, float | None]:
-        """Average and lowest RH of the HA rooms, for the winter dry-air mode."""
+        """Average, lowest and highest RH of the HA rooms, for dry-air and peak-price checks."""
         values = [float(values["humidity"]) for values in self._humidity_rooms()]
         if not values:
-            return {"indoor_rh_average": None, "indoor_rh_lowest": None}
-        return {"indoor_rh_average": round(sum(values) / len(values), 1), "indoor_rh_lowest": min(values)}
+            return {"indoor_rh_average": None, "indoor_rh_lowest": None, "max_room_rh": None}
+        return {
+            "indoor_rh_average": round(sum(values) / len(values), 1),
+            "indoor_rh_lowest": min(values),
+            "max_room_rh": max(values),
+        }
 
     def _max_room_co2(self) -> float | None:
         values = [co2 for _name, co2, _limit in self._room_co2_values()]
