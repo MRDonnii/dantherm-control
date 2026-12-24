@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.14.0-beta.50 — 2026-12-25
+- HCH5 MK1 læser den relative luftfugtighed direkte fra register 4. Den tidligere omregning med afkasttemperaturen gav for lave værdier i kulde. Kontrollér eventuelle fugtgrænser efter opdatering.
+- Filtervagten venter på stabil drift og sammenligner strømforbrug ved samme blæserprocenter. En sent indlært reference viser kun relative ændringer. Mætningen er ukendt, indtil en ren reference er tilgængelig.
+- Varmegenvindingens tendens tæller kun sammenlignelige dage, når luftbalancen kendes.
+- Direkte Shelly-styring rapporterer sin reguleringsmetode til Home Assistant. Ved vedvarende ekstra varme kan tillægget reduceres med højst 0,10 °C efter mindst 60 stabile målinger ved samme tilluft. Frostbeskyttelse og grundmål er uændrede.
+- Rettet validering af grænse og maksimaltrin ved høj elpris.
+
 ## 1.14.0-beta.49 — 2026-12-21
 - **Skorstenseffekt- og nulpunktskompensation for hustrykmåleren:** Når indeslangen sidder oppe under loftet, skaber varm luft-opdrift (skorstenseffekt, beregnet løbende ud fra inde- og udetemperatur) et naturligt overtryk ved loftet i koldt vejr. To nye valgfrie indstillinger under *Opsætning → Luftbalance & indregulering → Trykmåler & styret overtryk* (**Skorstenshøjde over nulplan** og **Nulpunktsjustering**, begge `0` som standard) gør det muligt at vise det faktiske beregnede hustryk på Overblik, i 30-dages grafen, i filtervagten, ved styret overtryk og i Home Assistant — samtidig med at den rå måling og selve kompensationen stadig vises gennemsigtigt.
 - **Tydeligere små trykvisninger:** Hustryk under `1 Pa` vises nu med 2 decimaler (`−0,04 Pa`) og skarpere retningstekst (*Svagt undertryk / Undertryk / I balance / Svagt overtryk / Overtryk*).

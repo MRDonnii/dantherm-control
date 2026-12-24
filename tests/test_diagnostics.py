@@ -83,7 +83,7 @@ class DiagnosticsTest(unittest.TestCase):
         t = T0
         gears = {"actual_fan_extract_percent": 45, "actual_fan_supply_percent": 34}
         # Fresh filters (unit counter at hour 2): the clean power is learned per gear pair.
-        for _ in range(40):
+        for _ in range(90):
             t += 10
             r = d.update(winter(filter_hours_since_change=2, **gears), t)
         self.assertEqual(r["specific_fan_power"], 900)
@@ -125,7 +125,7 @@ class DiagnosticsTest(unittest.TestCase):
             path = Path(tmp) / "diagnostics.json"
             d = Diagnostics(path)
             gears = {"actual_fan_extract_percent": 20, "actual_fan_supply_percent": 13}
-            for step in range(35):
+            for step in range(85):
                 d.update(winter(filter_hours_since_change=1, unit_power_w=12.9, **gears), T0 + step * 10)
             d.save()
             again = Diagnostics(path)
@@ -153,24 +153,35 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertIsNone(r["specific_fan_power"])
         self.assertEqual(r["diagnostics_status"], "ok")
 
-    def test_air_balance_nudge_scales_clean_filter_reference_and_reports_saturation(self):
+    def test_balance_shift_40_28_to_40_25_does_not_cause_false_filter_saturation(self):
         d = Diagnostics()
         t = T0
-        # Clean filters learned at 55/26 (30.0 W)
-        for _ in range(35):
+        # Clean filters learned at 40/28 (28.0 W)
+        for _ in range(85):
             t += 10
-            r = d.update(winter(filter_hours_since_change=10, unit_power_w=30.0,
-                                actual_fan_extract_percent=55, actual_fan_supply_percent=26), t)
+            r = d.update(winter(filter_hours_since_change=10, unit_power_w=28.0,
+                                actual_fan_extract_percent=40, actual_fan_supply_percent=28), t)
         self.assertEqual(r["filter_trend_status"], "learning")
-        # 500 hours later air balance nudges supply to 27 % and power has risen ~10 % above scaled clean ref
-        for _ in range(35):
+        # 500 hours later air balance shifts to 40/25 with 27.6 W (would look like false saturation with cubic scaling).
+        # First 15 samples (150 s < settle) are ignored after the gear change.
+        for _ in range(15):
             t += 10
-            r = d.update(winter(filter_hours_since_change=500, unit_power_w=33.5,
-                                actual_fan_extract_percent=55, actual_fan_supply_percent=27), t)
-        self.assertEqual(r["filter_reference_gears"], "55/26")
-        self.assertEqual(r["filter_saturation_source"], "power")
-        self.assertGreater(r["filter_saturation_percent"], 55.0)
-        self.assertEqual(r["filter_trend_status"], "filling")
+            r = d.update(winter(filter_hours_since_change=500, unit_power_w=35.0,
+                                actual_fan_extract_percent=40, actual_fan_supply_percent=25), t)
+        self.assertEqual(d.filter_window, [])
+        self.assertIsNone(r["filter_power_change_percent"])
+        # After settling + robust median window (with a spike included), 40/25 learns its own ref without false saturation.
+        for i in range(65):
+            t += 10
+            watts = 55.0 if i == 10 else 27.6
+            r = d.update(winter(filter_hours_since_change=500, unit_power_w=watts,
+                                actual_fan_extract_percent=40, actual_fan_supply_percent=25), t)
+        self.assertEqual(r["filter_reference_gears"], "40/25")
+        self.assertAlmostEqual(r["filter_power_change_percent"], 0.0, places=1)
+        self.assertIsNone(r["filter_saturation_percent"])
+        self.assertEqual(r["filter_trend_status"], "relative")
+        self.assertEqual(r["filter_saturation_source"], "power_later_ref")
+        self.assertNotIn("filter_clogging", {a["code"] for a in r["diagnostics_alarms"]})
 
     def test_rpm_filter_saturation_without_power_meter(self):
         d = Diagnostics()
@@ -210,6 +221,44 @@ class DiagnosticsTest(unittest.TestCase):
         for sample in range(200):
             r = d.update(winter(supply_recovery_percent=95.0, actual_unit_frost_protection=True), T0 + sample * 60)
         self.assertEqual(d.recovery_days, {})
+
+    def test_count_only_days_in_comparable_window(self):
+        d = Diagnostics()
+        for day in range(14):
+            d._recovery_trend(T0 + day*86400, 84, True, False)
+        for day in range(14, 18):
+            for i in range(70):
+                r = d.update(winter(actual_fan_extract_percent=40, actual_fan_supply_percent=25),
+                             T0 + day*86400 + i*10)
+            self.assertEqual(r["recovery_days_recorded"], day - 13)
+            self.assertEqual(r["recovery_trend_status"], "collecting" if day < 17 else "normal")
+        r = d.update(winter(actual_fan_extract_percent=40, actual_fan_supply_percent=25), T0+60*86400)
+        self.assertEqual(r["recovery_days_recorded"], 1)
+
+    def test_legacy_recovery_not_mixed_with_known_balance(self):
+        d = Diagnostics()
+        d._recovery_trend(T0, 94, True, False)
+        d._recovery_trend(T0 + 1, 84, True, False, 0.625)
+        self.assertFalse(d._day_balance_compatible("2026-01-14", 0.625))
+        self.assertEqual(d.recovery_days["2026-01-15"], {"168": 1})
+
+    def test_recovery_trend_ignores_balance_shift(self):
+        d = Diagnostics()
+        # 10 days at 40/28 with 92 % supply recovery, then 7 days at 40/25 with 86 % supply recovery.
+        for day_offset in range(17):
+            ts = T0 + day_offset * 86400
+            if day_offset < 10:
+                supply, eff = 28, 92.0
+            else:
+                supply, eff = 25, 86.0
+            t4 = 21.0 - 20.0 * (eff / 100.0)
+            for sample in range(10):
+                r = d.update(winter(outdoor_temperature=1.0, extract_temperature=21.0,
+                                    exhaust_temperature=t4, supply_recovery_percent=eff,
+                                    actual_fan_extract_percent=40, actual_fan_supply_percent=supply),
+                             ts + sample * 60)
+        self.assertNotIn("recovery_trend", {a["code"] for a in r["diagnostics_alarms"]})
+        self.assertEqual(r["recovery_trend_drop_pct"], 0.0)
 
 
 if __name__ == "__main__":

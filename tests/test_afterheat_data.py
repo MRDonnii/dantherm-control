@@ -51,6 +51,16 @@ class Energy(unittest.TestCase):
 
 
 class Block(unittest.TestCase):
+    def test_shelly_requires_actual_control(self):
+        pilot = AlgorithmPilot()
+        state = {"afterheat_actuator":"shelly", "afterheat_valve_state":"shelly",
+                 "afterheat_valve_active":True, "afterheat_algorithm_active":None}
+        self.assertEqual(pilot.ha_block(state, NOON)["label"], "PI-regulering via Shelly")
+        state["afterheat_valve_active"] = False
+        self.assertIsNone(pilot.ha_block(state, NOON)["label"])
+        state.update(afterheat_algorithm_active="pid", afterheat_algorithm_label="PID")
+        self.assertEqual(pilot.ha_block(state, NOON)["label"], "PID")
+
     def test_block_has_plain_numbers_and_none_when_unknown(self):
         pilot = AlgorithmPilot()
         run(pilot, Hac1Plant(**RLV2_VALVES, level=1, seed=3), target=22.0, minutes=25, algorithm="pid", sensors=True)
@@ -85,6 +95,51 @@ class Block(unittest.TestCase):
         self.assertAlmostEqual(perf["changes_per_hour"], 5.1, places=1)
         self.assertIsNone(mean_abs_error(AlgorithmControl(HAC1_SPEC).model))
 
+    def test_step_error_learning_gentle_and_stable_only(self):
+        t = Telemetry()
+        # Unstable output / step changes should not learn.
+        for i in range(6):
+            t.sample(NOON + 60 * i, 21.0, 22.0, float(i), vent_step=28)
+        self.assertEqual(t.step_error_summary(), {})
+        # Stable at vent_step=28 (air=21.5, target=22.0 -> -0.5 K) for 12 minutes (5 min settle + 7 samples).
+        base = NOON + 600
+        for i in range(12):
+            t.sample(base + 60 * i, 21.5, 22.0, 3.0, vent_step=28)
+        summary = t.step_error_summary()
+        self.assertIn("28", summary)
+        self.assertAlmostEqual(summary["28"]["mean_error_k"], -0.5, places=2)
+        self.assertTrue(summary["28"]["stable"])
+        # Single outlier-ish shift (+1.5 K) moves gently (capped per step).
+        t.sample(base + 60 * 12, 23.5, 22.0, 3.0, vent_step=28)
+        after = t.step_error_summary()["28"]["mean_error_k"]
+        self.assertGreater(after, -0.5)
+        self.assertLessEqual(after - (-0.5), 0.16)
+        # Persistence round-trip.
+        saved = t.step_errors_dict()
+        t2 = Telemetry()
+        t2.load_step_errors(saved)
+        self.assertEqual(t2.step_errors_dict(), saved)
+
 
 if __name__ == "__main__":
     unittest.main()
+
+class StepTrimTests(unittest.TestCase):
+    def test_bias_and_interlocks(self):
+        from dataclasses import replace
+        from afterheat_pilot import PilotInputs
+        t = Telemetry()
+        for i in range(90):
+            t.sample(NOON + i*60, 23.1, 22.5, 1.1, 25)
+        inp = PilotInputs(now=NOON+89*60, afterheat_on=True, master=True, fan_supply=25,
+                          frost_sensor=21, target=22.5, t2ah=23.1, t2ah_age=2)
+        self.assertEqual(t.warm_trim(inp, .2, 12), .1)
+        self.assertEqual(t.warm_trim(inp, .05, 12), .05)
+        for override in (dict(frost_lock=True),dict(unit_frost=True),dict(frost_sensor=11),
+                         dict(frost_sensor=None),dict(override=True),dict(fan_supply=40),
+                         dict(t2ah_age=120),dict(t2ah=22),dict(master=False),dict(target=21)):
+            self.assertEqual(t.warm_trim(replace(inp, **override), .2, 12), 0)
+        t.step_errors["25"]["mean_error_k"] = .2
+        self.assertEqual(t.warm_trim(inp, .2, 12), 0)
+        t.reset_steps()
+        self.assertEqual(t.step_error_summary(), {})

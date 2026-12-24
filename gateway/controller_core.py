@@ -38,7 +38,7 @@ from afterheat_pilot import (
 from afterheat_actuators import RELEARN_BASIS, RELEARN_OWNER, AlgorithmPilot, measurement_basis
 from afterheat_valve import ACTUATORS as AFTERHEAT_ACTUATORS, SETTING_DEFAULTS as VALVE_SETTING_DEFAULTS
 from afterheat_valve import CRACK_TEST_ACTIONS as VALVE_CRACK_TEST_ACTIONS, CRACK_TEST_KEY as VALVE_CRACK_TEST_KEY
-from afterheat_valve import ValveSettings, ValveSupervisor, hac1_percent, shelly_percent
+from afterheat_valve import FROST_GUARD_K, ValveSettings, ValveSupervisor, hac1_percent, shelly_percent
 from afterheat_water import WaterSide
 from afterheat_air_source import AIR_SOURCE_DEFAULT, AIR_SOURCES
 from hardware_profile import AFTERHEAT_INSTALLED_CHOICES, AFTERHEAT_INSTALLED_DEFAULT
@@ -1889,6 +1889,8 @@ class ControllerState:
         "night_cool_season_c", "night_cool_delta_k", "night_cool_min_indoor_c", "night_cool_level",
     )
     ADVANCED_LABELS = {
+        "peak_price_threshold_dkk": "Elprisgrænse i kr./kWh",
+        "peak_price_max_level": "Højeste trin ved dyr strøm",
         "house_area_m2": "Boligareal", "ceiling_height_m": "Loftshøjde",
         "house_bathrooms": "Badeværelser", "house_utility_rooms": "Bryggers/toiletter",
         "airflow_max_m3h": "Maks. luftmængde", "sizing_reduced_percent": "Reduceret minimum",
@@ -4046,15 +4048,23 @@ class ControllerEngine:
             # The Shelly valve first: while it drives, the pilot leaves HAC1's setpoint to it and the
             # coil model learns from the Shelly's opening (afterheat_valve).
             valve_view = self.valve_link.status()
+            control = self.afterheat_pilot.control
+            valve_tolerance = dict(control.tolerance)
+            trim = 0.0
+            if self.afterheat_valve.driving:
+                trim = control.telemetry.warm_trim(
+                    inputs, valve_tolerance["warm_bias_k"], float(d["frost_lock_coil_c"]) + FROST_GUARD_K)
+                valve_tolerance["warm_bias_k"] -= trim
             valve = self.afterheat_valve.update(
                 inputs, d, valve_view, self.afterheat_pilot.control.model,
-                tolerance=self.afterheat_pilot.control.tolerance, clock=interval_now, saves=self.config.valve_saves,
+                tolerance=valve_tolerance, clock=interval_now, saves=self.config.valve_saves,
                 crack_test=self.config.take_valve_crack_test())
             valve_driving = self.afterheat_valve.driving
             pilot = self.afterheat_pilot.update(replace(
                 inputs, valve_driving=valve_driving, valve_percent=self.afterheat_valve.model_percent(valve_view),
                 valve_lag_s=self.afterheat_valve.model_lag_s(), valve_seat=self.afterheat_valve.model_seat()))
             self.last_pilot = dict(pilot)
+            valve["afterheat_step_trim_k"] = trim if valve_driving else 0.0
             self.last_valve = dict(valve)
             afterheat_command = afterheat_setpoint if afterheat_on else None
             if valve_driving and self.afterheat_valve.shadow is not None:

@@ -142,10 +142,17 @@ class DashboardTests(unittest.TestCase):
     def test_system_snapshot_has_resource_fields_and_onewire_service(self):
         with tempfile.TemporaryDirectory() as tmp:
             server = MODULE.DashboardHttpServer("127.0.0.1", 0, {}, "Test", None, history_path=Path(tmp) / "history.sqlite3")
+            # CI and development hosts need not run the Pi's systemd services.
+            run = server._run
+            def command(*args, **kwargs):
+                if args[:2] == ("/usr/bin/systemctl", "show") and "onewire" in args[2]:
+                    return "ActiveState=active\nSubState=running"
+                return run(*args, **kwargs)
+            server._run = command
             snapshot = server._system_snapshot()
             for key in ("system_memory_used_percent", "system_uptime_seconds", "system_load_1m", "system_cpu_temperature", "system_root_free_gb"):
                 self.assertIn(key, snapshot)
-            self.assertIn("service_onewire_activestate", snapshot)
+            self.assertEqual(snapshot["service_onewire_activestate"], "active")
     def test_server_serves_assets_and_has_no_write_api(self):
         with tempfile.TemporaryDirectory() as tmp:
             server = MODULE.DashboardHttpServer("127.0.0.1", 0, {"bus_traffic": True, "bus_last_frame_age": 0.2}, "Test", None, web_root=ROOT / "gateway/webui", history_path=Path(tmp) / "history.sqlite3"); server.start(); port = server.server.server_address[1]

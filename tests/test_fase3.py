@@ -206,10 +206,14 @@ class FilterReferenceTests(unittest.TestCase):
         d = Diagnostics()
         feed = base(actual_fan_extract_percent=70.0, actual_fan_supply_percent=36.0, unit_power_w=60.0,
                     filter_hours_since_change=1288.0)
-        result = run(d, feed, T0, 6)
+        early = run(d, feed, T0, 6)
+        self.assertIsNone(early["filter_reference_gears"])
+        result = run(d, feed, T0 + 370, 7)
         self.assertEqual(result["filter_reference_gears"], "70/36")
         self.assertEqual(result["filter_power_ratio"], 1.0)
-        self.assertIn("efter filterskift", result["filter_reference_status"])
+        self.assertIn("Sen reference", result["filter_reference_status"])
+        self.assertEqual(result["filter_trend_status"], "relative")
+        self.assertIsNone(result["filter_saturation_percent"])
         self.assertEqual(d.filter_reference["70/36"]["h"], 1288.0)
 
 

@@ -95,13 +95,16 @@ function zoneMeta(
         ? { text: "Trænger til filterskift", bg: "var(--accent-red-soft)", color: "var(--accent-red)" }
         : status === "filling" || status === "skift_snart"
           ? { text: "Begynder at mættes", bg: "var(--accent-amber-soft)", color: "var(--accent-amber)" }
+          : status === "relative" || status === "waiting"
+            ? { text: status === "relative" ? "Sen reference" : "Afventer målinger", bg: "var(--bg-elevated)", color: "var(--text-secondary)" }
           : { text: "Filter i god stand", bg: "var(--accent-teal-soft)", color: "var(--accent-teal)" };
 
     return {
       title: "Filter & Luftmodstand",
       subtitle: "Indblæsnings- og udsugningsfiltre i HCH 5",
-      explanation:
-        "Filtermætningen beregnes ud fra blæsernes strømforbrug og omdrejninger sammenlignet med rene filtre de første 72 timer efter et filterskift. Anlæggets egen timer tæller desuden driftstimer ned.",
+      explanation: controller.filter_saturation_source === "power_later_ref"
+        ? "Referencen blev målt med brugte filtre. Du kan følge ændringen i strømforbrug. Mætningen er ukendt indtil næste filterskift."
+        : "Filtermætningen beregnes ud fra blæsernes strømforbrug og omdrejninger sammenlignet med rene filtre de første 72 timer efter et filterskift. Anlæggets egen timer tæller desuden driftstimer ned.",
       badge,
       primaryTarget: { view: "history" },
       primaryLabel: "Se filterhistorik",
@@ -398,7 +401,7 @@ export function InspectorDrawer({
                   value={
                     controller.filter_reference_learning === true
                       ? "Lærer reference (72 t)"
-                      : fmtInt(controller.filter_saturation_percent, "%")
+                      : controller.filter_saturation_source === "power_later_ref" ? "Ukendt" : fmtInt(controller.filter_saturation_percent, "%")
                   }
                 />
                 <ZoneRow

@@ -2484,15 +2484,11 @@ class Gateway:
             self._note_status_code(status_code)
             self.publish("status_code", status_code)
             measured_rh = round(humidity_raw * 100 / 255, 1) if 0 < humidity_raw <= 255 else None
-            extract_temp = self.state.get("extract_temp")
-            exhaust_temp = self.state.get("exhaust_temp")
-            relative_rh = None
-            if measured_rh is not None and isinstance(extract_temp, (int, float)) and isinstance(exhaust_temp, (int, float)):
-                saturation = lambda temperature: 6.112 * math.exp(17.62 * temperature / (243.12 + temperature))
-                relative_rh = round(measured_rh * saturation(exhaust_temp) / saturation(extract_temp), 1)
+            # MK1 FC04 register 4 already tracks extract humidity. Applying
+            # T4/T3 compensation introduced a strong outdoor-temperature bias.
             self.publish("measured_relative_humidity", measured_rh)
-            self.publish("relative_humidity", relative_rh)
-            self.publish("humidity", relative_rh)
+            self.publish("relative_humidity", measured_rh)
+            self.publish("humidity", measured_rh)
         if hac200 is not None and hac200[:3] == [0x3000, 0x1100, 0]:
             if 300 <= hac200[3] <= 10000:
                 self.publish("co2", hac200[3])

@@ -33,7 +33,7 @@ import logging
 import os
 import tempfile
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from unit_frost import polluted_supply_refs
@@ -94,7 +94,7 @@ ALARM_TEXT = {
     "sensor_missing": "En 1-Wire-føler med en rolle svarer ikke",
     "extract_duct_fallback": "Føleren i udsugningskanalen bruges ikke lige nu, så Pi'en bruger anlæggets egen T3",
     "bus_unhealthy": "Ingen sund RS485-forbindelse til anlægget",
-    "filter_clogging": "Ventilatorernes strøm ved samme gear afviger fra rene filtre: filter eller rist stopper til",
+    "filter_clogging": "Ventilatorernes strøm afviger fra referencen ved samme trin. Kontrollér filtre og riste",
     "balance_overpressure": "Overtryk i huset: indblæsningen giver mere luft end udsugningen, så fugtig luft kan presses ud i konstruktionen. Slå luftbalancen til",
     "level_flapping": "Automatikken skifter trin for tit (over 12 gange i timen): en grænse eller en føler svinger",
     "watchdog_restarts": "Vagthunden har genstartet styringen 3 gange eller mere inden for 30 min: se loggen på Pi'en",
@@ -170,7 +170,8 @@ FILTER_DEVIATION_PERCENT = 15.0
 FILTER_RPM_DEVIATION_PERCENT = 6.0
 FILTER_IDLE_POWER_W = 4.0
 FILTER_MIN_POWER_W = 5.0
-FILTER_WINDOW_SAMPLES = 30
+FILTER_WINDOW_SAMPLES = 60
+FILTER_SETTLE_SECONDS = 180.0
 FILTER_REFERENCE_WEIGHT = 360
 # Extract below supply by more than this (in % of supply) counts as overpressure.
 OVERPRESSURE_PERCENT = 3.0
@@ -223,6 +224,7 @@ EXTRACT_AIR_STATUS_TEXT = {
 }
 RECOVERY_TREND_MIN_SAMPLES = 60
 RECOVERY_KEEP_DAYS = 31
+RECOVERY_BALANCE_TOLERANCE = 0.03
 # A coil that is cold for this long gives the T2 sensor error (T2AH minus T2).
 T2_COLD_SECONDS = 1200.0
 T2_SAMPLES_MAX = 240
@@ -296,6 +298,7 @@ class Diagnostics:
         self.filter_reference: dict[str, dict[str, float]] = {}
         self.filter_window: list[float] = []
         self.filter_pair: str | None = None
+        self.filter_pair_since: float | None = None
         self.filter_hours: float | None = None
         self.filter_marker: object = None
         self.last_update: float | None = None
@@ -323,6 +326,10 @@ class Diagnostics:
         self.frozen: dict[str, tuple[float, float]] = {}
         # Day -> {half-point bin: count} of the extract-side recovery, for the weekly trend.
         self.recovery_days: dict[str, dict[str, int]] = {}
+        # Day -> {"r": mean supply/extract ratio, "n": count} so balance shifts do not skew the trend.
+        self.recovery_balance_days: dict[str, dict[str, float]] = {}
+        self.comparable_days = 0
+        self.trend_days: tuple[str, ...] = ()
         self.trend_at = 0.0
         self.trend: tuple[float | None, float | None] = (None, None)
         self.restart_path = self.path.parent / WATCHDOG_RESTART_FILE if self.path else None
@@ -372,7 +379,8 @@ class Diagnostics:
                             for k, v in refs.items() if isinstance(v, dict) and _num(v.get("v"))}
         clean_rpm = saved.get("clean_rpm_reference", {})
         if isinstance(clean_rpm, dict):
-            self.clean_rpm_ref = {str(k): {"v": float(v["v"]), "n": float(v.get("n", 1))}
+            self.clean_rpm_ref = {str(k): {"v": float(v["v"]), "n": float(v.get("n", 1)),
+                                             "clean": v.get("clean") is True}
                                   for k, v in clean_rpm.items() if isinstance(v, dict) and _num(v.get("v"))}
         self._drop_frost_polluted_refs()
         # Supply-side since 1.14.0-beta.37; the old extract-side days ("recovery_days") are dropped.
@@ -380,6 +388,12 @@ class Diagnostics:
         if isinstance(days, dict):
             self.recovery_days = {str(d): {str(b): int(c) for b, c in bins.items() if _num(c) is not None}
                                   for d, bins in days.items() if isinstance(bins, dict)}
+        bal_days = saved.get("recovery_balance_days", {})
+        if isinstance(bal_days, dict):
+            self.recovery_balance_days = {
+                str(d): {"r": float(v["r"]), "n": float(v.get("n", 1))}
+                for d, v in bal_days.items() if isinstance(v, dict) and _num(v.get("r")) is not None
+            }
         samples = saved.get("t2_samples", [])
         if isinstance(samples, list):
             self.t2_samples = [float(v) for v in samples if _num(v) is not None][-T2_SAMPLES_MAX:]
@@ -405,7 +419,9 @@ class Diagnostics:
                    "filter_reference": self.filter_reference, "filter_hours": self.filter_hours,
                    "filter_marker": self.filter_marker, "rpm_reference": self.rpm_ref,
                    "clean_rpm_reference": self.clean_rpm_ref,
-                   "supply_recovery_days": self.recovery_days, "t2_samples": self.t2_samples}
+                   "supply_recovery_days": self.recovery_days,
+                   "recovery_balance_days": self.recovery_balance_days,
+                   "t2_samples": self.t2_samples}
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(prefix=".diagnostics-", dir=self.path.parent)
@@ -419,6 +435,7 @@ class Diagnostics:
         self.filter_reference.clear()
         self.clean_rpm_ref.clear()
         self.filter_window.clear()
+        self.filter_pair_since = None
         self.save()
 
     @staticmethod
@@ -433,51 +450,14 @@ class Diagnostics:
         return (e, s) if e >= 0 and s >= 0 else None
 
     def _match_filter_reference(self, pair: str) -> tuple[float, str, bool] | None:
-        """Find the best clean (or earliest) power reference for ``pair``, scaling nearby gears.
+        """Find the exact power reference for ``pair``.
 
-        Air balance nudges the supply fan by 1-3 %, which otherwise creates a fresh
-        post-72h reference and hides real filter loading. Nearby gears within +-3 %
-        extract and +-4 % supply are scaled with the fan affinity law (P ~ %^3 above
-        electronics idle power).
+        Cubic fan-affinity scaling across nearby gear pairs (e.g. 40/28 -> 40/25)
+        is unreliable on real units and produces false filter saturation, so only
+        an exact gear-pair reference is matched.
         """
         exact = self.filter_reference.get(pair)
-        if exact and "h" not in exact:
-            return exact["w"], pair, True
-        parsed = self._parse_gear_pair(pair)
-        if parsed is None:
-            return (exact["w"], pair, False) if exact else None
-        e_now, s_now = parsed
-        denom_now = float(e_now ** 3 + s_now ** 3)
-        if denom_now <= 0:
-            return (exact["w"], pair, False) if exact else None
-
-        best_clean: tuple[int, float, str] | None = None
-        best_early: tuple[float, int, float, str] | None = None
-        for cand_pair, entry in self.filter_reference.items():
-            cand = self._parse_gear_pair(cand_pair)
-            if cand is None or entry.get("n", 0) < 1:
-                continue
-            e_ref, s_ref = cand
-            if abs(e_ref - e_now) > 3 or abs(s_ref - s_now) > 4:
-                continue
-            denom_ref = float(e_ref ** 3 + s_ref ** 3)
-            if denom_ref <= 0:
-                continue
-            scaled_w = FILTER_IDLE_POWER_W + max(1.0, entry["w"] - FILTER_IDLE_POWER_W) * (denom_now / denom_ref)
-            dist = abs(e_ref - e_now) + abs(s_ref - s_now)
-            if "h" not in entry and entry.get("n", 0) >= 1:
-                if best_clean is None or dist < best_clean[0]:
-                    best_clean = (dist, scaled_w, cand_pair)
-            else:
-                h_val = float(entry.get("h", 99999.0))
-                # Only prefer an earlier nearby reference if it was learned meaningfully earlier.
-                if best_early is None or (h_val, dist) < (best_early[0], best_early[1]):
-                    best_early = (h_val, dist, scaled_w, cand_pair)
-        if best_clean is not None:
-            return best_clean[1], best_clean[2], True
-        if best_early is not None and (exact is None or best_early[0] + 48 < float(exact.get("h", 99999.0))):
-            return best_early[2], best_early[3], False
-        if exact is not None:
+        if exact is not None and exact.get("n", 0) >= 1:
             return exact["w"], pair, "h" not in exact
         return None
 
@@ -490,12 +470,29 @@ class Diagnostics:
             return 0.0
         return max(CLEAR_HOLD_MIN, ALARM_DELAYS[code] / 2.0)
 
-    def _median_recovery(self, today: str, days: int) -> float | None:
+    def _recent_balance_ratio(self, today: str, days: int = 7) -> float | None:
+        first = (datetime.fromisoformat(today).date() - timedelta(days=days - 1)).isoformat()
+        weighted, total_n = 0.0, 0.0
+        for day, entry in self.recovery_balance_days.items():
+            if first <= day <= today and entry.get("n", 0) > 0:
+                weighted += entry["r"] * entry["n"]
+                total_n += entry["n"]
+        return (weighted / total_n) if total_n > 0 else None
+
+    def _day_balance_compatible(self, day: str, target_balance: float | None) -> bool:
+        if target_balance is None:
+            return not self.recovery_balance_days
+        entry = self.recovery_balance_days.get(day)
+        if entry is None or entry.get("n", 0) <= 0:
+            return False
+        return abs(entry["r"] - target_balance) <= RECOVERY_BALANCE_TOLERANCE
+
+    def _median_recovery(self, today: str, days: int, target_balance: float | None = None) -> float | None:
         """Median of the recorded supply-side recovery over the last ``days`` days (None: too little)."""
-        first = datetime.fromtimestamp(datetime.strptime(today, "%Y-%m-%d").timestamp() - (days - 1) * 86400).strftime("%Y-%m-%d")
+        first = (datetime.fromisoformat(today).date() - timedelta(days=days - 1)).isoformat()
         total: dict[int, int] = {}
         for day, bins in self.recovery_days.items():
-            if first <= day <= today:
+            if first <= day <= today and self._day_balance_compatible(day, target_balance):
                 for key, count in bins.items():
                     total[int(key)] = total.get(int(key), 0) + count
         count = sum(total.values())
@@ -508,21 +505,36 @@ class Diagnostics:
                 return round(key / 2.0, 1)
         return None
 
-    def _recovery_trend(self, now: float, extract_recovery: float | None, cold: bool, bypass: bool) -> bool:
+    def _recovery_trend(self, now: float, extract_recovery: float | None, cold: bool, bypass: bool,
+                        balance_ratio: float | None = None) -> bool:
         today = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
         if extract_recovery is not None and cold and not bypass and 0 <= extract_recovery <= 105:
+            if balance_ratio is not None and today not in self.recovery_balance_days:
+                self.recovery_days.pop(today, None)  # legacy partial day lacks a known ratio
             bins = self.recovery_days.setdefault(today, {})
             key = str(int(round(extract_recovery * 2)))
             bins[key] = bins.get(key, 0) + 1
+            if balance_ratio is not None:
+                entry = self.recovery_balance_days.setdefault(today, {"r": balance_ratio, "n": 0.0})
+                entry["n"] += 1.0
+                entry["r"] += (balance_ratio - entry["r"]) / entry["n"]
         if len(self.recovery_days) > RECOVERY_KEEP_DAYS:
             for day in sorted(self.recovery_days)[:-RECOVERY_KEEP_DAYS]:
                 del self.recovery_days[day]
-        if now - self.trend_at >= 300 or now < self.trend_at:
+                self.recovery_balance_days.pop(day, None)
+        target_balance = self._recent_balance_ratio(today, 7)
+        first = (datetime.fromisoformat(today).date() - timedelta(days=29)).isoformat()
+        days = tuple(day for day, bins in self.recovery_days.items() if first <= day <= today
+                     and bins and self._day_balance_compatible(day, target_balance))
+        self.comparable_days = len(days)
+        if days != self.trend_days or now - self.trend_at >= 300 or now < self.trend_at:
+            self.trend_days = days
             self.trend_at = now
-            week, month = self._median_recovery(today, 7), self._median_recovery(today, 30)
+            week = self._median_recovery(today, 7, target_balance)
+            month = self._median_recovery(today, 30, target_balance)
             self.trend = (week, month)
         week, month = self.trend
-        return week is not None and month is not None and len(self.recovery_days) >= 14 \
+        return week is not None and month is not None and self.comparable_days >= 14 \
             and week <= month - RECOVERY_TREND_POINTS
 
     def _fan_checks(self, s: dict, now: float, unit_frost: bool, quiet: bool) -> tuple[bool, bool]:
@@ -712,7 +724,10 @@ class Diagnostics:
         conditions["pi_undervoltage"] = s.get("pi_undervoltage_now") is True
         conditions["history_paused"] = s.get("history_recording_available") is False
         conditions["clock_unsynced"] = s.get("pi_clock_synced") is False
-        conditions["recovery_trend"] = self._recovery_trend(now, extract_recovery, cold, bypass)
+        extract_gear = _num(s.get("actual_fan_extract_percent"))
+        supply_gear = _num(s.get("actual_fan_supply_percent"))
+        balance_ratio = (supply_gear / extract_gear) if (extract_gear and supply_gear and extract_gear > 0 and supply_gear > 0) else None
+        conditions["recovery_trend"] = self._recovery_trend(now, extract_recovery, cold, bypass, balance_ratio)
         return {"conditions": conditions, "detail": detail, "no_lift_high": no_lift_high,
                 "t2_suggested": t2_suggested}
 
@@ -805,18 +820,21 @@ class Diagnostics:
         pair = f"{int(extract_gear)}/{int(supply_gear)}" if steady else None
         if pair != self.filter_pair:
             self.filter_pair = pair
+            self.filter_pair_since = now if pair is not None else None
             self.filter_window = []
-        if pair is not None:
+        if pair is not None and self.filter_pair_since is not None and (now - self.filter_pair_since) >= FILTER_SETTLE_SECONDS:
             self.filter_window.append(power)
             del self.filter_window[:-FILTER_WINDOW_SAMPLES]
         matched = self._match_filter_reference(pair) if pair else None
         if pair is not None and len(self.filter_window) >= FILTER_WINDOW_SAMPLES:
-            average = sum(self.filter_window) / len(self.filter_window)
+            ordered = sorted(self.filter_window)
+            mid = len(ordered) // 2
+            average = ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2.0
             exact_ref = self.filter_reference.get(pair)
             if learning or (exact_ref is None and matched is None):
                 entry = self.filter_reference.setdefault(pair, {"w": average, "n": 0.0})
-                if exact_ref is None and not learning and hours is not None:
-                    entry["h"] = hours
+                if exact_ref is None and not learning:
+                    entry["h"] = hours if hours is not None else -1
                 entry["n"] = min(FILTER_REFERENCE_WEIGHT, entry["n"] + 1)
                 entry["w"] += (average - entry["w"]) / entry["n"]
                 matched = (entry["w"], pair, "h" not in entry)
@@ -844,21 +862,28 @@ class Diagnostics:
             if held is not None and held[0] == pct and now - held[1] >= RPM_STEADY_SECONDS:
                 rkey = f"{fan}:{int(pct)}"
                 cref = self.clean_rpm_ref.get(rkey)
+                if learning and cref and not cref.get("clean"):
+                    self.clean_rpm_ref.pop(rkey)
+                    cref = None
                 if learning or cref is None:
-                    cref = self.clean_rpm_ref.setdefault(rkey, {"v": rpm, "n": 0.0})
+                    cref = self.clean_rpm_ref.setdefault(rkey, {"v": rpm, "n": 0.0, "clean": learning})
                     if learning or cref["n"] < RPM_REF_MIN:
                         cref["n"] = min(RPM_REF_WEIGHT, cref["n"] + 1)
                         cref["v"] += (rpm - cref["v"]) / cref["n"]
-                if cref and cref["v"] > 0 and cref["n"] >= 10:
+                if cref and cref.get("clean") and cref["v"] > 0 and cref["n"] >= 10:
                     rpm_deltas.append((rpm - cref["v"]) / cref["v"] * 100.0)
         filter_rpm_change = (sum(rpm_deltas) / len(rpm_deltas)) if rpm_deltas else None
 
         if learning:
-            filter_saturation = 0.0
+            filter_saturation = None
             filter_saturation_source = "learning"
+        elif matched_ref_pair is not None and not matched_ref_clean:
+            # The power delta still detects deterioration, but its zero is not a clean filter.
+            filter_saturation = None
+            filter_saturation_source = "power_later_ref"
         elif filter_change is not None:
             filter_saturation = round(min(100.0, max(0.0, abs(filter_change) / FILTER_DEVIATION_PERCENT * 100.0)), 1)
-            filter_saturation_source = "power" if matched_ref_clean else "power_later_ref"
+            filter_saturation_source = "power"
         elif filter_rpm_change is not None:
             filter_saturation = round(min(100.0, max(0.0, abs(filter_rpm_change) / FILTER_RPM_DEVIATION_PERCENT * 100.0)), 1)
             filter_saturation_source = "rpm"
@@ -979,7 +1004,7 @@ class Diagnostics:
             elif worst == "ok":
                 worst = "info"
         week_rec, month_rec = self.trend
-        rec_days = len(self.recovery_days)
+        rec_days = self.comparable_days
         recovery_drop = (
             round(max(0.0, month_rec - week_rec), 1)
             if week_rec is not None and month_rec is not None and rec_days >= 4
@@ -987,6 +1012,8 @@ class Diagnostics:
         )
         if "recovery_trend" in self.active or "recovery_low" in self.active:
             recovery_trend_status = "degraded"
+        elif rec_days < 4:
+            recovery_trend_status = "collecting"
         elif (recovery_drop is not None and recovery_drop >= 2.0) or (week_rec is not None and week_rec < 75.0):
             recovery_trend_status = "watch"
         elif week_rec is not None and rec_days >= 4:
@@ -998,6 +1025,8 @@ class Diagnostics:
             filter_trend_status = "clogged"
         elif learning:
             filter_trend_status = "learning"
+        elif filter_saturation_source == "power_later_ref":
+            filter_trend_status = "relative"
         elif filter_saturation is not None and filter_saturation >= 60.0:
             filter_trend_status = "filling"
         elif filter_saturation is not None and filter_saturation >= 25.0:
@@ -1032,7 +1061,7 @@ class Diagnostics:
                 "Ingen reference for nuværende trin (læres nu)" if matched_ref_pair is None
                 else (f"Skaleret fra rene filtre ({matched_ref_pair})" if matched_ref_clean and matched_ref_pair != self.filter_pair
                       else "Reference fra rene filtre" if matched_ref_clean
-                      else "Reference lært senere end 72 timer efter filterskift")),
+                      else "Sen reference · kun ændring i strømforbrug kan vurderes")),
             "recovery_median_7d": week_rec,
             "recovery_median_30d": month_rec,
             "recovery_trend_drop_pct": recovery_drop,

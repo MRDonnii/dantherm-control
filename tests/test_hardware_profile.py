@@ -324,6 +324,21 @@ class GatewayWithoutHac1Tests(unittest.TestCase):
         gateway.poll_hrc2_t5(ser)
         gateway.poll_temperature_snapshot(ser)
 
+    def test_mk1_humidity_is_independent_of_cold_exhaust(self):
+        gateway, _, _, _ = self.make()
+        read = gateway.read_register_block
+        for raw, expected in ((118, 46.3), (0, None), (256, None)):
+            def read_block(ser, unit, start, count, **kw):
+                if (unit, start, count) == (1, 4, 5):
+                    return [raw, 1500, 1150, 0, 0]
+                if (unit, start, count) == (1, 0, 4):
+                    return [400, 1800, 2200, 800]
+                return read(ser, unit, start, count, **kw)
+            gateway.read_register_block = read_block
+            gateway.poll_master_blocks(Ser())
+            self.assertEqual(gateway.state.get("humidity"), expected)
+            self.assertEqual(gateway.state.get("relative_humidity"), expected)
+
     def test_runs_cleanly_and_stops_polling_slave_0x40(self):
         gateway, runtime, bus, clock = self.make()
         self.cycle(gateway)

@@ -221,6 +221,7 @@ class AlgorithmControl:
         self.saved = {}
         self.algorithms = {}
         self.restart()  # the algorithm in use starts afresh (bumpless) from the output in force
+        self.telemetry.reset_steps()
         self.relearn_at = float(now)
         self.relearn_reason = reason if reason in RELEARN_REASONS else RELEARN_OWNER
         self.save(now, force=True)
@@ -243,7 +244,9 @@ class AlgorithmControl:
         algorithms = dict(self.saved)
         algorithms.update({name: algorithm.to_dict() for name, algorithm in self.algorithms.items()})
         return {"version": STORE_VERSION, "model": self.model.to_dict(), "algorithms": algorithms,
-                "energy": self.telemetry.energy_dict(), "basis": self.basis,
+                "energy": self.telemetry.energy_dict(),
+                "step_errors": self.telemetry.step_errors_dict(),
+                "basis": self.basis,
                 "relearn": {"at": self.relearn_at, "reason": self.relearn_reason}}
 
     def load(self) -> None:
@@ -263,6 +266,7 @@ class AlgorithmControl:
             return
         self.model = CoilModel.from_dict(data.get("model"))
         self.telemetry.load_energy(data.get("energy"))
+        self.telemetry.load_step_errors(data.get("step_errors"))
         algorithms = data.get("algorithms")
         self.saved = {k: v for k, v in algorithms.items() if isinstance(k, str)} if isinstance(algorithms, dict) else {}
         self.algorithms = {}
@@ -469,7 +473,9 @@ class AlgorithmPilot(AfterheatPilot):
             self.control.model.set_seat(*seat)  # (kept when the pulses stop: the valve's seat stays where it is)
         self.control.observe(inp.now, self._raw(inp), output, inp.fan_supply, inp.water_flow,
                              inp.before_heater, target, lag, source=getattr(inp, "air_source", None))
-        self.control.telemetry.sample(inp.now, self._raw(inp), target, output)
+        self.control.telemetry.sample(inp.now, self._raw(inp), target, output, vent_step=(
+            inp.fan_supply if inp.valve_driving and not (inp.frost_lock or inp.unit_frost or inp.override
+                or inp.fans_stopped or inp.cool_boost or inp.free_cooling) else None))
         # The model's view a minute and ten minutes ahead, once a tick (read-only, for the HA block).
         self.prediction = predict(self.control.model, inp.now)
 

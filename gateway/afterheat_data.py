@@ -1,6 +1,6 @@
 """Read-only data about the afterheat model for Home Assistant (the block ``afterheat_ha``).
 
-Plain numbers only; every value is None when unknown. Nothing here steers the coil.
+Plain numbers only; every value is None when unknown. The optional step trim only reduces the extra warm bias on direct valve control.
 
 * ``Telemetry``: one sample a minute of air/target/level for the performance over 1 h and 24 h,
   and the coil's heat in kWh today (integrated from the heat in kW, reset at local midnight).
@@ -30,6 +30,14 @@ HAC1_REF_SD_K = 1.27
 HAC1_REF_UNDER_PERCENT = 24.0
 WATCH_SPAN_S = 2 * 3600.0
 WATCH_EVERY_S = 30 * 60.0
+# Gentle per-ventilation-step temperature deviation learning (relative to the original target).
+STEP_LEARN_SETTLE_S = 300.0
+STEP_LEARN_OUTPUT_BAND = 0.5
+STEP_LEARN_TARGET_BAND_K = 0.2
+STEP_LEARN_MAX_ERROR_K = 5.0
+STEP_LEARN_ALPHA = 0.05
+STEP_LEARN_MAX_STEP_K = 0.15
+STEP_LEARN_MIN_SAMPLES = 5
 
 
 class Telemetry:
@@ -40,16 +48,121 @@ class Telemetry:
         self._power_at: float | None = None
         self._power_kw: float | None = None
         self._stats: tuple[float, dict] | None = None
+        # Learned steady-state temperature deviation (air - target, K) per ventilation step.
+        self.step_errors: dict[str, dict[str, float | int]] = {}
+        self._step_anchor: tuple[str, float, float, float] | None = None  # key, since, output, target
+        self._step_learned_at: float | None = None
 
     # ------------------------------------------------------------ samples
-    def sample(self, now: float, air: float | None, target: float | None, level: float | None) -> None:
+    def sample(self, now: float, air: float | None, target: float | None, level: float | None,
+               vent_step: float | None = None) -> None:
         if num(air) is None or num(target) is None:
             return
         if self.samples and now - self.samples[-1][0] < SAMPLE_EVERY_S:
             return
-        self.samples.append((now, float(air), float(target), num(level)))
+        if self.samples and now - self.samples[-1][0] > 2 * SAMPLE_EVERY_S:
+            self._step_anchor = None
+        air_f, target_f, level_f = float(air), float(target), num(level)
+        self.samples.append((now, air_f, target_f, level_f))
         while self.samples and self.samples[0][0] < now - KEEP_S:
             self.samples.popleft()
+        self._learn_step_error(now, air_f, target_f, level_f, num(vent_step))
+
+    def _learn_step_error(self, now: float, air: float, target: float, level: float | None,
+                          vent_step: float | None) -> None:
+        """Gently learn steady-state (air - target) per ventilation step on stable data only."""
+        if vent_step is None or vent_step <= 0 or level is None:
+            self._step_anchor = None
+            return
+        key = str(int(round(vent_step)))
+        error = air - target
+        if abs(error) > STEP_LEARN_MAX_ERROR_K:
+            self._step_anchor = None
+            return
+        anchor = self._step_anchor
+        if (anchor is None or anchor[0] != key
+                or abs(level - anchor[2]) > STEP_LEARN_OUTPUT_BAND
+                or abs(target - anchor[3]) > STEP_LEARN_TARGET_BAND_K
+                or now < anchor[1]):
+            self._step_anchor = (key, now, level, target)
+            return
+        if now - anchor[1] < STEP_LEARN_SETTLE_S:
+            return
+        if self._step_learned_at is not None and 0 <= now - self._step_learned_at < SAMPLE_EVERY_S:
+            return
+        self._step_learned_at = now
+        entry = self.step_errors.get(key)
+        if entry is None:
+            self.step_errors[key] = {"mean_error_k": round(error, 4), "samples": 1}
+            return
+        samples = int(entry.get("samples", 0)) + 1
+        prev = float(entry.get("mean_error_k", error))
+        alpha = max(STEP_LEARN_ALPHA, 1.0 / samples)
+        delta = max(-STEP_LEARN_MAX_STEP_K, min(STEP_LEARN_MAX_STEP_K, alpha * (error - prev)))
+        entry["mean_error_k"] = round(prev + delta, 4)
+        entry["samples"] = samples
+
+    def reset_steps(self) -> None:
+        self.step_errors.clear()
+        self._step_anchor = self._step_learned_at = None
+
+    def warm_trim(self, inp, bias: float, frost_guard: float) -> float:
+        """Reduce only excess over the intended warm bias. No valve command or floor change."""
+        fan, frost, air, target = map(num, (inp.fan_supply, inp.frost_sensor, inp.t2ah, inp.target))
+        if (not inp.afterheat_on or not inp.master or inp.override or inp.fans_stopped
+                or inp.frost_lock or inp.unit_frost or inp.cool_boost or inp.free_cooling
+                or frost is None or frost <= frost_guard or fan is None or fan <= 0
+                or air is None or target is None or air < target or bias <= 0
+                or num(inp.t2ah_age) is None or not 0 <= inp.t2ah_age <= 30):
+            return 0.0
+        key = str(int(round(fan)))
+        anchor = self._step_anchor
+        last = self._step_learned_at
+        if (anchor is None or anchor[0] != key or abs(anchor[3] - target) > STEP_LEARN_TARGET_BAND_K
+                or inp.now - anchor[1] < STEP_LEARN_SETTLE_S or last is None
+                or not anchor[1] <= last <= inp.now or inp.now - last > 2 * SAMPLE_EVERY_S):
+            return 0.0
+        data = self.step_errors.get(key)
+        if not data or data["samples"] < 60:
+            return 0.0
+        extra = float(data["mean_error_k"]) - bias
+        return round(min(0.10, bias, max(0.0, (extra - 0.10) * 0.5)), 3)
+
+    def step_error_summary(self) -> dict[str, dict[str, float | int | bool]]:
+        return {
+            key: {
+                "mean_error_k": round(float(val["mean_error_k"]), 2),
+                "samples": int(val["samples"]),
+                "stable": int(val["samples"]) >= STEP_LEARN_MIN_SAMPLES,
+            }
+            for key, val in sorted(self.step_errors.items(), key=lambda kv: int(kv[0]))
+            if int(val.get("samples", 0)) > 0
+        }
+
+    def step_errors_dict(self) -> dict[str, dict[str, float | int]]:
+        return {
+            key: {"mean_error_k": round(float(val["mean_error_k"]), 4), "samples": int(val["samples"])}
+            for key, val in self.step_errors.items()
+            if int(val.get("samples", 0)) > 0
+        }
+
+    def load_step_errors(self, data: object) -> None:
+        if not isinstance(data, dict):
+            return
+        loaded: dict[str, dict[str, float | int]] = {}
+        for key, val in data.items():
+            if not isinstance(val, dict):
+                continue
+            mean_err = num(val.get("mean_error_k"))
+            samples = num(val.get("samples"))
+            if mean_err is None or samples is None or samples < 1 or abs(mean_err) > STEP_LEARN_MAX_ERROR_K:
+                continue
+            try:
+                step_key = str(int(key))
+            except (TypeError, ValueError):
+                continue
+            loaded[step_key] = {"mean_error_k": round(float(mean_err), 4), "samples": int(samples)}
+        self.step_errors = loaded
 
     def performance(self, now: float) -> dict[str, dict[str, float | None]]:
         if self._stats is not None and 0 <= now - self._stats[0] < STATS_CACHE_S:
@@ -219,11 +332,13 @@ def build_block(control, telemetry: Telemetry, state: dict, forecast: list | Non
     if control.name == "pid" and pid_parts is not None and state.get("afterheat_algorithm_active") == "pid":
         air, target = num(state.get("heating_coil_after_temperature")), num(state.get("afterheat_target"))
         pid = {"output": _round(sum(pid_parts), 2), "error_k": _round(None if air is None or target is None else target - air, 2)}
+    direct = state.get("afterheat_valve_active") is True and state.get("afterheat_valve_state") == "shelly"
     perf = telemetry.performance(now)
     return {
-        "algorithm": state.get("afterheat_algorithm_active"),
-        "label": state.get("afterheat_algorithm_label") if state.get("afterheat_algorithm_active") else None,
-        "why": state.get("afterheat_algorithm_why"),
+        "algorithm": "shelly_pi" if direct else state.get("afterheat_algorithm_active"),
+        "label": "PI-regulering via Shelly" if direct else (
+            state.get("afterheat_algorithm_label") if state.get("afterheat_algorithm_active") else None),
+        "why": "Pi’en styrer ventilen direkte med en model af varmefladen." if direct else state.get("afterheat_algorithm_why"),
         "model_state": status["state"], "samples": model.samples,
         "step_k": _round(step_now if step_now is not None else step_next, 2), "step_next_k": _round(step_next, 2),
         "tau_up_s": round(model.tau_up), "tau_down_s": round(model.tau_down), "dead_s": round(model.dead),
@@ -235,4 +350,5 @@ def build_block(control, telemetry: Telemetry, state: dict, forecast: list | Non
         "energy_today_kwh": telemetry.energy_today(now),
         "pid": pid,
         "performance": perf,
+        "step_errors": telemetry.step_error_summary(),
     }

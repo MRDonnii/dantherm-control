@@ -289,7 +289,7 @@ export function SystemView({
                       ? "Lærer rene filtre (72 t)"
                       : filterSat !== null
                         ? fmt(filterSat, 0, "%")
-                        : "Afventer stabil drift"}
+                        : controller.filter_saturation_source === "power_later_ref" ? "Ukendt · sen reference" : "Afventer stabil drift"}
                   </strong>
                 </div>
                 <ProgressBar percent={filterLearning ? 0 : filterSat} color={satBarColor} />
