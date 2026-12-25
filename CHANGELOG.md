@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.14.0-beta.54 — 2026-12-25
+- Ventilen hviler, når varmens cirkulationspumpe er stoppet (valgfrit). Uden vand i bevægelse kan ventilen ikke varme luften, og styringen kunne før åbne helt op, så luften blev alt for varm, når pumpen startede igen. Vælg pumpens sensor i Home Assistant-integrationen (0.9.0-beta.41 eller nyere). Uden sensor ændres intet. Ved frostfare hviler ventilen aldrig, og siger sensoren "stoppet", mens luften bliver ved med at være for varm, ses der bort fra den.
+- Varmefladens model lærer ikke, mens pumpen står stille, og de første 7 minutter efter, at den er startet.
+- Fremløbstemperaturen: Bliver vandet varmere, mens ventilen næsten er lukket, ser styringen det nu med det samme (før kunne det tage en halv time). Modellen lærer med fremløbet fra vand i bevægelse og ikke fra afkølet vand i et stillestående rør. Fremløbet huskes over en genstart.
+- Nye felter i `/api/controller/state`: `afterheat_heating_pump_running` og `afterheat_valve_pump_pause`.
+
 ## 1.14.0-beta.53 — 2026-12-25
 - Ventilens skift tælles rigtigt: "Eftervarme skift pr. time" viste 0, når Shelly-ventilen kørte med korte varmestød, fordi tallet kom fra den gennemsnitlige åbning én gang i minuttet. Nu tælles hver gang, ventilen får besked på en ny åbning, så et varmestød giver to skift (op og ned). Tallet huskes over en genstart og er tomt, indtil der er målt i et kvarter.
 - Roligere ventil: Styringen kan nu selv vælge, hvor ofte varmestødene kommer (*Opsætning → Eftervarme & ventil → Vælg selv, hvor ofte varmestødene kommer*). Den bruger den samme lærte model af varmefladen som MPC'en og måler det rigtige udsving undervejs. Ventilen hviler så længe som muligt (20-60 sekunder), uden at luften efter fladen svinger mere end ca. 0,6 grader. Kommer luften langt fra målet, eller er der fare for frost, går den straks tilbage til 20 sekunder. Slået fra som standard, og så virker alt som før.

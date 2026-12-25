@@ -545,6 +545,11 @@ class CoilModel:
         return value
 
     # --------------------------------------------------------- filter/learn
+    def pause(self) -> None:
+        """The coil gets no water that moves: nothing to learn, and the filter starts again from the next
+        look (as after a gap), so the air's fall and rise around the stop are never taken for the valve's."""
+        self.x = None
+
     def observe(self, now: float, air: float, output: float, fan: float | None, water: float | None,
                 air_in: float | None, lag: float = 0.0, source: str | None = None) -> None:
         """One measurement (any rate): log the output, advance and correct the filter, learn.

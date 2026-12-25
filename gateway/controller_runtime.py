@@ -34,7 +34,7 @@ import extract_duct_sensor
 from extract_duct_sensor import ExtractAirChooser, T3OffsetLearner
 from afterheat_air_source import AIR_RANGE_C, ONEWIRE_STALE_S, AirChoice, AirSourceSelector, suggest_after_coil
 from afterheat_pilot import STALE_S as PILOT_STALE_S
-from afterheat_water import DISTRICT_FRESH_S, WATER_SIGNAL_FIELDS
+from afterheat_water import DISTRICT_FRESH_S, PUMP_SIGNAL_FIELD, WATER_SIGNAL_FIELDS
 import room_setup
 import fan_commissioning
 from afterheat_pilot import robust_temperature
@@ -467,6 +467,7 @@ class ControllerRuntime:
             "water_return": self.onewire.by_role("water_return"),
             "district_supply": self._water_signal("heating_supply_c"),
             "district_wanted": self._water_signal("heating_supply_wanted_c"),
+            "heating_pump": self._water_signal(PUMP_SIGNAL_FIELD),
             "before_heater": self.onewire.by_role("t2"),
             "frost_sensor": self._safe_number(fresh_sensor_value(state, "heating_coil_frost_temperature"), -50, 100),
             # The air before the coil (a 1-Wire T2; the unit's own T2 register repeats T2AH).
@@ -958,7 +959,7 @@ class ControllerRuntime:
                 return float(temperature)
         return None
 
-    def _water_signal(self, key: str) -> float | None:
+    def _water_signal(self, key: str) -> float | bool | None:
         """The district-heating unit's value from Home Assistant, None when older than DISTRICT_FRESH_S."""
         entry = self.water_signals.get(key)
         if entry is None:
@@ -1072,6 +1073,10 @@ class ControllerRuntime:
                 if payload[field] is not None and value is None:
                     raise ControllerError(f"{field} skal være et tal mellem -20 og 95")
                 water_update[field] = value
+        if PUMP_SIGNAL_FIELD in payload:
+            if payload[PUMP_SIGNAL_FIELD] is not None and not isinstance(payload[PUMP_SIGNAL_FIELD], bool):
+                raise ControllerError(f"{PUMP_SIGNAL_FIELD} skal være true, false eller null")
+            water_update[PUMP_SIGNAL_FIELD] = payload[PUMP_SIGNAL_FIELD]
         if "weather" in payload:
             try:
                 self.weather = validate_weather(payload["weather"]) if payload["weather"] is not None else None
@@ -1108,7 +1113,7 @@ class ControllerRuntime:
             if value is None:
                 self.water_signals.pop(field, None)
             else:
-                self.water_signals[field] = (round(value, 2), time.time())
+                self.water_signals[field] = (value if isinstance(value, bool) else round(value, 2), time.time())
         climate_fields = {"forecast_high_c": (-40, 60), "today_high_c": (-40, 60)}
         for field, (minimum, maximum) in climate_fields.items():
             if field in payload:

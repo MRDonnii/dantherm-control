@@ -106,6 +106,8 @@ From 1.14.0-beta.20 also the district-heating unit's heating supply for the afte
 {"heating_supply_c":50.9,"heating_supply_wanted_c":51.9,"valid_for_s":120}
 ```
 
+From 1.14.0-beta.54 also `heating_pump_running` (optional, `true` / `false`, `null` clears): whether the circulation pump that feeds the coil runs. Like the supply it counts for 120 s after it came; missing or old means unknown, and then nothing changes. While it is `false` for 15 s the Shelly valve rests (closed when it pulses at the seat, else at the opening in force), the coil model learns nothing, and the law starts gently when the pump runs again. Never at frost risk, and a "stopped" that does not fit warm air for 10 minutes is ignored until the pump runs. State: `afterheat_heating_pump_running`, `afterheat_valve_pump_pause`.
+
 Rooms sent to `/api/controller/inputs` can also serve as measurement sources chosen in the WebUI: a stove temperature for automatic fireplace mode, outdoor humidity for absolute-humidity control, and a room temperature for afterheat. Rooms selected as stove or outdoor sources never take part in air-quality decisions; send them with `"control": false`, or give them the type `source`, `outdoor` or `extract` on the page Rum.
 
 ## Rooms: POST /api/controller/ha-catalog and GET /api/controller/rooms

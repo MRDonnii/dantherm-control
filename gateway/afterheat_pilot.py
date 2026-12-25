@@ -533,6 +533,9 @@ class PilotInputs:
     # unit's supply less the pipe's loss, else the last coil reading for a while) and its source.
     water_flow: float | None = None
     water_source: str | None = None
+    # The heating pump stands still / started a moment ago (afterheat_water.PumpWatch); both False when unknown.
+    pump_stopped: bool = False
+    pump_settling: bool = False
     # The coil's own fresh return reading (1-Wire role water_return), None when missing.
     water_return: float | None = None
     # The air before the coil (1-Wire T2) and the water-side frost sensor, when known.
@@ -559,6 +562,8 @@ class PilotInputs:
     valve_percent: float | None = None
     # ... and how long ago the middle of that opening lies (s): a mean over a pulse period (1.14.0-beta.21).
     valve_lag_s: float | None = None
+    # The supply (°C) as the law takes it, only from flowing water (ValveSupervisor.model_supply).
+    valve_supply: float | None = None
     # ... and while it pulses, its band (`low`, `high` %): the model's seat (afterheat_control.SEAT, 1.14.0-beta.22).
     valve_seat: tuple[float, float] | None = None
     # The warmer and the colder of the fresh after-coil readings (HAC1's T2AH and the own 1-Wire

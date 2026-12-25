@@ -170,10 +170,13 @@ class AlgorithmControl:
 
     def observe(self, now: float, air: float | None, output: float | None, fan: float | None,
                 water: float | None, air_in: float | None, target: float | None, lag: float = 0.0,
-                source: str | None = None) -> None:
+                source: str | None = None, learn: bool = True) -> None:
         if num(air) is None or num(output) is None:
             return
-        self.model.observe(now, float(air), float(output), fan, water, air_in, lag, source=source)
+        if learn:
+            self.model.observe(now, float(air), float(output), fan, water, air_in, lag, source=source)
+        else:
+            self.model.pause()  # no water moves through the coil (or it is warming up again)
         self.safety.observe(now, float(output), self.spec.period, air, target, self.tolerance["warm_bias_k"])
 
     def decide(self, view: ControlView, facts: SafetyFacts) -> tuple[Decision, SafetyResult] | None:
@@ -467,12 +470,19 @@ class AlgorithmPilot(AfterheatPilot):
             return
         output = valve / 10.0 if valve is not None else float(int(inp.level))
         target = num(inp.target) if inp.target is not None else None
+        still = bool(getattr(inp, "pump_stopped", False) or getattr(inp, "pump_settling", False))
         lag = (num(getattr(inp, "valve_lag_s", None)) or 0.0) if valve is not None else 0.0
+        supply = num(getattr(inp, "valve_supply", None)) if valve is not None else None
         seat = getattr(inp, "valve_seat", None)
         if valve is not None and isinstance(seat, (tuple, list)) and len(seat) == 2:
             self.control.model.set_seat(*seat)  # (kept when the pulses stop: the valve's seat stays where it is)
-        self.control.observe(inp.now, self._raw(inp), output, inp.fan_supply, inp.water_flow,
-                             inp.before_heater, target, lag, source=getattr(inp, "air_source", None))
+        self.control.observe(inp.now, self._raw(inp), output, inp.fan_supply,
+                             supply if supply is not None else inp.water_flow,
+                             inp.before_heater, target, lag, source=getattr(inp, "air_source", None),
+                             learn=not still)
+        if still:
+            self.prediction = {}
+            return
         self.control.telemetry.sample(inp.now, self._raw(inp), target, output, vent_step=(
             inp.fan_supply if inp.valve_driving and not (inp.frost_lock or inp.unit_frost or inp.override
                 or inp.fans_stopped or inp.cool_boost or inp.free_cooling) else None))

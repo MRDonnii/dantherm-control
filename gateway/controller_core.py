@@ -41,7 +41,7 @@ from afterheat_actuators import RELEARN_BASIS, RELEARN_OWNER, AlgorithmPilot, me
 from afterheat_valve import ACTUATORS as AFTERHEAT_ACTUATORS, SETTING_DEFAULTS as VALVE_SETTING_DEFAULTS
 from afterheat_valve import CRACK_TEST_ACTIONS as VALVE_CRACK_TEST_ACTIONS, CRACK_TEST_KEY as VALVE_CRACK_TEST_KEY
 from afterheat_valve import FROST_GUARD_K, ValveSettings, ValveSupervisor, hac1_percent, shelly_percent
-from afterheat_water import WaterSide
+from afterheat_water import PumpWatch, WaterSide
 from afterheat_air_source import AIR_SOURCE_DEFAULT, AIR_SOURCES
 from hardware_profile import AFTERHEAT_INSTALLED_CHOICES, AFTERHEAT_INSTALLED_DEFAULT
 from hardware_profile import clean_choice as clean_installed_choice
@@ -2532,6 +2532,7 @@ class ControllerEngine:
         self.afterheat_valve = ValveSupervisor(
             state_path=Path(config_path).with_name("afterheat_valve_state.json") if config_path else None)
         self.water_side = WaterSide()  # the coil's water side (1.14.0-beta.20)
+        self.pump_watch = PumpWatch()  # the heating pump, when Home Assistant tells (1.14.0-beta.54)
         # False when the installation has no afterheat at all (hardware_profile, set by the runtime):
         # no frost lock, no afterheat command to HAC1 and the Shelly valve stays off.
         self.afterheat_hardware = True
@@ -3959,6 +3960,7 @@ class ControllerEngine:
         # The supply the coil gets, for the law's feed-forward (1.14.0-beta.20, afterheat_water).
         water, water_source = self.water_side.update(now, values.get("water_flow"), values.get("water_return"),
                                                      values.get("district_supply"), values.get("district_wanted"))
+        self.pump_watch.update(now, values.get("heating_pump"))
         return PilotInputs(
             now=now, mode=str(d.get("afterheat_control_mode") or "native"),
             afterheat_on=afterheat_on, target=target,
@@ -3968,6 +3970,7 @@ class ControllerEngine:
             t2ah=values.get("t2ah"), t2ah_age=age("t2ah_at"), t2ah_raw=values.get("t2ah_raw"),
             fan_supply=values.get("fan_supply"), unit_frost=values.get("unit_frost") is True,
             water_flow=water, water_source=water_source,
+            pump_stopped=self.pump_watch.stopped, pump_settling=self.pump_watch.settling,
             water_return=values.get("water_return") if _is_number(values.get("water_return")) else None,
             before_heater=values.get("before_heater"), frost_sensor=values.get("frost_sensor"),
             air_high=values.get("air_high"), air_low=values.get("air_low"),
@@ -4173,7 +4176,8 @@ class ControllerEngine:
             valve_driving = self.afterheat_valve.driving
             pilot = self.afterheat_pilot.update(replace(
                 inputs, valve_driving=valve_driving, valve_percent=self.afterheat_valve.model_percent(valve_view),
-                valve_lag_s=self.afterheat_valve.model_lag_s(), valve_seat=self.afterheat_valve.model_seat()))
+                valve_lag_s=self.afterheat_valve.model_lag_s(),
+                valve_supply=self.afterheat_valve.model_supply(), valve_seat=self.afterheat_valve.model_seat()))
             self.last_pilot = dict(pilot)
             valve["afterheat_step_trim_k"] = trim if valve_driving else 0.0
             self.last_valve = dict(valve)
@@ -4251,7 +4255,7 @@ class ControllerEngine:
                 "afterheat_command": afterheat_command,
                 **pilot,
                 **valve,
-                **self.water_side.status,
+                **self.water_side.status, **self.pump_watch.status,
                 "afterheat_override_setpoint": override,
                 "afterheat_frost_lock": frost_lock,
                 "afterheat_frost_lock_reason": self.frost_lock_reason,

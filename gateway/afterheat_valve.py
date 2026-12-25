@@ -114,6 +114,7 @@ PULSE_LOOK_S = 2.0
 # WATER_FF_K_PER_MIN (one odd look moves it at most 0.8 K; a real 8 K step is mostly through in a minute).
 WATER_FF_TAU_S = 20.0
 WATER_FF_K_PER_MIN = 12.0
+WATER_STILL_WARMER_K = 0.3    # a reading from still water counts when it is this much warmer than the supply used
 GLITCH_DROP_K = 0.3           # a fall larger than this in one look ...
 GLITCH_HOLD_S = 15.0          # ... is held at the last good air this long (rises pass at once)
 PULSE_LOW_CHECK_S = 600.0     # at `low` this long with the air clearly warm: the valve did not close
@@ -121,6 +122,12 @@ PULSE_LOW_WARM_K = 0.5        # warm = smoothed air > r + this ...
 PULSE_LOW_OVER_BEFORE_K = 2.5  # ... and > air before the coil + this (more than the leak alone)
 PULSE_LOW_MAX_DROP = 3        # lower `low` by 1 % at a time, at most this much below the setting
 PULSE_LOW_NOTE_S = 600.0      # the "lowered" reason is shown at most this long
+# The heating pump stands still (1.14.0-beta.54, optional reading, afterheat_water.PumpWatch): no opening warms
+# the air, so a law that goes on opens and closes for nothing and winds up. The valve rests instead.
+PUMP_REST_MAX_RESUME_S = 1800.0  # after a rest up to this long the law goes on from its opening before it
+PUMP_SUPPLY_HOLD_S = 90.0        # the pipe's cooled water is not the supply this long after the start
+PUMP_DOUBT_S = 600.0             # the air HOT_K over the target this long into a rest: the reading is wrong
+PUMP_COLD_AIR_C = 8.0            # the air colder than this: no rest (frost)
 PULSE_DEFAULTS = {"low": 11, "high": 16, "period_s": 120}
 PULSE_PERIOD_RANGE_S = (20, 300)  # 1.14.0-beta.19: down to 20 s (was 60), short and small pulses
 
@@ -648,6 +655,22 @@ class ValveLaw:
         while len(self.eq_points) > 2 and self.eq_points[1][0] < now - keep:
             self.eq_points.popleft()
 
+    def expect_heat(self, now: float, air_in: float | None, fan: float | None, water: float | None,
+                    model: CoilModel) -> None:
+        """The heating pump just started again with the law fresh from ``_start`` (1.14.0-beta.54): the heat of
+        the opening in force is on its way, though the air is still cold. The predictor is set to that (all of
+        the opening's lift without the lag, only the lift really in the air with it) and the integral to match,
+        so the law does not open more for a cold spell the water ends by itself."""
+        if not self.started or self.u is None or self.y_f is None or self.r is None or self.kp is None:
+            return
+        scale, base = model.scale(fan, water, air_in), model.base(air_in)
+        self.z_f = scale * self._lift(model, self.u)
+        self.z_d = clamp(self.y_f - base, 0.0, self.z_f)
+        self.history = deque([(now - model.dead - 1.0, 0.0), (now, self.u)])
+        e = self.r - (self.y_f + self.z_f - self.z_d)
+        self.integral = self.z_f - (self.r - base) - self.kp * (COLD_WEIGHT * e if e > 0 else e)
+        self._clamp_integral(model, scale, self.r, base, *self.limits)
+
     def averaged_percent(self, now: float) -> float | None:
         """The opening (%) to teach the coil model at the look ``now``: the mean over the last pulse period
         while short pulses run, and after them until a whole period has been at rest (then the mean is the
@@ -817,7 +840,9 @@ class ValveLaw:
         if fresh_start:
             self.w_ff, self.w_ff_flowing = w, flowing
             act = False
-        elif flowing:
+        elif flowing or w > self.w_ff + WATER_STILL_WARMER_K:
+            # Still water only cools: a clearly warmer reading is a warmer supply, also while closed (1.14.0-beta.54;
+            # before, a supply that rose while the valve was mostly closed was not seen for half an hour).
             dt = 0.0 if self.w_ff_at is None else clamp(now - self.w_ff_at, 0.0, DT_MAX_S)
             limit = WATER_FF_K_PER_MIN * dt / 60.0
             self.w_ff += clamp((w - self.w_ff) * (1.0 - math.exp(-dt / WATER_FF_TAU_S)), -limit, limit)
@@ -985,7 +1010,8 @@ class ValveLaw:
     def _next_period(self, now: float, y: float, low: float, high: float, args: dict) -> float:
         """The period the coil model and the measured swing allow (afterheat_pulse_auto)."""
         model = args["model"] if args["model"] is not None else self.model
-        lift = model.scale(num(args["fan"]), num(args["water"]), num(args["air_in"])) * max(
+        water = self.w_ff if self.w_ff is not None else num(args["water"])  # (from flowing water, see _water)
+        lift = model.scale(num(args["fan"]), water, num(args["air_in"])) * max(
             0.0, self._lift(model, high) - self._lift(model, low))
         return self.tuner.next_period(now, lift=lift, tau=min(model.tau_up, model.tau_down), duty=self.p_duty,
                                       error=y - float(self.r if self.r is not None else args["target"]),
@@ -1352,6 +1378,13 @@ class ValveSupervisor:
         # Why the opening-point measurement cannot start now (None: it can, or it runs), 1.14.0-beta.25.
         self.crack_blocked: str | None = None
         self.resume_percent: float | None = None  # the law's opening before the measurement
+        # The rest while the heating pump stands still (see PUMP_REST_MAX_RESUME_S).
+        self.pump_pause = False
+        self.pump_since: float | None = None      # the rest began (clock)
+        self.pump_hot_since: float | None = None  # the air stays warm in spite of it since
+        self.pump_doubt = False                   # ... so the reading is wrong: ignored until the pump "runs"
+        self.pump_supply: float | None = None     # the supply before the rest, used until the pipe is warm again
+        self.pump_supply_until: float | None = None
         self.closed_since: float | None = None  # the valve at `low` without a pulse since (clock)
         self.seat_leak = False
         self.seat_leak_text: str | None = None
@@ -1492,6 +1525,8 @@ class ValveSupervisor:
 
     def _start(self, inp: PilotInputs, s: ValveSettings, clock: float, wall: float) -> None:
         self.law.reset()
+        self.pump_pause = self.pump_doubt = False
+        self.pump_since = self.pump_hot_since = self.pump_supply = self.pump_supply_until = None
         self.resume_percent = None  # a new session never takes up an opening from an earlier one ...
         saved, self.saved = self.saved, None
         if (saved is not None and 0.0 <= wall - saved["at"] <= SAVED_MAX_AGE_S
@@ -1499,6 +1534,8 @@ class ValveSupervisor:
             # ... except the law's own opening from just before a restart of the gateway (same settings).
             self.resume_percent = saved["u"]
             self.law.resume_source = "saved"
+            if saved.get("supply") is not None:
+                self.law.w_ff, self.law.w_ff_src, self.law.w_ff_flowing = saved["supply"], "coil", True
             if s.pulse:
                 self.law.pulse_low_drop = saved["low_drop"]
             LOG.warning("Afterheat valve: goes on from %.1f %% saved %.0f s before the restart",
@@ -1538,7 +1575,9 @@ class ValveSupervisor:
         if u is None or at is None or not math.isfinite(u) or not math.isfinite(at):
             return None
         hold = num(data.get("hold_until"))
+        supply = num(data.get("supply"))
         return {"u": clamp(u, OUTPUT_MIN_PERCENT, 100.0), "at": at, "key": data["key"],
+                "supply": supply if supply is not None and 5.0 <= supply <= 95.0 else None,
                 "low_drop": int(clamp(drop or 0, 0, PULSE_LOW_MAX_DROP)),
                 "hold_until": hold if hold is not None and math.isfinite(hold) else None}
 
@@ -1551,6 +1590,8 @@ class ValveSupervisor:
         self.saved_at = wall
         data = {"version": 1, "at": round(wall, 1), "u": round(float(self.law.u), 2),
                 "low_drop": int(self.law.pulse_low_drop), "key": self._saved_key(self.settings)}
+        if self.law.w_ff is not None and self.law.w_ff_src in ("coil", "held"):
+            data["supply"] = round(self.law.w_ff, 2)  # after a restart the sensor may stand on cooled, still water
         if hold_until is not None:
             data["hold_until"] = round(hold_until, 1)
         try:
@@ -1773,7 +1814,7 @@ class ValveSupervisor:
         Not while frost holds the valve open on purpose (the frost raise, a cold coil, the frost guard)."""
         closed = None
         if (self.driving and result is not None and not frost_floor_up
-                and result.get("override") not in ("crack_test", "frost")):
+                and result.get("override") not in ("crack_test", "frost", "pump")):
             low = num(result.get("pulse_low_percent"))
             if low is None:
                 crack = s.crack_percent if s.crack_percent > CRACK_AUTO else s.pulse_low + CRACK_ABOVE_LOW
@@ -1823,6 +1864,16 @@ class ValveSupervisor:
                     "limits": (round(low_b, 1), round(high_b, 1)),
                 }
             raise ValueError("ingen frisk lufttemperatur")
+        rest = self._pump_rest(inp, s, raw, frost, now)
+        if rest is not None:
+            return rest
+        water = num(inp.water_flow)
+        if self.pump_supply_until is not None:
+            if 0.0 < self.pump_supply_until - now <= PUMP_SUPPLY_HOLD_S and self.pump_supply is not None:
+                water = self.pump_supply if water is None else max(water, self.pump_supply)
+            else:
+                self.pump_supply = self.pump_supply_until = None
+        pump_back = not self.law.started and self.pump_supply_until is not None
         no_raise = self._no_raise(inp)
         starting = not self.law.started
         output = self.start_output if starting else self.law.b
@@ -1842,7 +1893,7 @@ class ValveSupervisor:
         self.resume_percent = None
         result = self.law.update(
             now=now, air=raw, output=output, target=float(inp.target), fan=inp.fan_supply,
-            water=num(inp.water_flow), air_in=num(inp.before_heater), frost_lock=inp.frost_lock,
+            water=water, air_in=num(inp.before_heater), frost_lock=inp.frost_lock,
             frost_floor=float(inp.frost_floor), gain=float(inp.gain), integral_minutes=float(inp.integral_minutes),
             warm_bias_k=float(tolerance.get("warm_bias_k", WARM_BIAS_K)),
             soft_floor_k=float(tolerance.get("soft_floor_k", SOFT_FLOOR_DEFAULT_K)),
@@ -1859,7 +1910,72 @@ class ValveSupervisor:
             raise ValueError(f"ugyldig åbning {result.get('output_percent')!r}")
         if starting:
             LOG.warning("Afterheat valve: starts at %.1f %% (%s)", output, self.law.start_source)
+            if pump_back:
+                self.law.expect_heat(now, num(inp.before_heater), inp.fan_supply, water, model)
         return result
+
+    def _pump_rest(self, inp: PilotInputs, s: ValveSettings, raw: float, frost: float | None,
+                   now: float) -> dict[str, object] | None:
+        """The valve's rest while the heating pump stands still, or None: the law steers.
+
+        Never at frost risk: then the valve must stand open for the moment the water comes. A reading that
+        says "stopped" while the air stays warm is wrong and is ignored until it says "runs" again."""
+        if not inp.pump_stopped:
+            self.pump_doubt = False
+        frost_risk = (inp.frost_lock or inp.unit_frost or (frost is not None and frost <= s.coil_c + FROST_GUARD_K)
+                      or _air_low(raw, num(inp.air_low)) < PUMP_COLD_AIR_C)
+        ceiling = _air_high(raw, inp.air_high) >= AIR_STEER_DOWN_C
+        if not inp.pump_stopped or self.pump_doubt or frost_risk or ceiling:
+            if self.pump_pause:
+                self._pump_end(now, water_back=not inp.pump_stopped)
+            return None
+        if not self.pump_pause:
+            self.pump_pause, self.pump_since, self.pump_hot_since = True, now, None
+            self.pump_supply = self.law.w_ff if self.law.w_ff is not None else num(inp.water_flow)
+            self.pump_supply_until = None
+            self.law._pulse_stop()
+            LOG.warning("Afterheat valve: the heating pump stands still, the valve rests")
+        if raw <= float(inp.target) + HOT_K:
+            self.pump_hot_since = None
+        elif self.pump_hot_since is None or now < self.pump_hot_since:
+            self.pump_hot_since = now
+        elif now - self.pump_hot_since >= PUMP_DOUBT_S:
+            LOG.warning("Afterheat valve: the air stays warm though the heating pump is said to stand still; "
+                        "the pump reading is ignored until it runs again")
+            self.pump_doubt = True
+            self._pump_end(now, water_back=False)
+            return None
+        low = float(max(OUTPUT_MIN_PERCENT, s.pulse_low - self.law.pulse_low_drop))
+        # At the seat (the pulses): closed. Above it: the opening in force stays.
+        if s.pulse and (self.command is None or self.law.u is None or self.law.u < s.pulse_high):
+            out = low
+        else:
+            out = clamp(self.command if self.command is not None else s.min_percent, s.min_percent, s.max_percent)
+        out = round(max(out, s.min_percent), 1)
+        position = self.law.track_motor(now, out, s.motor_s_per_percent, position=self.command)
+        return {"output_percent": out, "wanted_percent": None, "override": "pump",
+                "why": f"Pumpen er stoppet: ventilen hviler på {_pct(out)}, til den starter igen",
+                "continuous_percent": None, "limits": (round(s.min_percent, 1), round(s.max_percent, 1)),
+                "pulse_active": False, "pulse_low_percent": low if s.pulse else None,
+                "pulse_high_percent": float(s.pulse_high) if s.pulse else None,
+                "motor_position_percent": None if position is None else round(position, 1)}
+
+    def _pump_end(self, now: float, water_back: bool) -> None:
+        """The rest is over. With the water back the law starts again from its opening before a short rest
+        (after a long one from the model's), else it simply goes on."""
+        since, self.pump_since = self.pump_since, None
+        self.pump_pause, self.pump_hot_since = False, None
+        if not water_back:
+            self.pump_supply = None
+            return
+        if (self.law.started and self.law.u is not None and since is not None
+                and 0 <= now - since <= PUMP_REST_MAX_RESUME_S):
+            self.resume_percent = round(float(self.law.u), 2)
+        if self.command is not None:
+            self.start_output = self.command
+        self.law.reset(keep_motor=True)
+        self.pump_supply_until = now + PUMP_SUPPLY_HOLD_S
+        LOG.warning("Afterheat valve: the heating pump runs again, the law goes on")
 
     def relearn(self) -> None:
         """The coil model starts again from the prior ("Lær forfra", afterheat_actuators.AlgorithmControl.relearn):
@@ -1881,6 +1997,8 @@ class ValveSupervisor:
     @staticmethod
     def _crack_limits(inp: PilotInputs, s: ValveSettings) -> str | None:
         """The law's opening limits the measurement must keep too (summer lock, highest and lowest opening)."""
+        if inp.pump_stopped or inp.pump_settling:
+            return "Pumpen er stoppet eller lige startet: der er ikke stabilt varmt vand"
         if ValveSupervisor._no_raise(inp):
             return "Sommerlås: ventilen må ikke åbne mere"
         if s.pulse_high > s.max_percent + 1e-9:
@@ -2046,6 +2164,11 @@ class ValveSupervisor:
             return (float(law.pulse_low_eff), float(law.pulse_high))
         return None
 
+    def model_supply(self) -> float | None:
+        """The supply (°C) the coil model learns with while the law drives: from flowing water, as the law's
+        own. The raw reading of a pipe that stood still for hours would make a little warmth look like much lift."""
+        return self.law.w_ff if self.driving and self.law.started else None
+
     def model_lag_s(self) -> float:
         """How long before this look the middle of ``model_percent`` lies (s): half the averaging window
         while the mean is taught, else 0 (see ValveLaw.averaged_lag)."""
@@ -2083,6 +2206,8 @@ class ValveSupervisor:
             "afterheat_valve_low_percent": limits[0],
             "afterheat_valve_high_percent": limits[1],
             "afterheat_valve_reason": self.reason,
+            # The valve rests: the heating pump stands still (1.14.0-beta.54).
+            "afterheat_valve_pump_pause": self.pump_pause if self.driving else None,
             "afterheat_valve_handback_reason": self.handback_reason,
             "afterheat_valve_handback_at": self.handback_at,
             "afterheat_valve_retry_seconds": self.retry_seconds(clock) if clock is not None else None,

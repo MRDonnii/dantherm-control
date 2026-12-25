@@ -33,6 +33,10 @@ WATER_RANGE_C = (-20.0, 95.0)  # a plausible water temperature (keep cold readin
 LEARN_DT_MAX_S = 60.0
 # The leased signals Home Assistant may send (controller_runtime.external_signals), °C.
 WATER_SIGNAL_FIELDS = ("heating_supply_c", "heating_supply_wanted_c")
+# The heating circulation pump (1.14.0-beta.54, optional, from Home Assistant): True runs, False stands still.
+PUMP_SIGNAL_FIELD = "heating_pump_running"
+PUMP_STOP_S = 15.0     # "stopped" counts after this long (a short gap in the reading is no stop) ...
+PUMP_SETTLE_S = 420.0  # ... and this long after it started again the coil is still warming up: nothing is learnt
 
 
 def _num(value: object) -> float | None:
@@ -44,6 +48,40 @@ def _num(value: object) -> float | None:
 
 def _round(value: float | None, digits: int = 2) -> float | None:
     return None if value is None else round(value, digits)
+
+
+class PumpWatch:
+    """Whether the heating pump stands still, from an optional reading: True / False, None = not known.
+
+    Without water moving no opening of the valve warms the air, so the valve's law rests while ``stopped``
+    (afterheat_valve.ValveSupervisor) and the coil model learns nothing until the coil is warm again
+    (``settling``). A reading that is missing or too old is never "stopped"."""
+
+    def __init__(self) -> None:
+        self.running: bool | None = None
+        self.stopped = False
+        self.settling = False
+        self.off_since: float | None = None
+        self.settle_until: float | None = None
+
+    def update(self, now: float, running: object) -> None:
+        self.running = running if isinstance(running, bool) else None
+        if self.running is False:
+            if self.off_since is None or now < self.off_since:
+                self.off_since = now
+            self.stopped = self.stopped or now - self.off_since >= PUMP_STOP_S
+            self.settling, self.settle_until = False, None
+            return
+        if self.stopped:
+            self.settle_until = now + PUMP_SETTLE_S
+        self.off_since, self.stopped = None, False
+        if self.settle_until is not None and not 0.0 < self.settle_until - now <= PUMP_SETTLE_S:
+            self.settle_until = None  # over (or the clock was set back)
+        self.settling = self.settle_until is not None
+
+    @property
+    def status(self) -> dict[str, object]:
+        return {"afterheat_heating_pump_running": self.running}
 
 
 class WaterSide:
@@ -119,4 +157,4 @@ class WaterSide:
         }
 
 
-__all__ = ["DISTRICT_FRESH_S", "HOLD_S", "WATER_SIGNAL_FIELDS", "WaterSide"]
+__all__ = ["DISTRICT_FRESH_S", "HOLD_S", "PUMP_SIGNAL_FIELD", "PumpWatch", "WATER_SIGNAL_FIELDS", "WaterSide"]

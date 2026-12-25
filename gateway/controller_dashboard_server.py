@@ -301,6 +301,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         "afterheat_valve_seat_leak", "afterheat_valve_seat_leak_text", "afterheat_water_flow_c",
         "afterheat_water_return_c", "afterheat_water_delta_k", "afterheat_water_used_c", "afterheat_water_source",
         "afterheat_heating_supply_c", "afterheat_heating_supply_wanted_c", "afterheat_heating_supply_loss_k",
+        "afterheat_heating_pump_running", "afterheat_valve_pump_pause",
         "afterheat_valve_relay_ok", "afterheat_shelly_online", "afterheat_shelly_output",
         "afterheat_shelly_brightness", "afterheat_shelly_temperature", "afterheat_shelly_power_w",
         "afterheat_shelly_error", "afterheat_shelly_last_ok_seconds", "afterheat_shelly_channel",

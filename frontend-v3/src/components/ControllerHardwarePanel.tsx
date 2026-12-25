@@ -503,6 +503,9 @@ function ShellyValveCard({ form, controller, csrf, onUpdated }: HardwareCardProp
           {(controller.afterheat_heating_supply_c != null || controller.afterheat_heating_supply_wanted_c != null) && (
             <div className="kv-row"><span>Fjernvarmeunit frem (ønsket)</span><strong className="tabular">{fmt(controller.afterheat_heating_supply_c, 1, "°C")} ({fmt(controller.afterheat_heating_supply_wanted_c, 1, "°C")})</strong></div>
           )}
+          {typeof controller.afterheat_heating_pump_running === "boolean" && (
+            <div className="kv-row"><span>Cirkulationspumpen</span><strong>{controller.afterheat_heating_pump_running ? "Kører" : controller.afterheat_valve_pump_pause === true ? "Stoppet (ventilen hviler)" : "Stoppet"}</strong></div>
+          )}
           <div className="kv-row"><span>Shellyen svarer</span><strong>{controller.afterheat_shelly_online === true ? "Ja" : controller.afterheat_shelly_online === false ? "Nej" : "—"}</strong></div>
           <div className="kv-row"><span>Forbindelse</span><strong>{shellyChannel === "wifi" ? "WiFi" : shellyChannel === "bluetooth" ? "Bluetooth" : "—"}</strong></div>
           {str(controller.afterheat_shelly_ble_state) && (
