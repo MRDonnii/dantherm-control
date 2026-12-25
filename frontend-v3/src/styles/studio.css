@@ -210,13 +210,18 @@ html { scroll-padding-top: var(--safe-top); }
 .brand-logo {
   width: 36px;
   height: 36px;
-  border-radius: 11px;
+  border-radius: 9px;
   display: grid;
   place-items: center;
-  background: linear-gradient(135deg, var(--accent-blue), var(--accent-teal));
-  color: #fff;
-  box-shadow: 0 6px 18px rgba(56, 189, 248, 0.28);
+  overflow: hidden;
+  box-shadow: 0 6px 16px rgba(10, 24, 42, 0.28);
   flex-shrink: 0;
+}
+
+.brand-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .brand-title {

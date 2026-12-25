@@ -25,8 +25,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title || "Dantherm Control", {
       body: data.body || "",
-      icon: "/assets/apple-touch-icon.png",
-      badge: "/assets/apple-touch-icon.png",
+      icon: "/assets/apple-touch-icon.png?v=2",
+      badge: "/assets/apple-touch-icon.png?v=2",
       tag: data.tag || "dantherm",
       data: { url: data.url || "/" },
     })

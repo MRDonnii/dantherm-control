@@ -11,7 +11,6 @@ import {
   RefreshCw,
   Snowflake,
   Sun,
-  Wind,
   X,
 } from "lucide-react";
 import { applyTheme, fetchLive, postJson, readDiagramStyle, readThemeChoice, saveDiagramStyle } from "./api";
@@ -256,7 +255,7 @@ export function App() {
       <aside className="studio-rail" aria-label="Hovedmenu">
         <div className="brand-block">
           <div className="brand-logo" aria-hidden="true">
-            <Wind size={20} />
+            <img src="/assets/brand-mark.svg?v=2" alt="" width={36} height={36} />
           </div>
           <div className="brand-title">
             <strong>Dantherm Control</strong>

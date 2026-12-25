@@ -75,6 +75,10 @@ class ControllerDashboardTests(unittest.TestCase):
                 logo = urllib.request.urlopen(f"http://127.0.0.1:{port}/assets/brand-mark.svg")
                 self.assertEqual(logo.headers.get_content_type(), "image/svg+xml")
                 self.assertEqual(urllib.request.urlopen(f"http://127.0.0.1:{port}/assets/apple-touch-icon.png").headers.get_content_type(), "image/png")
+                self.assertEqual(urllib.request.urlopen(f"http://127.0.0.1:{port}/assets/icon-192.png").headers.get_content_type(), "image/png")
+                self.assertEqual(urllib.request.urlopen(f"http://127.0.0.1:{port}/assets/icon-512.png").headers.get_content_type(), "image/png")
+                manifest = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/manifest.webmanifest"))
+                self.assertEqual(manifest["name"], "Dantherm Control")
                 unauth = urllib.request.Request(
                     f"http://127.0.0.1:{port}/api/controller/config", data=b"{}",
                     headers={"Content-Type": "application/json"}, method="POST",

@@ -422,8 +422,9 @@ class DashboardHttpServer:
                 parsed = urlparse(self.path)
                 if parsed.path == "/api/auth/status":
                     session=self._session(); self._json({"configured":dashboard.auth.configured(),"enabled":dashboard.auth.enabled(),"authenticated":session is not None,"username":session.get("username") if session else None,"csrf":session.get("csrf") if session else None}); return
+                if parsed.path == "/manifest.webmanifest": self._file(dashboard.web_root / "manifest.webmanifest", "application/manifest+json; charset=utf-8"); return
                 if parsed.path in ("/login","/setup"): self._file(dashboard.web_root / "login.html","text/html; charset=utf-8"); return
-                if parsed.path in ("/assets/auth.css","/assets/auth.js","/assets/favicon.svg","/assets/apple-touch-icon.png","/assets/brand-mark.svg"):
+                if parsed.path in ("/assets/auth.css","/assets/auth.js","/assets/favicon.svg","/assets/apple-touch-icon.png","/assets/icon-192.png","/assets/icon-512.png","/assets/brand-mark.svg"):
                     target=dashboard.web_root/Path(parsed.path).name; self._file(target,ASSET_TYPES.get(target.suffix)); return
                 if not dashboard.auth.configured(): self.send_response(302); self.send_header("Location","/setup"); self.end_headers(); return
                 if self._session() is None and dashboard.auth.enabled(): self.send_response(302); self.send_header("Location","/login"); self.end_headers(); return

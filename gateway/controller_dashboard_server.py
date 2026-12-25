@@ -576,7 +576,15 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                 if parsed.path in ("/login", "/setup", "/forgot", "/reset"):
                     self._file(dashboard.web_root / "login.html", "text/html; charset=utf-8")
                     return
-                if parsed.path in ("/assets/auth.css", "/assets/auth.js", "/assets/favicon.svg", "/assets/apple-touch-icon.png", "/assets/brand-mark.svg"):
+                if parsed.path in (
+                    "/assets/auth.css",
+                    "/assets/auth.js",
+                    "/assets/favicon.svg",
+                    "/assets/apple-touch-icon.png",
+                    "/assets/icon-192.png",
+                    "/assets/icon-512.png",
+                    "/assets/brand-mark.svg",
+                ):
                     target = dashboard.web_root / Path(parsed.path).name
                     self._file(target, ASSET_TYPES.get(target.suffix))
                     return

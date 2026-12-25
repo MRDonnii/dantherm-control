@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.14.0-beta.56 — 2026-12-25
+- Nyt app-ikon med varmegenvinding (hus med krydsende kold og varm luftstrøm) på telefonens hjemmeskærm, i browserfanen, på loginsiden, i push-beskeder og øverst i venstremenuen. Tilføjet 192×192 og 512×512 PWA-ikoner i `manifest.webmanifest`.
+
 ## 1.14.0-beta.55 — 2026-12-25
 - iPhone: Intet ligger længere skjult bag klokkeslættet og Dynamic Island. Siden begynder nu under dem, og det, der rulles op, forsvinder under en tæt stribe i stedet for at skinne igennem. Det gælder alle sider, skuffer med detaljer, menuen og telefonen på langs. På computer er alt som før.
 

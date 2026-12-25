@@ -185,6 +185,9 @@ class DashboardTests(unittest.TestCase):
             try:
                 self.assertTrue(urllib.request.urlopen(f"http://127.0.0.1:{port}/").geturl().endswith("/login"))
                 self.assertEqual(urllib.request.urlopen(f"http://127.0.0.1:{port}/assets/brand-mark.svg").headers.get_content_type(), "image/svg+xml")
+                self.assertEqual(urllib.request.urlopen(f"http://127.0.0.1:{port}/assets/icon-192.png").headers.get_content_type(), "image/png")
+                self.assertEqual(urllib.request.urlopen(f"http://127.0.0.1:{port}/assets/icon-512.png").headers.get_content_type(), "image/png")
+                self.assertEqual(json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/manifest.webmanifest"))["name"], "Dantherm Control")
                 opener=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
                 request=urllib.request.Request(f"http://127.0.0.1:{port}/api/auth/login",data=json.dumps({"username":"admin","password":"long-test-password"}).encode(),headers={"Content-Type":"application/json"},method="POST")
                 self.assertEqual(opener.open(request).status,200); self.assertIn(b"Dantherm Control",opener.open(f"http://127.0.0.1:{port}/").read())
