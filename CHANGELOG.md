@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.14.0-beta.55 — 2026-12-25
+- iPhone: Intet ligger længere skjult bag klokkeslættet og Dynamic Island. Siden begynder nu under dem, og det, der rulles op, forsvinder under en tæt stribe i stedet for at skinne igennem. Det gælder alle sider, skuffer med detaljer, menuen og telefonen på langs. På computer er alt som før.
+
 ## 1.14.0-beta.54 — 2026-12-25
 - Ventilen hviler, når varmens cirkulationspumpe er stoppet (valgfrit). Uden vand i bevægelse kan ventilen ikke varme luften, og styringen kunne før åbne helt op, så luften blev alt for varm, når pumpen startede igen. Vælg pumpens sensor i Home Assistant-integrationen (0.9.0-beta.41 eller nyere). Uden sensor ændres intet. Ved frostfare hviler ventilen aldrig, og siger sensoren "stoppet", mens luften bliver ved med at være for varm, ses der bort fra den.
 - Varmefladens model lærer ikke, mens pumpen står stille, og de første 7 minutter efter, at den er startet.

@@ -153,17 +153,44 @@ textarea {
   letter-spacing: 0.01em;
 }
 
+/* The phone's own areas (clock/Dynamic Island, home indicator, the notch side in landscape).
+   index.html uses viewport-fit=cover + a translucent status bar, so the page itself must stay clear. */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+html { scroll-padding-top: var(--safe-top); }
+
 /* App shell layout */
 .studio-shell {
   display: grid;
   grid-template-columns: 232px minmax(0, 1fr);
   min-height: 100dvh;
+  padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
+}
+/* Solid strip behind the clock and Dynamic Island: content that scrolls up disappears under it
+   instead of showing through. Zero height where there is no such area. Below sheets and popups. */
+.studio-shell::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--safe-top);
+  z-index: 58;
+  pointer-events: none;
+  background-color: var(--bg-canvas);
+  background-image: var(--bg-canvas-glow);
+  background-size: 100vw 100vh;
+  background-repeat: no-repeat;
 }
 
 .studio-rail {
   position: sticky;
-  top: 0;
-  height: 100dvh;
+  top: var(--safe-top);
+  height: calc(100dvh - var(--safe-top));
   display: flex;
   flex-direction: column;
   padding: 20px 14px;
@@ -1375,10 +1402,10 @@ button.cutaway-tile:hover {
     display: none;
   }
   .studio-main {
-    padding: 16px 14px calc(112px + env(safe-area-inset-bottom));
+    padding: 16px 14px calc(112px + var(--safe-bottom));
   }
   .save-bar {
-    bottom: calc(74px + env(safe-area-inset-bottom));
+    bottom: calc(74px + var(--safe-bottom));
     z-index: 55;
     flex-wrap: wrap;
     padding: 12px 14px;
@@ -1390,7 +1417,7 @@ button.cutaway-tile:hover {
     right: 0;
     display: grid;
     grid-template-columns: repeat(6, 1fr);
-    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+    padding: 6px calc(4px + var(--safe-right)) calc(6px + var(--safe-bottom)) calc(4px + var(--safe-left));
     background: var(--bg-rail);
     backdrop-filter: blur(20px);
     border-top: 1px solid var(--border-subtle);
@@ -2072,7 +2099,7 @@ button.cutaway-tile:hover {
   html, body { overscroll-behavior-y: none; }
 }
 .ptr-indicator {
-  position: fixed; left: 50%; top: env(safe-area-inset-top, 0px); z-index: 120;
+  position: fixed; left: 50%; top: var(--safe-top); z-index: 120;
   display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none;
   transition: transform 0.22s ease, opacity 0.22s ease;
 }
@@ -2090,18 +2117,23 @@ button.cutaway-tile:hover {
 
 /* Popups clear the phone's status bar and home indicator (viewport-fit=cover + translucent status bar),
    so the title and the close button are never hidden at the top. */
+/* The drawer starts below the status bar, so its scrolling content never passes behind the clock. */
+.drawer-backdrop {
+  padding-top: var(--safe-top);
+  padding-right: var(--safe-right);
+}
 .drawer-panel {
-  padding-top: calc(24px + env(safe-area-inset-top, 0px));
-  padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  height: calc(100dvh - var(--safe-top));
+  padding-bottom: calc(24px + var(--safe-bottom));
 }
 .chart-modal-backdrop,
 .modal-backdrop {
-  padding-top: calc(18px + env(safe-area-inset-top, 0px));
-  padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  padding-top: calc(18px + var(--safe-top));
+  padding-bottom: calc(18px + var(--safe-bottom));
 }
 .chart-modal-panel,
 .modal-card {
-  max-height: calc(100dvh - 36px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  max-height: calc(100dvh - 36px - var(--safe-top) - var(--safe-bottom));
 }
 
 /* Commissioning guide (FanCommissioningGuide): phone first, never wider than the screen. */
@@ -2770,7 +2802,7 @@ html.is-hidden *::after {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 0 10px calc(78px + env(safe-area-inset-bottom));
+  padding: 0 10px calc(78px + var(--safe-bottom));
   animation: viewIn 0.22s ease backwards;
 }
 .more-sheet {
