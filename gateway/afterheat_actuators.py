@@ -471,6 +471,8 @@ class AlgorithmPilot(AfterheatPilot):
         output = valve / 10.0 if valve is not None else float(int(inp.level))
         target = num(inp.target) if inp.target is not None else None
         still = bool(getattr(inp, "pump_stopped", False) or getattr(inp, "pump_settling", False))
+        # HAC1 driving has no rest: its algorithm needs the model's state, so the model goes on as before.
+        still = still and valve is not None
         lag = (num(getattr(inp, "valve_lag_s", None)) or 0.0) if valve is not None else 0.0
         supply = num(getattr(inp, "valve_supply", None)) if valve is not None else None
         seat = getattr(inp, "valve_seat", None)

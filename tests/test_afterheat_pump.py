@@ -205,6 +205,16 @@ class LearningTests(unittest.TestCase):
         control.observe(2202.0, 22.5, 1.2, 36.0, 45.0, 19.9, 22.5)  # goes on from the new reading
         self.assertEqual(control.model.x, 22.5)
 
+    def test_hac1s_algorithm_keeps_its_model_when_the_pump_stops(self):
+        from unittest import mock
+
+        from afterheat_actuators import AlgorithmPilot
+        for valve, learns in ((None, True), (12.0, False)):
+            pilot = AlgorithmPilot()
+            with mock.patch.object(pilot.control, "observe") as observe:
+                pilot._feed_model(inputs(1000.0, pump_stopped=True, valve_percent=valve))
+            self.assertIs(observe.call_args.kwargs["learn"], learns)
+
 
 class SupplyTests(unittest.TestCase):
     def test_a_warmer_supply_is_seen_while_the_valve_is_closed(self):

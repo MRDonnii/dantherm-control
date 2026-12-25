@@ -109,6 +109,10 @@ class Block(unittest.TestCase):
         again = Telemetry()  # kept over a restart, the stop itself not counted
         again.restore(json.loads(json.dumps(t.to_dict())))
         self.assertAlmostEqual(again.performance(NOON + 3600)["24h"]["changes_per_hour"], 180, delta=3)
+        for i in range(0, 3600, 60):  # HAC1 drives the next hour, a step every 10 min: 180 and 6 -> the mean
+            again.note_valve(NOON + 3600 + i, None)
+            again.sample(NOON + 3600 + i, 22.5, 22.5, 1 + i // 600 % 2)
+        self.assertAlmostEqual(again.performance(NOON + 7200)["24h"]["changes_per_hour"], 93, delta=6)
         t.note_valve(NOON + 3600, None)  # HAC1 took over: the change of driver is no movement
         before = sum(m[1] for m in t.moves)
         t.note_valve(NOON + 3602, 30.0)

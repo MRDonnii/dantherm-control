@@ -47,7 +47,6 @@ STEP_LEARN_MIN_SAMPLES = 5
 # The Shelly valve's own movements (the openings sent), counted per five minutes: the samples above hold the
 # opening averaged over the pulses once a minute, so pulses at the seat never show as changes there.
 MOVES_BUCKET_S = 300.0
-MOVES_MIN_COVER_S = 900.0
 MOVES_SAVE_MAX = int(KEEP_S // MOVES_BUCKET_S) + 1
 
 
@@ -110,11 +109,6 @@ class Telemetry:
                 self.moves.popleft()
         self.moves[-1][1] += opening != seen[1]
         self.moves[-1][2] += now - seen[0]
-
-    def moves_per_hour(self, now: float, span: float) -> float | None:
-        rows = [m for m in self.moves if now - span <= m[0] <= now]
-        covered = sum(m[2] for m in rows)
-        return round(sum(m[1] for m in rows) / (covered / 3600.0), 1) if covered >= MOVES_MIN_COVER_S else None
 
     def _learn_step_error(self, now: float, air: float, target: float, level: float | None,
                           vent_step: float | None) -> None:
@@ -224,15 +218,16 @@ class Telemetry:
                 item["mean_error_k"] = round(sum(r[1] - r[2] for r in rows) / len(rows), 2)
                 item["air_min_c"] = round(min(r[1] for r in rows), 1)
                 item["under_percent"] = round(100.0 * sum(1 for r in rows if r[1] < r[2] - SOFT_FLOOR_K) / len(rows), 1)
-                changes, covered = 0, 0.0
+                # The Shelly's real movements where they were counted, else the changes of HAC1's level.
+                moved = [m for m in self.moves if now - span <= m[0] <= now]
+                counted = {int(m[0] // MOVES_BUCKET_S) for m in moved}
+                changes, covered = sum(m[1] for m in moved), sum(m[2] for m in moved)
                 for a, b in zip(rows, rows[1:]):
-                    if 0 < b[0] - a[0] <= GAP_S:
+                    if 0 < b[0] - a[0] <= GAP_S and int(b[0] // MOVES_BUCKET_S) not in counted:
                         covered += b[0] - a[0]
                         if a[3] is not None and b[3] is not None and round(a[3]) != round(b[3]):
                             changes += 1
-                if self.moves and self.moves[-1][0] >= now - span:
-                    item["changes_per_hour"] = self.moves_per_hour(now, span)  # the valve really moved this often
-                elif covered >= 900:
+                if covered >= 900:
                     item["changes_per_hour"] = round(changes / (covered / 3600.0), 1)
             result[name] = item
         self._stats = (now, result)
