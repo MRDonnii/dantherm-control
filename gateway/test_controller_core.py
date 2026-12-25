@@ -204,7 +204,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(expired["fireplace_remaining_seconds"], 0)
         self.assertEqual(expired["mode"], "manual")
         self.assertEqual(expired["effective_level"], 2)
-        self.assertEqual(calls.count(("fan", 39, 39)), 2)
+        self.assertEqual(calls.count(("fan", 39, 39)), 1)
         self.assertEqual(calls[-2:], [("fireplace", False), ("fan", 39, 39)])
 
     def test_fireplace_timer_only_accepts_predefined_durations(self):
@@ -290,14 +290,14 @@ class ControllerTests(unittest.TestCase):
         ))
         state.configure({"mode": "manual", "manual_level": 3})
         for now in (1000, 1005, 1015, 1035):
-            with patch("controller_core.time.time", return_value=now):
+            with patch("controller_core.time.monotonic", return_value=now):
                 for _ in range(10):
                     try: engine.apply()
                     except OSError: pass
         self.assertEqual(len(calls), 4)
         self.assertEqual(engine.write_failures, 4)
         engine.hardware.write_fan_pair = lambda *pair: calls.append(pair)
-        with patch("controller_core.time.time", return_value=1075): engine.apply()
+        with patch("controller_core.time.monotonic", return_value=1075): engine.apply()
         self.assertEqual(len(calls), 5)
         self.assertIsNone(engine.last_error)
 
