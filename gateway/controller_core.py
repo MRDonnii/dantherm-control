@@ -6,8 +6,10 @@ import copy
 from collections import deque
 from dataclasses import replace
 import json
+import logging
 import math
 import os
+import shutil
 import tempfile
 import threading
 import time
@@ -43,6 +45,8 @@ from afterheat_water import WaterSide
 from afterheat_air_source import AIR_SOURCE_DEFAULT, AIR_SOURCES
 from hardware_profile import AFTERHEAT_INSTALLED_CHOICES, AFTERHEAT_INSTALLED_DEFAULT
 from hardware_profile import clean_choice as clean_installed_choice
+
+LOG = logging.getLogger("passivelink-controller")
 from overpressure import MAX_MINUTES_RANGE as OVERPRESSURE_MAX_MINUTES_RANGE, TARGET_RANGE as OVERPRESSURE_TARGET_RANGE
 from shelly_valve import HOST_ERROR as SHELLY_HOST_ERROR, MAC_ERROR as SHELLY_MAC_ERROR
 from shelly_valve import ValveLink, clean_host as clean_shelly_host, clean_mac as clean_shelly_mac
@@ -134,6 +138,7 @@ FIREPLACE_REFRESH_SECONDS = 60.0
 FROST_LOCK_OFF_ERROR = "Frostsikring: eftervarmen kan ikke slukkes, mens det fryser."
 FROST_LOCK_FLOOR_ERROR = "Frostsikring: eftervarmen kan ikke sættes under {floor} °C, mens det fryser."
 FROST_LOCK_COOL_ERROR = "Frostsikring: Køl kan ikke startes, mens det fryser."
+FROST_LOCK_BYPASS_ERROR = "Frostsikring: bypass kan ikke åbnes, mens det fryser."
 # Bonfire in the garden: the unit is switched off (standby pattern) for the
 # chosen time so no smoke is drawn in, then starts again by itself.
 BONFIRE_PROFILE = {"extract": 0, "supply": 0, "name": "Bål"}
@@ -307,6 +312,7 @@ class HardwareAdapter:
         set_afterheat_setpoint: Callable[[int | None], object] | None = None,
         set_standby: Callable[[bool], object] | None = None,
         set_fireplace_supply: Callable[[int | None], object] | None = None,
+        standby_active: Callable[[], bool] | bool | None = None,
     ) -> None:
         self.write_fan_pair = write_fan_pair
         self.set_bypass = set_bypass
@@ -316,6 +322,7 @@ class HardwareAdapter:
         # Controlled overpressure: the supply percent inside the running fireplace pattern
         # (None = the fireplace's own). Only the MK1 gateway has it.
         self.set_fireplace_supply = set_fireplace_supply
+        self.standby_active = standby_active
 
 
 class ControllerState:
@@ -681,6 +688,7 @@ class ControllerState:
         self.afterheat_relearn_request = False
         # Base level set by the engine's winter dry-air mode (never saved).
         self.winter_base: int | None = None
+        self.corrupt_on_load = False
         self.data = dict(self.DEFAULTS)
         self.data["profiles"] = _copy_profiles()
         self.data["six_step_profiles"] = _copy_profiles(fan_steps.SIX_DEFAULT_PROFILES)
@@ -691,11 +699,48 @@ class ControllerState:
         self.load()
 
     def load(self) -> None:
-        try:
-            saved = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
-            return
-        if not isinstance(saved, dict):
+        self.corrupt_on_load = False
+        saved = None
+        bak_path = self.path.with_name(self.path.name + ".bak")
+        if self.path.exists():
+            try:
+                saved = json.loads(self.path.read_text(encoding="utf-8"))
+                if not isinstance(saved, dict):
+                    raise ValueError("controller state is not a JSON object")
+            except (OSError, ValueError, TypeError) as exc:
+                corrupt_path = self.path.with_name(f"{self.path.name}.corrupt.{int(time.time())}")
+                if corrupt_path.exists():
+                    corrupt_path = self.path.with_name(f"{self.path.name}.corrupt.{time.time_ns()}")
+                try:
+                    shutil.copy2(self.path, corrupt_path)
+                except OSError:
+                    pass
+                LOG.error("Corrupt controller state %s (saved to %s): %s", self.path, corrupt_path, exc)
+                if bak_path.exists():
+                    try:
+                        bak_saved = json.loads(bak_path.read_text(encoding="utf-8"))
+                        if not isinstance(bak_saved, dict):
+                            raise ValueError("backup controller state is not a JSON object")
+                        saved = bak_saved
+                        LOG.warning("Recovered controller state from backup %s", bak_path)
+                    except (OSError, ValueError, TypeError) as bak_exc:
+                        LOG.error("Backup controller state %s is also unreadable: %s", bak_path, bak_exc)
+                        self.corrupt_on_load = True
+                        return
+                else:
+                    self.corrupt_on_load = True
+                    return
+        elif bak_path.exists():
+            try:
+                bak_saved = json.loads(bak_path.read_text(encoding="utf-8"))
+                if not isinstance(bak_saved, dict):
+                    raise ValueError("backup controller state is not a JSON object")
+                saved = bak_saved
+                LOG.warning("Recovered missing controller state from backup %s", bak_path)
+            except (OSError, ValueError, TypeError):
+                self.corrupt_on_load = True
+                return
+        else:
             return
         try:
             saved, migrated = fan_steps.migrate_six_steps(saved)
@@ -1457,7 +1502,31 @@ class ControllerState:
         return base
 
     def save(self) -> None:
+        if getattr(self, "corrupt_on_load", False):
+            LOG.error("Refusing to overwrite corrupt controller state %s with defaults", self.path)
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.path.exists():
+            try:
+                existing_raw = self.path.read_text(encoding="utf-8")
+                parsed = json.loads(existing_raw)
+                if isinstance(parsed, dict):
+                    bak_path = self.path.with_name(self.path.name + ".bak")
+                    fd_bak, tmp_bak = tempfile.mkstemp(prefix=".controller-bak-", dir=self.path.parent)
+                    try:
+                        with os.fdopen(fd_bak, "w", encoding="utf-8") as handle:
+                            handle.write(existing_raw)
+                            handle.flush()
+                            os.fsync(handle.fileno())
+                        os.chmod(tmp_bak, 0o600)
+                        os.replace(tmp_bak, bak_path)
+                    finally:
+                        try:
+                            os.unlink(tmp_bak)
+                        except OSError:
+                            pass
+            except (OSError, ValueError, TypeError):
+                pass
         fd, tmp = tempfile.mkstemp(prefix=".controller-", dir=self.path.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -2004,6 +2073,8 @@ class ControllerState:
                 cool_minutes = 0
             if cool_minutes > 0:
                 raise ControllerError(FROST_LOCK_COOL_ERROR)
+        if patch.get("bypass") == "on" and self.data["bypass"] != "on":
+            raise ControllerError(FROST_LOCK_BYPASS_ERROR)
 
     def _configure_six_steps(self, patch: dict[str, object]) -> None:
         """Six steps: extract and supply gear set per step, as before."""
@@ -2532,6 +2603,7 @@ class ControllerEngine:
         # Frost lock (see _update_frost_lock); the latch itself is saved in the config.
         self.frost_lock_active = False
         self.cool_stopped_by_frost = False
+        self.bypass_closed_by_frost = False
         self.frost_lock_reason: str | None = None
         self.frost_release_since: float | None = None
         self.frost_cold_since: float | None = None
@@ -2828,10 +2900,18 @@ class ControllerEngine:
 
             room = self.measurements.get("room")
             outdoor = self.measurements.get("outdoor")
+            standby_until = d.get("standby_until")
+            standby_on = d.get("standby") is True and (standby_until is None or float(standby_until) > now_ts)
+            bonfire_until = d.get("bonfire_until")
+            bonfire_on = bool(not d.get("fireplace") and bonfire_until and float(bonfire_until) > now_ts)
             if self.frost_lock_active:
                 self._stop_cooling(now_ts, "frost_lock")
             elif d.get("fireplace"):
                 self._stop_cooling(now_ts, "fireplace")
+            elif standby_on:
+                self._stop_cooling(now_ts, "standby")
+            elif bonfire_on:
+                self._stop_cooling(now_ts, "bonfire")
             elif d.get("cooling_enabled") and isinstance(room, (int, float)) and isinstance(outdoor, (int, float)):
                 setpoint = float(d["cooling_room_setpoint"])
                 hysteresis = float(d["cooling_hysteresis"])
@@ -3948,6 +4028,8 @@ class ControllerEngine:
         interval_now = time.monotonic() if not now else now
         now = now or time.time()
         with self.config.lock, self.lock:
+            self.config._expire_standby(now)
+            self.config._expire_bonfire(now)
             self.config._expire_fireplace(now)
             self.config._expire_vacation(now)
             self.config._expire_quick_boost(now)
@@ -3980,6 +4062,12 @@ class ControllerEngine:
                 d["updated_at"] = now
                 self.config.save()
                 self.cool_stopped_by_frost = True  # the runtime writes it to the change log
+            if frost_lock and d["bypass"] == "on":
+                # Manual bypass has no timer and routes freezing air past the exchanger to the coil.
+                d["bypass"] = "off"
+                d["updated_at"] = now
+                self.config.save()
+                self.bypass_closed_by_frost = True  # the runtime writes it to the change log
             if d["mode"] == "manual":
                 source, level, reason = "manual", int(d["manual_level"]), "Manuelt valgt niveau"
                 if self.config.top_hold_active() and d.get("max_level_until"):
@@ -4141,10 +4229,21 @@ class ControllerEngine:
                 "last_error": self.last_error,
                 "write_failures": self.write_failures,
                 "retry_limit": self.retry_limit,  # compatibility: fast retry count
-                "pending_commands": {key: {"error": error, "attempts": self._failure_counts.get(key, 0),
-                                           "next_retry_at": self._retry_at.get(key)}
-                                     for key, error in list(self.command_errors.items())},
-                "next_retry_at": min(self._retry_at.values(), default=None),
+                "pending_commands": {
+                    key: {
+                        "error": error,
+                        "attempts": self._failure_counts.get(key, 0),
+                        "next_retry_at": (
+                            now + max(0.0, self._retry_at[key] - time.monotonic())
+                            if key in self._retry_at else None
+                        ),
+                    }
+                    for key, error in list(self.command_errors.items())
+                },
+                "next_retry_at": (
+                    now + max(0.0, min(self._retry_at.values()) - time.monotonic())
+                    if self._retry_at else None
+                ),
                 "controller_uptime_seconds": round(now - self.started_at, 1),
                 "afterheat_effective_setpoint": afterheat_setpoint,
                 "afterheat_command": afterheat_command,
@@ -4205,10 +4304,11 @@ class ControllerEngine:
         refresh_seconds: float | None = None,
         keep_retrying: bool = False,
     ) -> None:
-        now = time.time()
+        now = time.monotonic()
         unchanged = self.last_applied.get(key) == value
         refreshed_recently = (
-            now - self.last_applied_at.get(key, 0.0) < (refresh_seconds or 0.0)
+            key in self.last_applied_at
+            and 0.0 <= now - self.last_applied_at[key] < (refresh_seconds or 0.0)
         )
         if unchanged and (refresh_seconds is None or refreshed_recently):
             # A failed newer request may have been cancelled back to the
@@ -4253,8 +4353,8 @@ class ControllerEngine:
             raise
         else:
             self.last_applied[key] = value
-            self.last_applied_at[key] = time.time()
-            self.last_write_at = self.last_applied_at[key]
+            self.last_applied_at[key] = time.monotonic()
+            self.last_write_at = time.time()
             self.command_errors.pop(key, None)
             self.last_error = next(iter(self.command_errors.values()), None)
             self._failure_counts[key] = 0
@@ -4346,14 +4446,20 @@ class ControllerEngine:
         # Standby and bonfire both switch the unit off with the standby pattern.
         standby = snapshot.get("standby_active") is True or snapshot.get("bonfire_active") is True
         previous_standby = self.last_applied.get("standby")
-        if standby or previous_standby is True:
+        gw_standby_fn = getattr(self.hardware, "standby_active", None)
+        gw_standby = bool(gw_standby_fn()) if callable(gw_standby_fn) else bool(gw_standby_fn)
+        if standby or previous_standby is True or gw_standby:
             # The standby pattern replaces the fan pair; leaving it restores the
             # previous pair in the gateway, then the wanted pair is written again.
             self._call("standby", standby, self.hardware.set_standby, standby)
-            if previous_standby is True and not standby:
+            if (previous_standby is True or gw_standby) and not standby:
                 self.last_applied.pop("fan_pair", None)
-        fireplace = bool(snapshot["fireplace"])
+        fireplace = bool(snapshot["fireplace"]) and not standby
         previous_fireplace = self.last_applied.get("fireplace")
+        bypass = str(snapshot.get("effective_bypass", snapshot["bypass"]))
+        if fireplace and self.hardware.set_bypass is not None:
+            # Close an open bypass before starting fireplace so reg 68=255 does not reject it.
+            self._call("bypass", bypass, self.hardware.set_bypass, bypass)
         # Resent every minute while on: the gateway's own 15-minute fireplace
         # timer is only a safety net if the controller stops, so it must not end
         # a longer fireplace (auto mode holds it up to fireplace_max_hours).
@@ -4361,12 +4467,11 @@ class ControllerEngine:
                    refresh_seconds=FIREPLACE_REFRESH_SECONDS if fireplace else None)
         if previous_fireplace is True and not fireplace:
             self.last_applied.pop("fan_pair", None)
-        self._apply_fireplace_supply(fireplace and not standby)
-        bypass = str(snapshot.get("effective_bypass", snapshot["bypass"]))
-        if self.hardware.set_bypass is not None:
+        self._apply_fireplace_supply(fireplace)
+        if not fireplace and self.hardware.set_bypass is not None:
             self._call("bypass", bypass, self.hardware.set_bypass, bypass)
         profile = snapshot.get("effective_profile")
-        if profile and not standby:
+        if profile and not standby and not (fireplace and self.last_applied.get("fireplace") is True):
             pair = (int(profile["extract"]), int(profile["supply"]))
             self._call("fan_pair", pair, self.hardware.write_fan_pair, *pair)
         if snapshot.get("afterheat_frost_lock") is True:

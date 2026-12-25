@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.14.0-beta.52 — 2026-12-25
+- Frostsikring og eftervarme: direkte Shelly-styring holder nu frostbeskyttelsen aktiv, hvis HAC 1 er fraværende eller offline, forsøger igen ved tidligere Shelly-fejl-latch under frostlås, undgår 30 minutters spærre på et enkelt koldt måledyk (60 s debounce) og overgiver ikke ventilen til HAC 1, mens Shelly allerede står fuldt åben og dokumenteret varmer luften.
+- Monoton tid overalt i styringen: `ValveLaw`, `ControllerEngine._call()`, `AfterheatPilot`, `WaterSide`, `CoilModel` og `MpcWatch` er beskyttet mod baglæns NTP-urspring.
+- Eftervarme-telemetri overlever genstart: 24-timers prøver gemmes kompakt i `afterheat-algorithm.json`, så `skift pr. time` og statistik fortsætter uden 15 minutters hul efter genstart. Vandtemperatur-signaler accepteres nu ned til −20 °C.
+- Bus, pejs, standby og enhedsfrost: normal blæserprofil overskriver aldrig aktiv pejs, bypass lukkes før pejsestart, auto-pejs pauses under standby og rydder bål-timer, efterladt register 76 ryddes sikkert, standby bevares korrekt over bus-udfald/HCP4-skifte, tabte skrivninger til register 67 skelnes fra ægte enhedsfrost, hurtig genstart ved tabt USB-RS485-adapter (2 s), MKII-watchdog og sikker nedlukning samt atomar master-evaluering.
+- Styringskerne og elpris: elpris-dæmpning bevarer nu elprisen gennem kontrol-ticks, manuel bypass lukkes under aktiv frostlås, og overtryksregulering fra trin 1 kan regulere helt tilbage ned under 20 %.
+- Drift, sikkerhed og opdatering: `.bak`-sikring og korruptionsbeskyttelse på `controller.json` og `filter-state.json`, skærpet `API_ADMIN_ONLY_KEYS` og rate-limit på `/api/auth/forgot`, skriveadgang til state-mappe uden token-eksponering på `dantherm-webui-onewire.service`, samt oprydning af forældede `.py`-filer i `update.sh`.
+
 ## 1.14.0-beta.51 — 2026-12-25
 - Frostbeskyttelse uden HAC 1: direkte Shelly-styring sættes ikke længere på 30 minutters pause ved kold frostføler eller kold luft, når der ikke findes en HAC 1 til at overtage.
 - Vandføler ved frostfare: koldt vand under 5 °C vises nu direkte i stedet for at blive skjult bag en gammel varm værdi.

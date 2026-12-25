@@ -437,9 +437,9 @@ class RuntimeSignalTests(unittest.TestCase):
         with mock.patch("controller_runtime.time.time", return_value=1000.0):
             rt.external_signals({"heating_supply_c": 50.9, "valid_for_s": 900})
             with self.assertRaises(ControllerError):
-                rt.external_signals({"heating_supply_wanted_c": 51.0, "heating_supply_c": 3})
+                rt.external_signals({"heating_supply_wanted_c": 51.0, "heating_supply_c": -25})
             with self.assertRaises(ControllerError):
-                rt.external_signals({"heating_supply_c": 3, "forecast_high_c": 20.0})
+                rt.external_signals({"heating_supply_c": -25, "forecast_high_c": 20.0})
             self.assertEqual(rt._water_signal("heating_supply_c"), 50.9)
             self.assertIsNone(rt._water_signal("heating_supply_wanted_c"))
             self.assertNotIn("forecast_high_c", rt.climate_signals)

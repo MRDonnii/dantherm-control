@@ -228,9 +228,11 @@ class SupervisorColdAirTests(unittest.TestCase):
         self.assertEqual(self.sup.state, "shelly")
 
     def test_row8_sees_a_cold_hac1_reading_while_the_own_sensor_steers(self):
+        from afterheat_valve import COLD_HOLD_DEBOUNCE_S
         self.take_over()
-        status = self.step(frost_lock=True, t2ah=18.5, t2ah_raw=18.5, air_low=17.3, air_high=18.5,
-                           before_heater=5.0, frost_sensor=20.0)
+        for _ in range(int(COLD_HOLD_DEBOUNCE_S // UPDATE_S) + 1):
+            status = self.step(frost_lock=True, t2ah=18.5, t2ah_raw=18.5, air_low=17.3, air_high=18.5,
+                               before_heater=5.0, frost_sensor=20.0)
         self.assertEqual(status["afterheat_valve_state"], "hac1", status["afterheat_valve_reason"])
         self.assertEqual(status["afterheat_valve_reason"], "For kold luft efter varmefladen")
 

@@ -61,6 +61,9 @@ API_ADMIN_ONLY_KEYS = frozenset({
     "balance_calibration_action", "balance_calibration_monthly", "balance_calibration_auto_apply",
     "t2_offset_k", "duct_t3_offset_k", "duct_extract_source",
     "house_pressure_invert", "house_pressure_stack_height_m", "house_pressure_zero_offset_pa",
+    "afterheat_pi_gain", "afterheat_soft_floor_k", "afterheat_hard_floor_k",
+    "pressure_baseline_pa", "fireplace_cold_guard_enabled", "overpressure_max_minutes",
+    "fireplace_auto_enabled", "fireplace_auto_source", "six_step_profiles",
 })
 
 # Sign-in from Kontrolrum is an extra. If the module cannot be loaded the WebUI
@@ -802,7 +805,8 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                 self.end_headers(); self.wfile.write(body)
 
             def do_POST(self):
-                if self.path == "/api/auth/setup":
+                path = urlparse(self.path).path
+                if path == "/api/auth/setup":
                     if dashboard.auth.unreadable():
                         LOG.error("The WebUI login file exists but cannot be read; setup stays closed")
                         return self._json_error(503, "Login-filen kan ikke læses. Opsætningen åbnes ikke igen af sikkerhedshensyn.")
@@ -824,7 +828,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                         return self._json_error(500, "Kunne ikke gemme login-sessionen")
                     return self._login_reply(sid, csrf)
 
-                if self.path == "/api/auth/login":
+                if path == "/api/auth/login":
                     data = self._read_json() or {}
                     ip = self.client_address[0]
                     attempt = dashboard.auth.take_attempt(ip)
@@ -854,7 +858,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                     dashboard.events.add("login", "Logget ind", user=str(data["username"])[:64], ip=ip)
                     return self._login_reply(sid, csrf)
 
-                if self.path == "/api/auth/login/2fa":
+                if path == "/api/auth/login/2fa":
                     data = self._read_json() or {}
                     ip = self.client_address[0]
                     attempt = dashboard.auth.take_attempt(f"2fa:{ip}")
@@ -878,15 +882,14 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                     dashboard.events.add("login", note, user=username, ip=ip)
                     return self._login_reply(sid, csrf)
 
-                if self.path == "/api/auth/kontrolrum":
+                if path == "/api/auth/kontrolrum":
                     return self._kontrolrum_login()
 
-                if self.path == "/api/auth/forgot":
+                if path == "/api/auth/forgot":
                     data = self._read_json() or {}
                     key = f"forgot:{self.client_address[0]}"
-                    if not dashboard.auth.allow_attempt(key):
+                    if dashboard.auth.take_attempt(key) is None:
                         return self._json_error(429, "For mange forsøg. Vent fem minutter.")
-                    dashboard.auth.failed(key)
                     mail = dashboard.mail.load()
                     if not (dashboard.mail.configured(mail) and mail.get("password_reset_enabled")):
                         return self._json_error(503, "Nulstilling via mail er ikke sat op. Kontakt administratoren.")
@@ -898,7 +901,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                     # Same answer whether or not the user exists.
                     return self._json({"ok": True})
 
-                if self.path == "/api/auth/reset":
+                if path == "/api/auth/reset":
                     data = self._read_json() or {}
                     try:
                         who = dashboard.auth.reset_password(str(data.get("token", "")), str(data.get("password", "")))
@@ -912,24 +915,24 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                 # Machine-to-machine endpoints for Home Assistant. HA sends
                 # intent and room measurements only; Pi remains source of truth.
                 # The settings endpoint also takes an administrator API key.
-                api_config = self.path == "/api/controller/config" and self.headers.get("Authorization", "").startswith("Bearer ")
-                if api_config or self.path in ("/api/controller/heartbeat", "/api/controller/command", "/api/controller/inputs", "/api/controller/signals", "/api/controller/ha-catalog"):
-                    result = self._api_key("POST", self.path)
+                api_config = path == "/api/controller/config" and self.headers.get("Authorization", "").startswith("Bearer ")
+                if api_config or path in ("/api/controller/heartbeat", "/api/controller/command", "/api/controller/inputs", "/api/controller/signals", "/api/controller/ha-catalog"):
+                    result = self._api_key("POST", path)
                     if not result.ok:
                         return self._api_key_error(result)
                     data = self._read_json() or {}
                     try:
-                        if self.path == "/api/controller/heartbeat":
+                        if path == "/api/controller/heartbeat":
                             return self._json(dashboard.controller_runtime.heartbeat(str(data.get("demand", "normal"))))
-                        if self.path in ("/api/controller/command", "/api/controller/config"):
+                        if path in ("/api/controller/command", "/api/controller/config"):
                             locked = sorted(API_ADMIN_ONLY_KEYS & set(data)) if result.scope != "admin" else []
                             if locked:
                                 return self._json_error(
                                     403, f"Denne nøgle må ikke ændre sikkerhedsindstillingen {locked[0]}; brug en administratornøgle")
                             return self._json(dashboard.controller_runtime.configure(data, source=result.source))
-                        if self.path == "/api/controller/signals":
+                        if path == "/api/controller/signals":
                             return self._json(dashboard.controller_runtime.external_signals(data))
-                        if self.path == "/api/controller/ha-catalog":
+                        if path == "/api/controller/ha-catalog":
                             return self._json(dashboard.controller_runtime.ha_catalog_input(data))
                         return self._json(dashboard.controller_runtime.room_inputs(data))
                     except ControllerError as error:
@@ -942,13 +945,13 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                     return
                 if not self._csrf(session):
                     return self._json_error(403, "Ugyldig sikkerhedstoken")
-                if self.path == "/api/auth/logout":
+                if path == "/api/auth/logout":
                     dashboard.auth.logout(self.headers.get("Cookie", "")); return self._json({"ok": True})
-                if self.path.startswith("/api/auth/kontrolrum/"):
+                if path.startswith("/api/auth/kontrolrum/"):
                     if not self._need(session, "users"):
                         return
                     return self._kontrolrum_admin(session, self._read_json() or {})
-                if self.path == "/api/auth/settings":
+                if path == "/api/auth/settings":
                     data = self._read_json() or {}
                     enabled = data.get("enabled") if can(session.get("role"), "login_switch") else None
                     try:
@@ -962,23 +965,23 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                     except ValueError as error:
                         return self._json_error(400, str(error))
                     return self._json({"ok": True})
-                if self.path.startswith("/api/users/"):
+                if path.startswith("/api/users/"):
                     if not self._need(session, "users"):
                         return
                     return self._users_action(session, self._read_json() or {})
-                if self.path.startswith("/api/balancing/"):
+                if path.startswith("/api/balancing/"):
                     if not self._need(session, "configure"):
                         return
                     data = self._read_json() or {}
                     who = session.get("username")
                     try:
-                        if self.path == "/api/balancing/project":
+                        if path == "/api/balancing/project":
                             dashboard.balancing.save_project(data, who)
                             return self._json(dashboard.balancing.state())
-                        if self.path == "/api/balancing/report":
+                        if path == "/api/balancing/report":
                             summary = dashboard.balancing.add_report(data, who)
                             return self._json({"ok": True, "report": summary, **dashboard.balancing.state()})
-                        if self.path == "/api/balancing/report/delete":
+                        if path == "/api/balancing/report/delete":
                             if not dashboard.balancing.delete_report(str(data.get("id", ""))):
                                 return self._json_error(404, "Rapporten findes ikke")
                             return self._json(dashboard.balancing.state())
@@ -988,33 +991,33 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                         LOG.exception("Could not save balancing data")
                         return self._json_error(500, "Kunne ikke gemme indreguleringen")
                     return self.send_error(404)
-                if self.path in ("/api/integration/token/generate", "/api/integration/token/reveal"):
+                if path in ("/api/integration/token/generate", "/api/integration/token/reveal"):
                     # Keys are stored as a hash now and can never be shown again.
                     return self._json_error(410, "Brug Opsætning → Adgang for programmer")
-                if self.path.startswith("/api/access/keys/"):
+                if path.startswith("/api/access/keys/"):
                     if not self._need(session, "users"):
                         return
                     return self._access_keys_action(session, self._read_json() or {})
-                if self.path.startswith("/api/remote-access/"):
+                if path.startswith("/api/remote-access/"):
                     if not self._need(session, "users"):
                         return
                     data = self._read_json() or {}
                     who = session.get("username") or ""
-                    if self.path == "/api/remote-access/enable":
+                    if path == "/api/remote-access/enable":
                         st = dashboard.remote_access.enable(data.get("hostname"), user=who)
                         return self._json({"ok": st.get("state") != "missing", **st})
-                    if self.path == "/api/remote-access/disable":
+                    if path == "/api/remote-access/disable":
                         return self._json({"ok": True, **dashboard.remote_access.disable(user=who)})
-                    if self.path == "/api/remote-access/logout":
+                    if path == "/api/remote-access/logout":
                         return self._json({"ok": True, **dashboard.remote_access.logout(user=who)})
                     return self.send_error(404)
-                if self.path.startswith("/api/auth/2fa/"):
+                if path.startswith("/api/auth/2fa/"):
                     data = self._read_json() or {}
                     who = session.get("username") or ""
                     try:
-                        if self.path == "/api/auth/2fa/setup":
+                        if path == "/api/auth/2fa/setup":
                             return self._json({"ok": True, **dashboard.auth.begin_two_factor_setup(who)})
-                        if self.path == "/api/auth/2fa/enable":
+                        if path == "/api/auth/2fa/enable":
                             codes = dashboard.auth.enable_two_factor(
                                 who, str(data.get("code") or ""), str(data.get("mode") or "external")
                             )
@@ -1024,11 +1027,11 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                                 "recovery_codes": codes,
                                 **dashboard.auth.two_factor_status(who),
                             })
-                        if self.path == "/api/auth/2fa/mode":
+                        if path == "/api/auth/2fa/mode":
                             st = dashboard.auth.set_two_factor_mode(who, str(data.get("mode") or "external"))
                             dashboard.events.add("user_changed", f"2FA-tilstand ændret til {st['mode']}", user=who)
                             return self._json({"ok": True, **st})
-                        if self.path == "/api/auth/2fa/disable":
+                        if path == "/api/auth/2fa/disable":
                             dashboard.auth.disable_two_factor(who, str(data.get("current_password") or ""))
                             dashboard.events.add("user_changed", "To-faktor-login slået fra", user=who)
                             return self._json({"ok": True, **dashboard.auth.two_factor_status(who)})
@@ -1037,7 +1040,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                     except (ValueError, KeyError) as error:
                         return self._json_error(400, str(error))
                     return self.send_error(404)
-                if self.path == "/api/users/reset-2fa":
+                if path == "/api/users/reset-2fa":
                     if not self._need(session, "users"):
                         return
                     data = self._read_json() or {}
@@ -1048,19 +1051,19 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                     except KeyError as error:
                         return self._json_error(404, str(error))
                     return self._json({"ok": True, "users": dashboard.auth.list_users()})
-                if self.path.startswith("/api/push/"):
+                if path.startswith("/api/push/"):
                     data = self._read_json() or {}
                     who = session.get("username") or ""
                     try:
-                        if self.path == "/api/push/subscribe":
+                        if path == "/api/push/subscribe":
                             dev = dashboard.push.subscribe(who, data.get("subscription") or {}, str(data.get("label") or ""))
                             return self._json({"ok": True, "device": dev, **dashboard.push.status(who)})
-                        if self.path == "/api/push/unsubscribe":
+                        if path == "/api/push/unsubscribe":
                             dashboard.push.unsubscribe(
                                 who, sub_id=str(data.get("id") or ""), endpoint=str(data.get("endpoint") or "")
                             )
                             return self._json({"ok": True, **dashboard.push.status(who)})
-                        if self.path == "/api/push/preferences":
+                        if path == "/api/push/preferences":
                             if not self._need(session, "mail"):
                                 return
                             prefs = dashboard.push.update_preferences(
@@ -1069,7 +1072,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                                 resolved=data.get("resolved") if "resolved" in data else None,
                             )
                             return self._json({"ok": True, "preferences": prefs})
-                        if self.path == "/api/push/test":
+                        if path == "/api/push/test":
                             res = dashboard.push.send(
                                 f"{dashboard.device_name or 'Dantherm Control'} · Test",
                                 "Push-notifikationer virker på denne enhed.",
@@ -1081,12 +1084,12 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                     except ValueError as error:
                         return self._json_error(400, str(error))
                     return self.send_error(404)
-                if self.path in ("/api/mail/settings", "/api/mail/test"):
+                if path in ("/api/mail/settings", "/api/mail/test"):
                     if not self._need(session, "mail"):
                         return
                     data = self._read_json() or {}
                     try:
-                        if self.path == "/api/mail/settings":
+                        if path == "/api/mail/settings":
                             return self._json(dashboard.mail.update(data))
                         recipients = data.get("recipients")
                         dashboard.mail.send_test([str(r) for r in recipients] if isinstance(recipients, list) else None)
@@ -1099,20 +1102,20 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                         LOG.exception("Could not save mail settings")
                         return self._json_error(500, "Kunne ikke gemme mailindstillingerne")
                 # Sniffer control endpoints (authenticated + CSRF, technicians)
-                if self.path.startswith("/api/sniffer/") and not self._need(session, "diagnostics"):
+                if path.startswith("/api/sniffer/") and not self._need(session, "diagnostics"):
                     return
-                if self.path == "/api/sniffer/start":
+                if path == "/api/sniffer/start":
                     # start a read-only capture
                     sniffer = getattr(dashboard, "sniffer", None)
                     if sniffer is None:
                         return self._json_error(503, "Sniffer unavailable")
                     return self._json(sniffer.start())
-                if self.path == "/api/sniffer/stop":
+                if path == "/api/sniffer/stop":
                     sniffer = getattr(dashboard, "sniffer", None)
                     if sniffer is None:
                         return self._json_error(503, "Sniffer unavailable")
                     return self._json(sniffer.stop())
-                if self.path == "/api/sniffer/marker":
+                if path == "/api/sniffer/marker":
                     sniffer = getattr(dashboard, "sniffer", None)
                     if sniffer is None:
                         return self._json_error(503, "Sniffer unavailable")
@@ -1122,7 +1125,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                         return self._json(sniffer.marker(str(name)))
                     except Exception as e:
                         return self._json_error(500, str(e))
-                if self.path == "/api/controller/replay":
+                if path == "/api/controller/replay":
                     if not self._need(session, "configure"):
                         return
                     data = self._read_json()
@@ -1154,7 +1157,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                         return self._json_error(400, str(error))
                     finally:
                         REPLAY_LOCK.release()
-                if self.path == "/api/controller/config":
+                if path == "/api/controller/config":
                     data = self._read_json() or {}
                     denied = config_allowed(session.get("role", "user"), data)
                     if denied:
@@ -1165,7 +1168,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                         return self._json_error(400, str(error))
                     except RuntimeError as error:
                         return self._json_error(503, str(error))
-                if self.path != "/api/admin/action":
+                if path != "/api/admin/action":
                     return self.send_error(405)
                 admin_action = self._read_json() or {}
                 if not admin_action_allowed(session.get("role", "user"), str(admin_action.get("action", ""))):
@@ -1204,14 +1207,15 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
 
             def _users_action(self, session, data):
                 auth = dashboard.auth
+                path = urlparse(self.path).path
                 name = str(data.get("username", ""))
                 try:
-                    if self.path == "/api/users/create":
+                    if path == "/api/users/create":
                         user = auth.create_user(name, str(data.get("password", "")), str(data.get("role", "user")),
                                                 data.get("email", ""), data.get("expires_at"))
                         dashboard.events.add("user_created", f"Bruger oprettet som {user['role_label']}", user=user["username"], by=session.get("username"))
                         return self._json({"ok": True, "user": user, "users": auth.list_users()})
-                    if self.path == "/api/users/update":
+                    if path == "/api/users/update":
                         changes = {key: data[key] for key in ("role", "email", "disabled", "expires_at") if key in data}
                         if data.get("password"):
                             changes["password"] = str(data["password"])
@@ -1222,13 +1226,13 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
                         what = ", ".join(sorted("adgangskode" if key == "password" else key for key in changes)) or "intet"
                         dashboard.events.add("user_changed", f"Bruger ændret: {what}", user=user["username"], by=session.get("username"))
                         return self._json({"ok": True, "user": user, "users": auth.list_users()})
-                    if self.path == "/api/users/delete":
+                    if path == "/api/users/delete":
                         if name.lower() == str(session.get("username", "")).lower():
                             return self._json_error(400, "Du kan ikke slette dig selv")
                         auth.delete_user(name)
                         dashboard.events.add("user_deleted", "Bruger slettet", user=name, by=session.get("username"))
                         return self._json({"ok": True, "users": auth.list_users()})
-                    if self.path == "/api/users/send-reset":
+                    if path == "/api/users/send-reset":
                         if not dashboard.mail.ready():
                             return self._json_error(503, "Mailservicen er ikke sat op")
                         found = auth.create_reset_token(name)
@@ -1277,7 +1281,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
 
             def _access_keys_action(self, session, data):
                 who = session.get("username")
-                action = self.path.rsplit("/", 1)[-1]
+                action = urlparse(self.path).path.rsplit("/", 1)[-1]
                 try:
                     if action == "create":
                         key, entry = dashboard.api_keys.create(

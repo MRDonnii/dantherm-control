@@ -483,7 +483,7 @@ class TickClock:
 
     def observe(self, seen_at: float) -> None:
         tick = seen_at - OBSERVATION_LATENCY_S
-        if self.anchor is None:
+        if self.anchor is None or (self.last_observation is not None and seen_at < self.last_observation):
             self.anchor = tick
             self.observations = 0
         else:
@@ -500,7 +500,7 @@ class TickClock:
 
     def known(self, now: float) -> bool:
         return (self.anchor is not None and self.last_observation is not None
-                and now - self.last_observation <= PHASE_VALID_S)
+                and -(OBSERVATION_LATENCY_S + 10.0) <= now - self.last_observation <= PHASE_VALID_S)
 
     def next_tick(self, now: float) -> float | None:
         if self.anchor is None:
@@ -710,6 +710,8 @@ class AfterheatPilot:
         if not self._fresh(inp.level, inp.level_age) or not self._fresh(inp.t2ah, inp.t2ah_age):
             return "HAC1 styrer selv (forældet måling)"
         if self.fallback_until is not None:
+            if self.fallback_until - inp.now > FALLBACK_S:
+                self.fallback_until = inp.now + FALLBACK_S
             if inp.now < self.fallback_until:
                 left = max(1, math.ceil((self.fallback_until - inp.now) / 60))
                 return f"{self.fallback_reason} · HAC1 styrer selv {left} min endnu"
@@ -1154,17 +1156,17 @@ class AfterheatPilot:
         heading = error_now + (max(0.0, slope) * URGENT_TREND_S if slope is not None else 0.0)
         # Right after a fan change the model knows where the air is going before it shows.
         fan_moved = self.fan_moved = (self.fan_changed_at is not None
-                                      and inp.now - self.fan_changed_at < MODEL_DEAD_TIME_S + 2 * MODEL_LAG_S)
+                                      and 0 <= inp.now - self.fan_changed_at < MODEL_DEAD_TIME_S + 2 * MODEL_LAG_S)
         self.urgent = (level < low or level > high or error_now > URGENT_WARM_K or self.frost_cold
                        or error_now < -URGENT_BANDS * cold or max(error_now, heading) > URGENT_BANDS * warm
                        or (fan_moved and not -URGENT_BANDS * cold <= error_settled <= URGENT_BANDS * warm))
         if error_now < -cold and error_settled < -cold:
-            if self.cold_since is None:
+            if self.cold_since is None or inp.now < self.cold_since:
                 self.cold_since = inp.now
         else:
             self.cold_since = None
         if error_now > URGENT_WARM_K:
-            if self.warm_since is None:
+            if self.warm_since is None or inp.now < self.warm_since:
                 self.warm_since = inp.now
         else:
             self.warm_since = None
@@ -1175,6 +1177,8 @@ class AfterheatPilot:
             return True
         if self.cold_since is None:
             return False
+        if inp.now < self.cold_since:
+            self.cold_since = inp.now
         cold = self.band[0]
         lasted = inp.now - self.cold_since
         beyond_urgent = self.error_now < -URGENT_BANDS * cold and self.error_settled < -URGENT_BANDS * cold
@@ -1396,6 +1400,8 @@ class AfterheatPilot:
         if before is not None and before >= math.ceil(float(inp.frost_floor)) + FROST_MARGIN_K + FROST_AIR_BEFORE_MARGIN_K:
             return False  # the air into the coil is already above the floor HAC1 can hold
         error = self.error_settled if error is None else error
+        if self.warm_since is not None and inp.now < self.warm_since:
+            self.warm_since = inp.now
         if (self.warm_since is not None and inp.now - self.warm_since >= WARM_ESCAPE_S
                 and float(inp.target) + error - (self.scale or 1.0) * max(
                     self.heat.step(level - 1), self.heat.lasting_step(level - 1)) >= float(inp.frost_floor) + 0.5):
@@ -2039,6 +2045,14 @@ class AfterheatPilot:
     def update(self, inp: PilotInputs) -> dict[str, object]:
         """Advance the controller to ``inp.now``; the result holds the setpoint to send."""
         now = inp.now
+        if self.last_update is not None and now < self.last_update:
+            if self.fallback_until is not None:
+                remaining = max(0.0, min(float(FALLBACK_S), self.fallback_until - self.last_update))
+                self.fallback_until = now + remaining
+            if self.cold_since is not None and now < self.cold_since:
+                self.cold_since = now
+            if self.warm_since is not None and now < self.warm_since:
+                self.warm_since = now
         dt = 0.0 if self.last_update is None else _clamp(now - self.last_update, 0.0, 10.0)
         self.last_update = now
         self._observe_level(inp)
@@ -2123,7 +2137,7 @@ class AfterheatPilot:
         low = self.frost_min_level(inp)
         if inp.frost_lock and level < low:
             return "Frostsikring: mindst trin 1"
-        if self.note and inp.now - self.note_at <= 2 * self.clock.period and self.note.startswith(("HAC1 sommerspærre", "Trin ", "HAC1 tog", "HAC1 fulgte", "Frostsikring: HAC1")):
+        if self.note and 0 <= inp.now - self.note_at <= 2 * self.clock.period and self.note.startswith(("HAC1 sommerspærre", "Trin ", "HAC1 tog", "HAC1 fulgte", "Frostsikring: HAC1")):
             return self.note
         air, goal = _danish(temperature), _danish(target)
         band = _danish(self._band_setting(inp))
@@ -2207,7 +2221,7 @@ class AfterheatPilot:
             "afterheat_control_reason": reason if reason is not None else self._reason(inp),
             "afterheat_follow_failures": self.follow_failures if active else 0,
             "afterheat_fallback_remaining_seconds": (
-                max(0, int(math.ceil(self.fallback_until - inp.now)))
+                max(0, min(int(FALLBACK_S), int(math.ceil(self.fallback_until - inp.now))))
                 if self.fallback_until is not None and self.fallback_until > inp.now else None),
             "afterheat_setpoint_changes_10min": len(self.changes),
             "afterheat_fallbacks_6h": self._recent(self.fallback_times, inp.now, 6 * 3600),

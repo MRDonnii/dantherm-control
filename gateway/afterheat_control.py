@@ -564,6 +564,15 @@ class CoilModel:
             self.source = source
         if num(air_in) is not None and -30 < float(air_in) < 50:
             self.air_in_last = float(air_in)
+        if (self.updated is not None and now < self.updated) or (self.out_at is not None and now < self.out_at):
+            while self.outputs and self.outputs[-1][0] > now:
+                self.outputs.pop()
+            while self.anchors and self.anchors[-1][0] > now:
+                self.anchors.pop()
+            while self.check_errors and self.check_errors[-1][0] > now:
+                self.check_errors.pop()
+            if self.out_at is not None and now < self.out_at:
+                self.out_at = None
         at = now - clamp(num(lag) or 0.0, 0.0, DEAD_RANGE_S[1])
         if self.outputs:
             at = min(now, max(at, self.outputs[-1][0]))
@@ -631,6 +640,8 @@ class CoilModel:
 
     def _check(self, now: float, air: float, scale: float, base: float) -> None:
         """Score the model: the air it said CHECK_AHEAD_S ago against the air now."""
+        if self.check_from is not None and self.check_from - now > CHECK_START_S:
+            self.check_from = now + CHECK_START_S
         while self.checks and self.checks[0][0] <= now + 1.0:
             due, predicted = self.checks.popleft()
             if now - due <= 10.0 and (self.check_from is None or due - CHECK_AHEAD_S >= self.check_from - 1.0):
@@ -758,13 +769,17 @@ class CoilModel:
     # --------------------------------------------------------------- re-ID
     def _log(self, now: float, air: float, output: float, scale: float, base: float, fan: float = FAN_REF,
              at: float | None = None) -> None:
+        if self.last_sample is not None and now < self.last_sample:
+            while self.buffer and self.buffer[-1][0] > now:
+                self.buffer.pop()
+            self.last_sample = None
         if self.last_sample is not None and now - self.last_sample < REID_SAMPLE_S:
             return
         self.last_sample = now
         self.buffer.append((now, air, float(output), scale, base, fan, now if at is None else at))
         while self.buffer and self.buffer[0][0] < now - REID_BUFFER_S:
             self.buffer.popleft()
-        if self.reid_at is None:
+        if self.reid_at is None or now < self.reid_at:
             self.reid_at = now
         elif now - self.reid_at >= (REID_EVERY_YOUNG_S if self.young() else REID_EVERY_S):
             self.reid_at = now

@@ -149,7 +149,9 @@ class OverpressureControl:
         target = min(TARGET_RANGE[1], max(TARGET_RANGE[0], float(i.target_pa)))
         pressure = float(i.pressure_pa)
         current = self.supply if self.supply is not None else base
-        low = max(ABSOLUTE_MIN_SUPPLY_PERCENT, min(int(i.min_supply), base))
+        low = (min(ABSOLUTE_MIN_SUPPLY_PERCENT, base) if base < ABSOLUTE_MIN_SUPPLY_PERCENT
+               else max(ABSOLUTE_MIN_SUPPLY_PERCENT, min(int(i.min_supply), base)))
+        hard_floor = min(ABSOLUTE_MIN_SUPPLY_PERCENT, base)
         high = max(int(i.max_supply), base)
         no_rise = i.frost or i.cold_supply
         since = math.inf if self.last_change_at is None else now - self.last_change_at
@@ -157,7 +159,7 @@ class OverpressureControl:
         wanted = current
         if pressure > HARD_MAX_PA:
             if since >= FAST_INTERVAL_S:
-                wanted = max(min(current, ABSOLUTE_MIN_SUPPLY_PERCENT), current - FAST_STEP_PERCENT)
+                wanted = max(min(current, hard_floor), current - FAST_STEP_PERCENT)
             text = f"Over {_fmt(HARD_MAX_PA)} Pa: skruer ned for indblæsningen."
             status = "too_high"
         elif no_rise and current > base:

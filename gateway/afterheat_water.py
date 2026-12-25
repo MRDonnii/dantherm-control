@@ -29,7 +29,7 @@ DISTRICT_FRESH_S = 120.0     # the unit's values from Home Assistant count this 
 LOSS_TAU_S = 1800.0          # the pipe's loss (unit supply - coil supply), smoothed this slowly ...
 LOSS_MIN_S = 600.0           # ... and used only after this long with both readings
 LOSS_RANGE_K = (-2.0, 12.0)  # a difference outside this is not the same water (a wrong entity, a fault)
-WATER_RANGE_C = (-10.0, 95.0)  # a plausible water temperature (keep cold readings near freezing visible)
+WATER_RANGE_C = (-20.0, 95.0)  # a plausible water temperature (keep cold readings near freezing visible)
 LEARN_DT_MAX_S = 60.0
 # The leased signals Home Assistant may send (controller_runtime.external_signals), °C.
 WATER_SIGNAL_FIELDS = ("heating_supply_c", "heating_supply_wanted_c")
@@ -75,12 +75,15 @@ class WaterSide:
         if flow is not None:
             self.last_flow, self.last_at = flow, now
             value, source = flow, "coil"
-        elif supply is not None and self.loss_known:
-            value, source = supply - float(self.loss), "district"
-        elif self.last_at is not None and 0.0 <= now - self.last_at <= HOLD_S:
-            value, source = self.last_flow, "held"
         else:
-            value, source = None, None
+            if self.last_at is not None and now < self.last_at:
+                self.last_flow, self.last_at = None, None
+            if supply is not None and self.loss_known:
+                value, source = supply - float(self.loss), "district"
+            elif self.last_at is not None and 0.0 <= now - self.last_at <= HOLD_S:
+                value, source = self.last_flow, "held"
+            else:
+                value, source = None, None
         self.value, self.source = value, source
         self.status = self._status(flow, ret, supply, wanted)
         return value, source

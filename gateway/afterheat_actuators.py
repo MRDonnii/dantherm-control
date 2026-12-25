@@ -179,6 +179,8 @@ class AlgorithmControl:
     def decide(self, view: ControlView, facts: SafetyFacts) -> tuple[Decision, SafetyResult] | None:
         """The algorithm's choice through the safety layer; None: fall back (fault or paused)."""
         if self.paused_until is not None:
+            if self.paused_until - view.now > FAULT_PAUSE_S:
+                self.paused_until = view.now + FAULT_PAUSE_S
             if view.now < self.paused_until:
                 return None
             self.paused_until, self.faults = None, 0
@@ -244,8 +246,7 @@ class AlgorithmControl:
         algorithms = dict(self.saved)
         algorithms.update({name: algorithm.to_dict() for name, algorithm in self.algorithms.items()})
         return {"version": STORE_VERSION, "model": self.model.to_dict(), "algorithms": algorithms,
-                "energy": self.telemetry.energy_dict(),
-                "step_errors": self.telemetry.step_errors_dict(),
+                **self.telemetry.to_dict(),
                 "basis": self.basis,
                 "relearn": {"at": self.relearn_at, "reason": self.relearn_reason}}
 
@@ -265,8 +266,7 @@ class AlgorithmControl:
         if not isinstance(data, dict) or data.get("version") != STORE_VERSION:
             return
         self.model = CoilModel.from_dict(data.get("model"))
-        self.telemetry.load_energy(data.get("energy"))
-        self.telemetry.load_step_errors(data.get("step_errors"))
+        self.telemetry.restore(data)
         algorithms = data.get("algorithms")
         self.saved = {k: v for k, v in algorithms.items() if isinstance(k, str)} if isinstance(algorithms, dict) else {}
         self.algorithms = {}
@@ -280,7 +280,7 @@ class AlgorithmControl:
     def save(self, now: float, force: bool = False) -> None:
         if self.store_path is None:
             return
-        if not force and self.saved_at is not None and now - self.saved_at < SAVE_EVERY_S:
+        if not force and self.saved_at is not None and 0 <= now - self.saved_at < SAVE_EVERY_S:
             return
         self.saved_at = now
         try:
@@ -600,7 +600,7 @@ class AlgorithmPilot(AfterheatPilot):
     def _plain_reason(self, inp: PilotInputs) -> str:
         if not self._steering() or self.control.decision is None:
             return super()._plain_reason(inp)
-        if self.note and inp.now - self.note_at <= 2 * self.clock.period and self.note.startswith(
+        if self.note and 0 <= inp.now - self.note_at <= 2 * self.clock.period and self.note.startswith(
                 ("HAC1 sommerspærre", "Trin ", "HAC1 fulgte", "Frostsikring: HAC1")):
             return self.note
         label = ALGORITHM_LABELS[self.control.name]

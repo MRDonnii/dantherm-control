@@ -213,6 +213,7 @@ tar -czf "${backup}/app-code.tar.gz" --exclude='venv' -C "${app}" .
 [[ -f ${admin}/diagnostics_report.py ]] && cp -a "${admin}/diagnostics_report.py" "${backup}/"
 [[ -f /etc/systemd/system/dantherm-webui-gateway.service ]] && cp -a /etc/systemd/system/dantherm-webui-gateway.service "${backup}/"
 [[ -f /etc/systemd/system/dantherm-webui-admin.service ]] && cp -a /etc/systemd/system/dantherm-webui-admin.service "${backup}/"
+[[ -f /etc/systemd/system/dantherm-webui-onewire.service ]] && cp -a /etc/systemd/system/dantherm-webui-onewire.service "${backup}/"
 # The API key files (the old token and the hashed keys) go into the root-only
 # backup too. The gateway never changes controller-token.json when it moves
 # the old token, so a rollback to 1.8.x keeps working with it.
@@ -248,6 +249,7 @@ rollback() {
   [[ -f ${backup}/diagnostics_report.py ]] && install -o root -g root -m 0644 "${backup}/diagnostics_report.py" "${admin}/diagnostics_report.py"
   [[ -f ${backup}/dantherm-webui-gateway.service ]] && install -o root -g root -m 0644 "${backup}/dantherm-webui-gateway.service" /etc/systemd/system/
   [[ -f ${backup}/dantherm-webui-admin.service ]] && install -o root -g root -m 0644 "${backup}/dantherm-webui-admin.service" /etc/systemd/system/
+  [[ -f ${backup}/dantherm-webui-onewire.service ]] && install -o root -g root -m 0644 "${backup}/dantherm-webui-onewire.service" /etc/systemd/system/
   # The previous build reads controller-token.json; put it back if it is gone.
   if [[ -f ${backup}/state/controller-token.json && ! -f ${state_dir}/controller-token.json ]]; then
     cp -a "${backup}/state/controller-token.json" "${state_dir}/controller-token.json"
@@ -259,6 +261,9 @@ rollback() {
   fi
   systemctl daemon-reload
   systemctl start dantherm-webui-gateway.service
+  if [[ -f /etc/systemd/system/dantherm-webui-onewire.service ]] && systemctl is-enabled --quiet dantherm-webui-onewire.service 2>/dev/null; then
+    systemctl restart dantherm-webui-onewire.service || true
+  fi
   sleep 2
   if systemctl is-active --quiet dantherm-webui-gateway.service \
       && curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:${web_port}/api/auth/status"; then
@@ -433,9 +438,37 @@ if [[ -f ${source_dir}/gateway/update_history.py ]]; then
     && chown passivelink-webui:passivelink-webui "${state_dir}/update-history-backfill.json" \
     || echo "Update history could not be read from the backups; the update itself is fine." >&2
 fi
-# Housekeeping (never fails the update): drop WebUI bundles that neither the
-# new build nor the previous one (still open in browser tabs) uses, and keep
-# the newest 10 update backups plus those from the last 37 days (Ugerapport).
+# Housekeeping (never fails the update): drop obsolete .py files / stale
+# __pycache__/*.pyc and WebUI bundles that neither the new build nor the
+# previous one (still open in browser tabs) uses, and keep the newest 10 update
+# backups plus those from the last 37 days (Ugerapport).
+python3 - "${app}" "${source_dir}/gateway" <<'PY' \
+  || echo "Obsolete Python files could not be pruned; the update itself is fine." >&2
+import sys
+from pathlib import Path
+app_dir, src_dir = Path(sys.argv[1]), Path(sys.argv[2])
+keep_py = {p.name for p in src_dir.glob("*.py") if p.is_file()}
+keep_stem = {p.stem for p in src_dir.glob("*.py") if p.is_file()}
+removed_py = 0
+for path in app_dir.glob("*.py"):
+    if path.is_file() and path.name not in keep_py:
+        path.unlink()
+        removed_py += 1
+removed_pyc = 0
+pycache = app_dir / "__pycache__"
+if pycache.is_dir():
+    for pyc in pycache.glob("*.pyc"):
+        if not pyc.is_file():
+            continue
+        stem = pyc.name.split(".", 1)[0]
+        if stem not in keep_stem:
+            pyc.unlink()
+            removed_pyc += 1
+print(f"Obsolete Python files pruned: {removed_py} (.pyc: {removed_pyc})")
+PY
+if [[ -f /etc/systemd/system/dantherm-webui-onewire.service ]] && systemctl is-active --quiet dantherm-webui-onewire.service 2>/dev/null; then
+  systemctl restart dantherm-webui-onewire.service || echo "OneWire helper restart failed; it picks up the new unit at the next start." >&2
+fi
 python3 - "${app}/webui" "${source_dir}/gateway/webui" "${backup}/app-code.tar.gz" <<'PY' \
   || echo "Old WebUI bundles could not be pruned; the update itself is fine." >&2
 import re, sys, tarfile

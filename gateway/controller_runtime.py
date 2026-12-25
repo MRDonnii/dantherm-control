@@ -134,6 +134,7 @@ class ControllerRuntime:
         self.master.configure(master_config)
         self.master_stream = RtuFrameStream()
         self._last_master = self.master.master
+        self._master_eval_lock = threading.Lock()
         # Steps the commissioning guide fetched from the HCP 4 (memory only, until saved).
         self.fan_commissioning_captures: dict[str, dict] = {}
 
@@ -269,7 +270,14 @@ class ControllerRuntime:
         self._last_master = new
         with self.engine.lock:
             if new == MasterArbitrator.PI:
+                # Preserve standby tracking across UNKNOWN->PI / HCP4->PI so exiting standby still clears it.
+                standby = (
+                    self.engine.last_applied.get("standby") is True
+                    or self.gateway_state.get("standby") is True
+                )
                 self.engine.last_applied.clear()
+                if standby:
+                    self.engine.last_applied["standby"] = True
                 self.engine._failure_values.clear()
                 self.engine._failure_counts.clear()
                 self.engine._retry_at.clear()
@@ -288,10 +296,22 @@ class ControllerRuntime:
             LOG.warning("Raspberry Pi released mastership to %s; controller writes paused", new)
 
     def _evaluate_master(self) -> None:
-        before = self.master.master
-        self.master.evaluate(bus_healthy=self._bus_healthy())
-        if self.master.master != before:
-            self._on_master_transition(before, self.master.master)
+        eval_lock = getattr(self, "_master_eval_lock", None)
+        eval_ctx = eval_lock if eval_lock is not None else contextlib.nullcontext()
+        master_lock = getattr(self.master, "_lock", None)
+        master_ctx = master_lock if master_lock is not None else contextlib.nullcontext()
+        with eval_ctx:
+            with master_ctx:
+                before = self.master.master
+                self.master.evaluate(bus_healthy=self._bus_healthy())
+                after = self.master.master
+                previous = self._last_master
+                transition = after != before or after != previous
+                old = before if after != before else previous
+                if transition:
+                    self._last_master = after
+            if transition:
+                self._on_master_transition(old, after)
 
     def hardware_writes_allowed(self) -> bool:
         self._evaluate_master()
@@ -358,6 +378,11 @@ class ControllerRuntime:
         )
         comfort, comfort_count = self._comfort_rooms_temperature()
         dry_outdoor = self._dry_outdoor_air()
+        price = (
+            self.energy_signals.get("electricity_price_dkk_kwh")
+            if self.energy_signals_until is not None and time.time() <= self.energy_signals_until
+            else (None if self.energy_signals_until is not None else self.engine.external.get("electricity_price_dkk_kwh"))
+        )
         self.engine.set_external({
             # Outdoor air for the dynamic dry-air protection: the Udeluft room, else T1 + HA weather.
             "dry_outdoor_temperature": dry_outdoor[0],
@@ -375,6 +400,7 @@ class ControllerRuntime:
             # The rooms' own temperature (the rooms the RH comes from), for the indoor absolute humidity.
             "indoor_temperature_average": self._indoor_room_temperature(),
             "stove_temperature": self._source_value(self._measuring_source("fireplace_auto_source"), "temperature"),
+            "electricity_price_dkk_kwh": price,
             "max_room_co2": self._max_room_co2(),
             **self._room_co2_signals(),
             # The afterheat frost lock looks at T1, the attic and the water-side frost sensor.
@@ -1042,9 +1068,9 @@ class ControllerRuntime:
         water_update: dict[str, float | None] = {}
         for field in WATER_SIGNAL_FIELDS:
             if field in payload:
-                value = None if payload[field] is None else self._safe_number(payload[field], 5, 95)
+                value = None if payload[field] is None else self._safe_number(payload[field], -20, 95)
                 if payload[field] is not None and value is None:
-                    raise ControllerError(f"{field} skal være et tal mellem 5 og 95")
+                    raise ControllerError(f"{field} skal være et tal mellem -20 og 95")
                 water_update[field] = value
         if "weather" in payload:
             try:
@@ -1182,7 +1208,7 @@ class ControllerRuntime:
                 writes_allowed=self.master.writes_allowed(),
                 standby=flags.get("standby_active") is True,
                 bonfire=flags.get("bonfire_active") is True,
-                frost=d.get("frost_lock_latched") is True or state.get("unit_frost_protection") is True,
+                frost=self.engine.frost_lock_active or state.get("unit_frost_protection") is True,
                 cold_supply=supply_air is not None and supply_air < FIREPLACE_COLD_SUPPLY_C + 1.0,
                 supported=(getattr(self.engine.hardware, "set_fireplace_supply", None) is not None
                            and state.get("gateway_mode") != "mk2_controller"),
@@ -1347,6 +1373,12 @@ class ControllerRuntime:
         if self.fireplace_auto_blocked:
             self.fireplace_auto_reason = "blocked_until_clear"
             return
+        standby_until = d.get("standby_until")
+        if d.get("standby") is True and (standby_until is None or float(standby_until) > now):
+            # Pause auto-fireplace during standby so it does not trigger fireplace=True and backoff.
+            self._release_fireplace_auto(now)
+            self.fireplace_auto_reason = "standby"
+            return
         if cold:
             if self.fireplace_auto_active:
                 self._release_fireplace_auto(now)
@@ -1372,6 +1404,8 @@ class ControllerRuntime:
             d["quick_boost_minutes"] = 0
             d["cool_boost_until"] = None
             d["cool_boost_minutes"] = 0
+            d["bonfire_until"] = None
+            d["bonfire_minutes"] = 0
             if started:
                 self.config.save()
         self.fireplace_auto_reason = "switch" if signal else "stove_temperature"
@@ -2907,6 +2941,10 @@ class ControllerRuntime:
             self.engine.cool_stopped_by_frost = False
             self._log_change({"timestamp": time.time(), "source": "Frostsikring",
                               "changes": {"cool_boost_minutes": [None, 0]}, "reason": "Køl stoppet: frostsikring"})
+        if getattr(self.engine, "bypass_closed_by_frost", False):
+            self.engine.bypass_closed_by_frost = False
+            self._log_change({"timestamp": time.time(), "source": "Frostsikring",
+                              "changes": {"bypass": ["on", "off"]}, "reason": "Bypass lukket: frostsikring"})
         active = self.engine.frost_lock_active
         previous, self._frost_lock_logged = self._frost_lock_logged, active
         if previous is None or previous == active:
@@ -3089,7 +3127,8 @@ class ControllerRuntime:
             and all(number(value) for value in actual)
             and (int(actual[0]), int(actual[1])) != (int(want[0]), int(want[1]))
             and state.get("unit_frost_protection") is not True
-            and not (int(actual[0]) == int(want[0]) and int(actual[1]) < int(want[1]))
+            and not unit_frost_signs.readback_frost(
+                (int(want[0]), int(want[1])), (int(actual[0]), int(actual[1])), state)
         )
         want_bypass = applied.get("bypass")
         actual_bypass = state.get("bypass_request")

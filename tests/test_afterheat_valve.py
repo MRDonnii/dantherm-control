@@ -14,7 +14,7 @@ from afterheat_control import CoilModel, interp, inverse  # noqa: E402
 from afterheat_pilot import AfterheatPilot, PilotInputs, hac1_action  # noqa: E402
 from afterheat_sim import (RLV2_VALVES, DirectValvePlant, SeatValvePlant, quality, run_direct,  # noqa: E402
                            run_seat, seat_model)
-from afterheat_valve import (FAULT_COOLDOWN_S, FROST_HOLD_S, FROST_WATCHDOG_MAX_S, GLITCH_HOLD_S,  # noqa: E402
+from afterheat_valve import (COLD_HOLD_DEBOUNCE_S, FAULT_COOLDOWN_S, FROST_HOLD_S, FROST_WATCHDOG_MAX_S, GLITCH_HOLD_S,  # noqa: E402
                              FROST_MIN_PERCENT, HOT_HOLD_S, HOT_K, PULSE_LOW_CHECK_S, PULSE_LOW_MAX_DROP,
                              SLEW_HOT_K_PER_MIN, START_UNTRUSTED_STEP_PERCENT, SLEW_PERCENT_PER_MIN, UPDATE_S, ValveLaw,
                              ValveSupervisor, _pct, next_output, shadow_setpoint, shelly_percent)
@@ -393,8 +393,14 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(self.sup.state, "starting")
 
     def test_row8_too_cold_air_under_frost_lock(self):
-        self.assert_handback("For kold luft efter varmefladen", frost_lock=True, t2ah=17.3, t2ah_raw=17.3,
-                             before_heater=5.0, frost_sensor=20.0)
+        self.take_over()
+        # A brief 1-tick dip does not hand back to HAC1 for 30 min; sustained cold air (>= 60 s) does.
+        brief = self.step(frost_lock=True, t2ah=17.3, t2ah_raw=17.3, before_heater=5.0, frost_sensor=20.0)
+        self.assertEqual(brief["afterheat_valve_state"], "shelly")
+        for _ in range(int(COLD_HOLD_DEBOUNCE_S // UPDATE_S)):
+            status = self.step(frost_lock=True, t2ah=17.3, t2ah_raw=17.3, before_heater=5.0, frost_sensor=20.0)
+        self.assertEqual(status["afterheat_valve_state"], "hac1", status["afterheat_valve_reason"])
+        self.assertEqual(status["afterheat_valve_handback_reason"], "For kold luft efter varmefladen")
         status = self.step(seconds=FROST_HOLD_S - 60, link=online(), frost_lock=True, frost_sensor=20.0)
         self.assertEqual(status["afterheat_valve_reason"], "For kold luft efter varmefladen")
         self.assertGreater(status["afterheat_valve_retry_seconds"], 0)

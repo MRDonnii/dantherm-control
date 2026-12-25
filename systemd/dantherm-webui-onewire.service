@@ -8,7 +8,6 @@ User=passivelink-webui
 Group=passivelink-webui
 SupplementaryGroups=video
 WorkingDirectory=/opt/dantherm-passivelink-webui
-EnvironmentFile=/etc/dantherm-passivelink-webui/gateway.env
 ExecStart=/opt/dantherm-passivelink-webui/venv/bin/python /opt/dantherm-passivelink-webui/onewire_temperature_server.py --config /etc/dantherm-passivelink-webui/onewire.json --bind 127.0.0.1 --port 4197
 SyslogIdentifier=hch5-onewire
 Restart=always
@@ -17,6 +16,8 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
+StateDirectory=dantherm-passivelink
+ReadWritePaths=/var/lib/dantherm-passivelink
 
 [Install]
 WantedBy=multi-user.target

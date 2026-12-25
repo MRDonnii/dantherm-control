@@ -164,7 +164,23 @@ def set_profile(profile):
     for path in paths:
         path.write_text(governor)
     PROFILE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    PROFILE_FILE.write_text(profile + "\n")
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=PROFILE_FILE.parent, prefix=".power-profile-", delete=False
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(profile + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, PROFILE_FILE)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 def _nmcli(*args: str, timeout: int = 15) -> str:
@@ -913,7 +929,10 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     load_update_state()
     if PROFILE_FILE.exists():
-        saved = PROFILE_FILE.read_text().strip()
+        try:
+            saved = PROFILE_FILE.read_text(encoding="utf-8").strip()
+        except OSError:
+            saved = ""
         if saved in PROFILES:
             try:
                 set_profile(saved)

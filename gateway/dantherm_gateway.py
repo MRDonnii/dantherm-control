@@ -9,6 +9,7 @@ verificerede og readback-beskyttede registersekvenser.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import html
 import json
 import logging
@@ -16,6 +17,7 @@ import math
 import os
 import queue
 import selectors
+import shutil
 import signal
 import socket
 import threading
@@ -37,6 +39,7 @@ from controller_runtime import ControllerRuntime
 from sensor_freshness import SENSOR_SAMPLE_TIMESTAMPS, CONTROL_SENSOR_TIMESTAMPS, fresh_sensor_value, sensor_sample_age
 from diagnostics import WATCHDOG_RESTART_FILE, record_watchdog_restart
 from hardware_profile import ANSWER_KEY as HAC1_ANSWER_KEY, PROBE_SECONDS as HAC1_PROBE_SECONDS
+from unit_frost import readback_frost
 
 LOG = logging.getLogger("dantherm_gateway")
 # Watchdog: a running controller must finish a cycle this often; the first
@@ -50,6 +53,12 @@ MAIN_LOOP_WATCHDOG_INTERVAL_SECONDS = 5.0
 # A write on a healthy RS485 adapter takes milliseconds; never block forever.
 SERIAL_WRITE_TIMEOUT_SECONDS = 1.0
 CONTROLLER_HARDWARE_TIMEOUT_SECONDS = 4.0
+# A dead USB adapter never comes back on the same handle: exit after 2 s of
+# consecutive read errors so systemd reopens the port in ~3 s.
+SERIAL_LOST_SECONDS = 2.0
+MAIN_LOOP_WARNING_REPEAT_SECONDS = 60.0
+# An MKII on RS485 that stays silent for this long triggers a clean restart.
+MK2_SILENT_SECONDS = 120.0
 # The duplicate filter only needs frames from the last dedupe window.
 SNIFFER_LAST_SEEN_PRUNE_AT = 256
 CONTROLLER_FIRST_CYCLE_GRACE_SECONDS = 300.0
@@ -689,6 +698,7 @@ class Gateway:
         self.device_id = config["device"].get("id", "dantherm_hch5")
         self.device_name = config["device"].get("name", "Dantherm HCH5")
         self.retain = bool(config["mqtt"].get("retain", True))
+        self.state_lock = threading.RLock()
         self.state: dict[str, object] = {"sensor_freshness_tracking": True}
         serial_cfg = config.get("serial", {})
         # On by default; serial.spike_filter_enabled (or the older
@@ -810,6 +820,7 @@ class Gateway:
                 set_afterheat_setpoint=lambda value: self.queue_controller_hardware("afterheat_setpoint", value),
                 set_standby=lambda enabled: self.queue_controller_hardware("standby", bool(enabled)),
                 set_fireplace_supply=lambda percent: self.queue_controller_hardware("fireplace_supply", percent),
+                standby_active=lambda: self.standby_gateway_active,
             ),
             state_path=controller_cfg.get("state_file", "/var/lib/dantherm-hch5-ha/controller.json"),
             tick_seconds=float(controller_cfg.get("tick_seconds", 2.0)),
@@ -858,9 +869,15 @@ class Gateway:
                     result["value"] = bridge.apply(action, value)
                 elif action == "fan_pair":
                     extract, supply = value
+                    if getattr(self, "fireplace_gateway_active", False) and int(extract) > 0:
+                        raise RuntimeError("fan_pair rejected while fireplace is active")
                     self.write_pair(ser, int(extract), int(supply))
                     self.written_fan_pair = (int(extract), int(supply))
                     actual = self.read_fan_pair(ser)
+                    if actual is not None and actual[0] == int(extract) and actual[1] < int(supply):
+                        # Suspect lost write to register 67: retry reg 67 once before judging.
+                        self.write_one(ser, 67, int(supply))
+                        actual = self.read_fan_pair(ser)
                     if actual != (int(extract), int(supply)) and not self.update_unit_frost_protection(actual):
                         raise RuntimeError(f"fan readback mismatch: {actual}")
                     self.publish("fan_extract_percent", actual[0])
@@ -1043,24 +1060,63 @@ class Gateway:
         except OSError as exc:
             LOG.error("Kunne ikke gemme Pejs-tilstand: %s", exc)
 
+    def _parse_filter_state_file(self, path: Path) -> tuple[float, int]:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        reset_epoch = float(saved["reset_epoch"])
+        interval_days = max(
+            FILTER_INTERVAL_MIN_DAYS,
+            min(FILTER_INTERVAL_MAX_DAYS, int(saved.get("interval_days", 360))),
+        )
+        return reset_epoch, interval_days
+
     def load_filter_state(self):
+        bak_path = self.filter_state_path.with_name(self.filter_state_path.name + ".bak")
         try:
-            saved = json.loads(self.filter_state_path.read_text(encoding="utf-8"))
-            self.filter_reset_epoch = float(saved["reset_epoch"])
-            self.filter_interval_days = max(
-                FILTER_INTERVAL_MIN_DAYS,
-                min(FILTER_INTERVAL_MAX_DAYS, int(saved.get("interval_days", 360))),
-            )
+            self.filter_reset_epoch, self.filter_interval_days = self._parse_filter_state_file(self.filter_state_path)
         except FileNotFoundError:
+            if bak_path.exists():
+                try:
+                    self.filter_reset_epoch, self.filter_interval_days = self._parse_filter_state_file(bak_path)
+                    LOG.warning("Gendannet filtertimer fra backup %s", bak_path)
+                except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+                    pass
             self.save_filter_state()
         except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
-            LOG.warning("Nulstiller ugyldig gateway-filtertimer: %s", exc)
+            corrupt_path = self.filter_state_path.with_name(
+                f"{self.filter_state_path.name}.corrupt.{int(time.time())}"
+            )
+            if corrupt_path.exists():
+                corrupt_path = self.filter_state_path.with_name(
+                    f"{self.filter_state_path.name}.corrupt.{time.time_ns()}"
+                )
+            try:
+                shutil.copy2(self.filter_state_path, corrupt_path)
+            except OSError:
+                pass
+            if bak_path.exists():
+                try:
+                    self.filter_reset_epoch, self.filter_interval_days = self._parse_filter_state_file(bak_path)
+                    LOG.warning("Ugyldig filtertimer (%s; gemt som %s); gendannet fra backup", exc, corrupt_path)
+                    self.save_filter_state()
+                    return
+                except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+                    pass
+            LOG.warning("Nulstiller ugyldig gateway-filtertimer (gemt som %s): %s", corrupt_path, exc)
             self.filter_reset_epoch = time.time()
             self.save_filter_state()
 
     def save_filter_state(self):
         try:
             self.filter_state_path.parent.mkdir(parents=True, exist_ok=True)
+            if self.filter_state_path.exists():
+                try:
+                    self._parse_filter_state_file(self.filter_state_path)
+                    bak_path = self.filter_state_path.with_name(self.filter_state_path.name + ".bak")
+                    bak_tmp = self.filter_state_path.with_name(self.filter_state_path.name + ".bak.tmp")
+                    shutil.copy2(self.filter_state_path, bak_tmp)
+                    bak_tmp.replace(bak_path)
+                except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+                    pass
             temporary = self.filter_state_path.with_suffix(".tmp")
             temporary.write_text(
                 json.dumps(
@@ -1082,7 +1138,10 @@ class Gateway:
         LOG.info("MQTT forbundet; publicerer availability og seneste tilstand igen")
         client.publish(f"{self.prefix}/availability", "online", retain=True)
         self.publish_discovery()
-        for key, value in list(self.state.items()):
+        lock = getattr(self, "state_lock", None)
+        with (lock if lock is not None else contextlib.nullcontext()):
+            items = list(self.state.items())
+        for key, value in items:
             client.publish(
                 f"{self.prefix}/{key}", self.format_payload(value), retain=self.retain
             )
@@ -1375,21 +1434,23 @@ class Gateway:
         # unit's own value is always kept as extract_temp_raw /
         # extract_temperature_raw; that raw value is what the Pi writes back
         # to HAC1 (register 182).
-        if key in T3_KEYS:
-            self.state[f"{key}_raw"] = value
-            value = self._extract_air(value)
-        # Stamp every received sample, including unchanged values. Status/ACK
-        # traffic must never refresh a different measurement's lifetime.
-        if key in CONTROL_SENSOR_TIMESTAMPS:
-            stamp = CONTROL_SENSOR_TIMESTAMPS[key][0]
-            self.state[stamp] = (time.monotonic() if isinstance(value, (int, float))
-                                 and not isinstance(value, bool) and math.isfinite(value) else None)
-        if self.state.get(key) == value:
-            return
-        self.state[key] = value
-        if source:
-            self.state[f"{key}_source"] = source
-            self.state[f"{key}_updated_at"] = time.time()
+        lock = getattr(self, "state_lock", None)
+        with (lock if lock is not None else contextlib.nullcontext()):
+            if key in T3_KEYS:
+                self.state[f"{key}_raw"] = value
+                value = self._extract_air(value)
+            # Stamp every received sample, including unchanged values. Status/ACK
+            # traffic must never refresh a different measurement's lifetime.
+            if key in CONTROL_SENSOR_TIMESTAMPS:
+                stamp = CONTROL_SENSOR_TIMESTAMPS[key][0]
+                self.state[stamp] = (time.monotonic() if isinstance(value, (int, float))
+                                     and not isinstance(value, bool) and math.isfinite(value) else None)
+            if self.state.get(key) == value:
+                return
+            self.state[key] = value
+            if source:
+                self.state[f"{key}_source"] = source
+                self.state[f"{key}_updated_at"] = time.time()
         payload = self.format_payload(value)
         if self.mqtt_enabled:
             self.client.publish(f"{self.prefix}/{key}", payload, retain=self.retain)
@@ -1907,10 +1968,7 @@ class Gateway:
         a readback that differs from the write).
         """
         written = getattr(self, "written_fan_pair", None)
-        readback = (
-            actual is not None and written is not None
-            and actual[0] == written[0] and actual[1] < written[1]
-        )
+        readback = readback_frost(written, actual, self.state)
         if readback != (self.state.get("unit_frost_readback") is True):
             if readback:
                 LOG.info("The unit's frost protection lowers the supply fan to %s %% (Pi wants %s %%)",
@@ -1928,6 +1986,8 @@ class Gateway:
         return readback
 
     def write_pair(self, ser: serial.Serial, extract: int, supply: int):
+        if getattr(self, "fireplace_gateway_active", False) and int(extract) > 0:
+            raise RuntimeError("fan_pair rejected while fireplace is active")
         # Samme rækkefølge som observeret fra HAC1.
         self.write_one(ser, 67, supply)
         self.write_one(ser, 66, extract)
@@ -2223,7 +2283,10 @@ class Gateway:
             if not self.wait_quiet(ser):
                 continue
             # Zero bytes written: the master gate kept it off the wire (not counted).
-            wrote = self.serial_write(ser, request, "ACTIVE_READ") != 0
+            wrote_bytes = self.serial_write(ser, request, "ACTIVE_READ")
+            if wrote_bytes == 0:
+                return None
+            wrote = wrote_bytes != 0
             if wrote and sent:
                 self.count_bus(1, "retry")
             sent += wrote
@@ -2266,7 +2329,10 @@ class Gateway:
             if not self._active_read_allowed():
                 return None
             # Zero bytes written: the master gate kept it off the wire (not counted).
-            wrote = self.serial_write(ser, request, "ACTIVE_READ") != 0
+            wrote_bytes = self.serial_write(ser, request, "ACTIVE_READ")
+            if wrote_bytes == 0:
+                return None
+            wrote = wrote_bytes != 0
             if wrote and sent:
                 count_bus(slave, "retry")
             sent += wrote
@@ -2766,6 +2832,16 @@ class Gateway:
         bypass_request = bypass_request_values[0]
         reg76 = reg76_values[0]
         extract, supply = pair
+        standby_active = bool(getattr(self, "standby_gateway_active", False))
+        if reg76 == 1 and not standby_active:
+            if extract > 0 and supply > 0:
+                # Left over from a previous mode that ended while the gateway was away; fans run.
+                reg76 = 0
+            elif extract == 0 and supply == 0:
+                # Leftover standby pattern when standby is not active: clear reg 76 with safe pair.
+                reg76 = 0
+                extract, supply = 55, 43
+                self.publish("standby", False)
         if bypass_request != 0 or reg76 != 0 or not (0 < supply <= 100):
             LOG.error(
                 "Pejs afvist fra uventet tilstand: bypass_request=%s reg76=%s pair=%s/%s",
@@ -2784,7 +2860,12 @@ class Gateway:
             self.write_fireplace_pattern(ser, 0, 1, 0, supply)
         except Exception:
             LOG.exception("Pejs kunne ikke startes; gendanner")
-            self.write_fireplace_pattern(ser, bypass_request, reg76, extract, supply)
+            controller = getattr(self, "controller", None)
+            if controller is None or controller.hardware_writes_allowed():
+                try:
+                    self.write_fireplace_pattern(ser, bypass_request, reg76, extract, supply)
+                except Exception as restore_error:
+                    LOG.warning("Pejs-gendannelse efter fejl sprunget over: %s", restore_error)
             self.fireplace_restore = None
             self._note_fireplace_base(None)
             self.publish("control_status", "fireplace_write_failed")
@@ -2876,12 +2957,21 @@ class Gateway:
             if pair is None or bypass_values is None or reg76_values is None:
                 return
             extract, supply = pair
-            if reg76_values[0] != 1 or extract != 0 or not 0 < supply <= 100:
+            standby_active = bool(getattr(self, "standby_gateway_active", False))
+            if reg76_values[0] != 1 or standby_active:
                 return
             bypass = bypass_values[0] if bypass_values[0] in (0, 255) else 0
-            # The extract value before the restart is unknown: any valid pair does,
-            # the controller writes the wanted pair right after.
-            restore = (bypass, 0, supply, supply)
+            if extract > 0 and supply > 0:
+                restore, keep = (bypass, 0, extract, supply), False
+            elif extract == 0 and 0 <= supply <= 100:
+                # The extract value before the restart is unknown: any valid pair does,
+                # the controller writes the wanted pair right after.
+                restore = (bypass, 0, supply, supply)
+                if supply == 0:
+                    restore, keep = (bypass, 0, 55, 43), False
+                    self.publish("standby", False)
+            else:
+                return
         self.fireplace_pattern_checked = True
         bypass_request, reg76, extract, supply = restore
         if keep:
@@ -3013,6 +3103,18 @@ class Gateway:
         self.verify_control_pair(ser)
         self.last_control_verify = time.monotonic()
         LOG.info("Mode aktiveret: %s", mode)
+
+    def warn_main_loop(self, text: str) -> None:
+        """Log the same main-loop warning at most once a minute."""
+        now = time.monotonic()
+        recent = {
+            key: at for key, at in getattr(self, "main_loop_warnings", {}).items()
+            if now - at < MAIN_LOOP_WARNING_REPEAT_SECONDS
+        }
+        if text not in recent:
+            recent[text] = now
+            LOG.warning("%s", text)
+        self.main_loop_warnings = recent
 
     def watchdog_exit(self, reason: str) -> RuntimeError:
         """Record a watchdog exit and arm a hard exit, so a hung cleanup cannot keep the process alive.
@@ -3180,7 +3282,7 @@ class Gateway:
         self.controller.start()
         self.last_main_loop_monotonic = time.monotonic()
         main_loop_watchdog = self.start_main_loop_watchdog()
-        last_poll = time.monotonic()
+        last_poll = last_answer = time.monotonic()
         try:
             while self.running:
                 self.last_main_loop_monotonic = time.monotonic()
@@ -3205,28 +3307,61 @@ class Gateway:
                 self.process_controller_hardware(ser)
                 if time.monotonic() - last_poll >= 3.0:
                     try:
-                        self.mk2_bridge.poll()
+                        if self.mk2_bridge.poll():
+                            last_answer = time.monotonic()
                     except Exception as error:
                         LOG.warning("MK2 poll failed: %s", error)
                     last_poll = time.monotonic()
+                    if ser is not None and last_poll - last_answer >= MK2_SILENT_SECONDS:
+                        raise self.watchdog_exit(
+                            f"HCH5 MKII har ikke svaret i {last_poll - last_answer:.0f} sekunder; genstarter gateway")
                 time.sleep(0.2)
         finally:
             main_loop_watchdog.set()
-            self.controller.stop()
-            if proxy is not None:
-                proxy.stop()
-            if dashboard is not None:
-                dashboard.stop()
-            save_store = getattr(self.controller, "save_afterheat_store", None)
-            if callable(save_store):
-                save_store()
-            transport.close()
-            if ser is not None:
-                ser.close()
+            try:
+                self.controller.stop()
+            except Exception:
+                LOG.exception("MK2: fejl ved stop af controller")
+            try:
+                bridge = getattr(self, "mk2_bridge", None)
+                if bridge is not None:
+                    engine = getattr(self.controller, "engine", None)
+                    last_applied = getattr(engine, "last_applied", {}) or {}
+                    if (getattr(self, "fireplace_gateway_active", False)
+                            or getattr(self, "state", {}).get("fireplace") is True
+                            or last_applied.get("fireplace") is True):
+                        try:
+                            bridge.apply("fireplace", False)
+                        except Exception:
+                            LOG.exception("MK2: kunne ikke slukke pejs ved stop")
+                    if (getattr(bridge, "standby", False)
+                            or getattr(self, "standby_gateway_active", False)
+                            or getattr(self, "state", {}).get("standby") is True
+                            or last_applied.get("standby") is True):
+                        try:
+                            bridge.apply("standby", False)
+                        except Exception:
+                            LOG.exception("MK2: kunne ikke afslutte standby ved stop")
+            except Exception:
+                LOG.exception("MK2: fejl under oprydning ved stop")
+            for cleanup_fn in (
+                lambda: proxy.stop() if proxy is not None else None,
+                lambda: dashboard.stop() if dashboard is not None else None,
+                lambda: self.controller.save_afterheat_store() if callable(getattr(self.controller, "save_afterheat_store", None)) else None,
+                transport.close,
+                lambda: ser.close() if ser is not None else None,
+            ):
+                try:
+                    cleanup_fn()
+                except Exception:
+                    LOG.exception("MK2: oprydningsfejl ved stop")
             if self.mqtt_enabled:
-                self.client.publish(f"{self.prefix}/availability", "offline", retain=True)
-                self.client.loop_stop()
-                self.client.disconnect()
+                try:
+                    self.client.publish(f"{self.prefix}/availability", "offline", retain=True)
+                    self.client.loop_stop()
+                    self.client.disconnect()
+                except Exception:
+                    LOG.exception("MK2: fejl ved MQTT-nedlukning")
 
     def run(self):
         if self.unit_generation() == "mk2":
@@ -3280,6 +3415,7 @@ class Gateway:
             self.controller.start()
             self.last_main_loop_monotonic = time.monotonic()
             main_loop_watchdog = self.start_main_loop_watchdog()
+            serial_failed_since: float | None = None
             try:
                 if self.control_enabled and self.startup_mode is not None:
                     startup_mode = self.startup_mode
@@ -3338,11 +3474,15 @@ class Gateway:
                         self.apply_control_command(ser, self.control_queue.get())
                     try:
                         data = self.serial_read(ser, 4096)
+                        serial_failed_since = None
                         if data:
                             if tcp_mirror is not None:
                                 tcp_mirror.broadcast(data)
                             for frame in sniffer.feed(data):
-                                self.decode(frame)
+                                try:
+                                    self.decode(frame)
+                                except Exception as error:
+                                    self.warn_main_loop(f"RS485-telegram kunne ikke afkodes: {error!r}")
                         if (
                             (self.master_mode or bool(self.cfg.get("controller")))
                             and time.monotonic() - self.last_master_poll >= 3.0
@@ -3405,8 +3545,17 @@ class Gateway:
                         ):
                             self.poll_bypass_request(ser)
                             self.last_bypass_request_poll = time.monotonic()
-                    except (serial.SerialException, OSError, RuntimeError) as error:
-                        LOG.warning("Seriel hovedløkke-fejl (fortsætter): %s", error)
+                    except (serial.SerialTimeoutException, RuntimeError) as error:
+                        self.warn_main_loop(f"Seriel hovedløkke-fejl (fortsætter): {error}")
+                        time.sleep(0.2)
+                    except (serial.SerialException, OSError) as error:
+                        self.warn_main_loop(f"Seriel hovedløkke-fejl (fortsætter): {error}")
+                        now = time.monotonic()
+                        serial_failed_since = now if serial_failed_since is None else serial_failed_since
+                        if now - serial_failed_since >= SERIAL_LOST_SECONDS:
+                            raise self.watchdog_exit(
+                                f"RS485-porten er tabt ({error}); genstarter gateway"
+                            ) from error
                         time.sleep(0.2)
                     if time.monotonic() - self.last_bus_health_publish >= 5.0:
                         now = time.monotonic()

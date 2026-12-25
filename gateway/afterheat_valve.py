@@ -191,6 +191,11 @@ SEAT_LEAK_CLEAR_K = 4.0       # ... gone again under this
 SEAT_LEAK_SUPPLY_K = 15.0     # the supply must be this far above the air before the coil
 FROST_HOLD_S = 1800.0         # after a cold frost sensor or too cold air, HAC1 drives at least this long
 COLD_AIR_BELOW_FLOOR_K = 0.5
+COLD_HOLD_DEBOUNCE_S = 60.0   # sustained cold air before handing back to HAC1 (avoid 1-tick T2AH glitches)
+FROST_HEATING_CONFIRM_S = 12.0  # confirmed heating while wide open before ignoring cold frost sensor
+FROST_HEATING_MIN_OPEN_PERCENT = 85.0
+FROST_HEATING_AIR_LIFT_K = 2.0
+FROST_LATCH_RETRY_S = 120.0   # periodic retry from STATE_LATCHED under frost lock
 LATCH_FAULTS = 3              # this many faults ...
 LATCH_WINDOW_S = 7200.0       # ... within this long: off until the next save
 FAILED_PASSES = 3
@@ -690,6 +695,10 @@ class ValveLaw:
 
     def _delayed(self, now: float, dead: float) -> float:
         """The output that was in force ``dead`` seconds ago."""
+        while self.history and self.history[-1][0] > now:
+            self.history.pop()
+        if not self.history:
+            return float(self.b or 0.0)
         value = self.history[0][1]
         for when, output in self.history:
             if when > now - dead:
@@ -844,7 +853,7 @@ class ValveLaw:
         20 s pulses a real fall of 0.3 K per look is the air answering the valve)."""
         if (not frost_lock and air_source != "onewire" and self.y_good is not None
                 and y < self.y_good - GLITCH_DROP_K):
-            if self.dip_since is None:
+            if self.dip_since is None or now < self.dip_since:
                 self.dip_since = now
                 self.glitches += 1
             if now - self.dip_since < GLITCH_HOLD_S:
@@ -897,6 +906,9 @@ class ValveLaw:
             self._pulse_stop()
             result.update(pulse_active=False, pulse_duty=None, pulse_on_s=None, pulse_crack_percent=None)
         else:
+            if self.pulsing and self.p_start is not None and now < self.p_start:
+                self.p_start = now
+                self.p_off_at = None
             if not self.pulsing or self.p_start is None or now - self.p_start >= period - 1e-9:
                 old_start = self.p_start if self.pulsing else None
                 self._carry_real_on(now, old_start)
@@ -959,7 +971,7 @@ class ValveLaw:
         warm = (before is not None and self.y_f is not None and self.r is not None
                 and self.y_f > self.r + PULSE_LOW_WARM_K and self.y_f > before + PULSE_LOW_OVER_BEFORE_K)
         if at_low and warm:
-            if self.low_since is None:
+            if self.low_since is None or now < self.low_since:
                 self.low_since = now
             elif now - self.low_since >= PULSE_LOW_CHECK_S - 1e-9 and self.pulse_low_drop < PULSE_LOW_MAX_DROP:
                 self.pulse_low_drop += 1
@@ -974,7 +986,7 @@ class ValveLaw:
             self.low_since = None
         if self.low_note is not None:
             since, seen, text = self.low_note
-            if seen != override or now - since > PULSE_LOW_NOTE_S:
+            if seen != override or now < since or now - since > PULSE_LOW_NOTE_S:
                 self.low_note = None
             else:
                 result["why"] = text
@@ -1071,7 +1083,7 @@ class ValveLaw:
         hot_now = not cold and self.y_f > r + HOT_K and predicted > r + HOT_K
         if not hot_now:
             self.hot_since = None
-        elif self.hot_since is None:
+        elif self.hot_since is None or now < self.hot_since:
             self.hot_since = now
         hot = hot_now and now - self.hot_since >= HOT_HOLD_S - 1e-9
         self.hot = hot
@@ -1296,6 +1308,8 @@ class ValveSupervisor:
         self.faults: deque[float] = deque()
         self.frost_hold_until: float | None = None
         self.cold_hold_until: float | None = None
+        self.cold_air_since: float | None = None
+        self._heating_since: float | None = None
         self.saves_seen: int | None = None
         self.watchdog_s = SETTING_DEFAULTS["afterheat_shelly_watchdog_s"]
         self.renew_s = SETTING_DEFAULTS["afterheat_shelly_renew_s"]
@@ -1318,16 +1332,42 @@ class ValveSupervisor:
     def driving(self) -> bool:
         return self.state in DRIVING_STATES
 
+    @staticmethod
+    def _hac1_alive(inp: PilotInputs) -> bool:
+        """True only when HAC1 is installed and its output level is fresh (RS485 link alive)."""
+        return bool(inp.hac1_present) and AfterheatPilot._fresh(inp.level, inp.level_age)
+
+    def _shelly_heating_confirmed(self, inp: PilotInputs, s: ValveSettings, raw: float | None, clock: float) -> bool:
+        """True when Shelly is near full opening AND heating is confirmed over FROST_HEATING_CONFIRM_S."""
+        high_open = (self.driving and self.command is not None
+                     and self.command >= max(FROST_HEATING_MIN_OPEN_PERCENT, s.max_percent - 5.0))
+        before = num(inp.before_heater)
+        cold_after = _air_low(raw, num(inp.air_low)) if raw is not None else None
+        air_lift = (cold_after is not None and before is not None
+                    and cold_after - before >= FROST_HEATING_AIR_LIFT_K)
+        water_flow = num(inp.water_flow)
+        water_ret = num(inp.water_return)
+        water_warm = (water_flow is not None and water_ret is not None
+                      and water_flow >= 25.0 and water_ret >= s.coil_c + 6.0 and water_flow >= water_ret)
+        if high_open and (air_lift or water_warm):
+            if self._heating_since is None or clock < self._heating_since:
+                self._heating_since = clock
+            return clock - self._heating_since >= FROST_HEATING_CONFIRM_S
+        self._heating_since = None
+        return False
+
     # ---------------------------------------------------------------- rules
     def _blocker(self, inp: PilotInputs, s: ValveSettings, frost: float | None, clock: float) -> str | None:
         """Rows 1-8: why the Shelly must not drive right now (HAC1 drives), or None."""
+        hac1_alive = self._hac1_alive(inp)
+        frost_standalone = inp.frost_lock and not hac1_alive
         if s.actuator != "shelly" or not s.host or inp.mode != "pi":
             return "HAC1 styrer ventilen (valgt)"
         if not inp.afterheat_on or inp.target is None:
             return "HAC1 styrer ventilen (eftervarmen er slukket)"
         if inp.override:
             return "HAC1 styrer ventilen (forsøg i gang)"
-        if inp.fans_stopped:
+        if inp.fans_stopped and not frost_standalone:
             return "HAC1 styrer ventilen (anlægget er slukket)"
         if inp.cool_boost:
             return "Køl: HAC1 lukker ventilen"
@@ -1335,17 +1375,20 @@ class ValveSupervisor:
             return "Frikøling: HAC1 styrer ventilen"
         if not inp.master:
             return NOT_MASTER
-        if (inp.hac1_present and not AfterheatPilot._fresh(inp.level, inp.level_age)) or not AfterheatPilot._fresh(inp.t2ah, inp.t2ah_age):
-            return "Forældet måling"
+        if not frost_standalone:
+            if ((inp.hac1_present and not AfterheatPilot._fresh(inp.level, inp.level_age))
+                    or not AfterheatPilot._fresh(inp.t2ah, inp.t2ah_age)):
+                return "Forældet måling"
         if self.frost_hold_until is not None:
-            if clock >= self.frost_hold_until and (not inp.hac1_present or (frost is not None and frost >= s.coil_c + FROST_GUARD_K)):
+            if not hac1_alive or (clock >= self.frost_hold_until
+                                  and (frost is None or frost >= s.coil_c + FROST_GUARD_K)):
                 self.frost_hold_until = None
             else:
                 return "Frostføleren er kold – HAC1 tager over"
-        if inp.frost_lock and inp.hac1_present and frost is None:
+        if inp.frost_lock and hac1_alive and frost is None:
             return "Frostføleren svarer ikke"
         if self.cold_hold_until is not None:
-            if clock >= self.cold_hold_until:
+            if not hac1_alive or clock >= self.cold_hold_until:
                 self.cold_hold_until = None
             else:
                 return "For kold luft efter varmefladen"
@@ -1402,6 +1445,8 @@ class ValveSupervisor:
         self.law.reset()
         self.resume_percent = None  # a resume holds only inside the same driving session
         if fault:
+            while self.faults and self.faults[-1] > clock:
+                self.faults.pop()
             self.faults.append(clock)
             while self.faults and clock - self.faults[0] > LATCH_WINDOW_S:
                 self.faults.popleft()
@@ -1530,7 +1575,7 @@ class ValveSupervisor:
         if (self.driving or wall >= self.hold_until or self.state != STATE_HAC1
                 or saved is None or saved["key"] != self._saved_key(s)
                 or (block is not None and fresh and not undecided) or self.frost_hold_until is not None
-                or self.cold_hold_until is not None or (inp.frost_lock and not coil_warm)):
+                or self.cold_hold_until is not None or (self._hac1_alive(inp) and inp.frost_lock and not coil_warm)):
             self.hold_until = None
 
     def _clear_saved(self) -> None:
@@ -1597,16 +1642,23 @@ class ValveSupervisor:
         raw = AfterheatPilot._raw(inp) if fresh_air else None
         frost = num(inp.frost_sensor)
         coil_warm = AfterheatPilot.coil_warm(inp)
+        hac1_alive = self._hac1_alive(inp)
+        heating_confirmed = self._shelly_heating_confirmed(inp, s, raw, clock)
         # Rows 6 and 8 hold HAC1 for a while after their condition (refreshed while it lasts).
-        # Only hand back to HAC1 when a HAC1 is actually present: without HAC1 the Shelly is the only
-        # actuator and must stay active to open the valve under frost risk.
-        if inp.hac1_present and frost is not None and frost <= s.coil_c:
+        # Only hand back to HAC1 when HAC1 is alive, and do not drop Shelly when it is already
+        # wide open and confirmed heating (handing back would switch relays without gaining capacity).
+        if hac1_alive and frost is not None and frost <= s.coil_c and not heating_confirmed:
             self.frost_hold_until = clock + FROST_HOLD_S
         # The colder of the after-coil readings (the own 1-Wire sensor may steer): frost is never hidden.
         cold_air = _air_low(raw, num(inp.air_low)) if raw is not None else None
-        if (inp.hac1_present and inp.frost_lock and not coil_warm and cold_air is not None
-                and cold_air < float(inp.frost_floor) - COLD_AIR_BELOW_FLOOR_K):
-            self.cold_hold_until = clock + FROST_HOLD_S
+        if (hac1_alive and not inp.fans_stopped and inp.frost_lock and not coil_warm
+                and cold_air is not None and cold_air < float(inp.frost_floor) - COLD_AIR_BELOW_FLOOR_K):
+            if self.cold_air_since is None or clock < self.cold_air_since:
+                self.cold_air_since = clock
+            elif clock - self.cold_air_since >= COLD_HOLD_DEBOUNCE_S:
+                self.cold_hold_until = clock + FROST_HOLD_S
+        else:
+            self.cold_air_since = None
         block = self._blocker(inp, s, frost, clock)
         if self.driving:
             fault = self._fault(link, s, clock, wall)
@@ -1619,6 +1671,19 @@ class ValveSupervisor:
         if self.state == STATE_COOLDOWN and self.retry_at is not None and clock >= self.retry_at:
             self.retry_at = None
             self._set_state(STATE_HAC1, "Pausen er forbi", wall)
+        if self.state == STATE_LATCHED:
+            if inp.frost_lock and block is None:
+                if self.retry_at is None:
+                    last_fault = self.faults[-1] if self.faults else None
+                    if last_fault is None or clock < last_fault or clock - last_fault >= FROST_LATCH_RETRY_S:
+                        self.retry_at = clock
+                    else:
+                        self.retry_at = last_fault + FROST_LATCH_RETRY_S
+                if clock >= self.retry_at:
+                    self.retry_at = None
+                    self._set_state(STATE_HAC1, "Frostsikring: prøver Shelly igen efter fejl", wall)
+            elif not inp.frost_lock:
+                self.retry_at = None
         waiting = None
         if self.state == STATE_HAC1 and block is None:
             waiting = self._not_ready(link, s)
@@ -1642,9 +1707,9 @@ class ValveSupervisor:
                 if self.crack_test.running:
                     result = self._drive_crack_test(inp, s, raw, clock, wall)
                 else:
-                    result = self._drive(inp, s, raw, coil_warm, frost, model, tolerance, output_step(link))
+                    result = self._drive(inp, s, raw, coil_warm, frost, model, tolerance, output_step(link), clock)
                     self._save(wall)
-                    self.model_average = self.law.averaged_percent(float(inp.now))
+                    self.model_average = self.law.averaged_percent(float(clock))
                     self.model_lag = self.law.averaged_lag() if self.model_average is not None else 0.0
             except Exception as error:  # noqa: BLE001 - a fault in the law hands back, never leaves the valve unsteered
                 LOG.exception("Afterheat valve law failed: %s", error)
@@ -1689,7 +1754,7 @@ class ValveSupervisor:
             self.closed_since = None
             self.seat_leak, self.seat_leak_text = False, None
             return
-        if self.closed_since is None:
+        if self.closed_since is None or clock < self.closed_since:
             self.closed_since = clock
         ret, before, supply = num(inp.water_return), num(inp.before_heater), num(inp.water_flow)
         if ret is None or before is None or supply is None or supply - before < SEAT_LEAK_SUPPLY_K:
@@ -1709,8 +1774,24 @@ class ValveSupervisor:
             self.seat_leak_text = None
 
     def _drive(self, inp: PilotInputs, s: ValveSettings, raw: float | None, coil_warm: bool, frost: float | None,
-               model: CoilModel, tolerance: dict, step: float = OUTPUT_STEP) -> dict[str, object]:
+               model: CoilModel, tolerance: dict, step: float = OUTPUT_STEP, clock: float | None = None) -> dict[str, object]:
+        now = float(inp.now if clock is None else clock)
         if raw is None:
+            if inp.frost_lock and not self._hac1_alive(inp):
+                whole = float(step) >= WHOLE_STEP - 1e-9
+                low_b, high_b = _grid_limits(s.min_percent, s.max_percent, whole)
+                target_open = (high_b if (frost is not None and frost <= s.coil_c)
+                               else max(FROST_GUARD_PERCENT, s.min_percent, float(self.command or 0.0)))
+                emergency = _on_grid(clamp(target_open, low_b, high_b), whole)
+                self.law.track_motor(now, emergency, s.motor_s_per_percent, position=self.command)
+                return {
+                    "output_percent": emergency,
+                    "wanted_percent": emergency,
+                    "override": "frost",
+                    "why": f"Frostsikring: nødåbner til {_pct(emergency)} (ingen frisk luftmåling)",
+                    "continuous_percent": round(emergency, 2),
+                    "limits": (round(low_b, 1), round(high_b, 1)),
+                }
             raise ValueError("ingen frisk lufttemperatur")
         no_raise = self._no_raise(inp)
         starting = not self.law.started
@@ -1730,7 +1811,7 @@ class ValveSupervisor:
                 output = resume
         self.resume_percent = None
         result = self.law.update(
-            now=inp.now, air=raw, output=output, target=float(inp.target), fan=inp.fan_supply,
+            now=now, air=raw, output=output, target=float(inp.target), fan=inp.fan_supply,
             water=num(inp.water_flow), air_in=num(inp.before_heater), frost_lock=inp.frost_lock,
             frost_floor=float(inp.frost_floor), gain=float(inp.gain), integral_minutes=float(inp.integral_minutes),
             warm_bias_k=float(tolerance.get("warm_bias_k", WARM_BIAS_K)),
@@ -1889,7 +1970,7 @@ class ValveSupervisor:
         air = raw if inp.air_source == "onewire" else None
         out = float(self.crack_test.step(clock, wall, air, num(inp.target), air_in=num(inp.before_heater),
                                          water_return=num(inp.water_return)))
-        position = self.law.track_motor(inp.now, out, s.motor_s_per_percent, position=self.command)
+        position = self.law.track_motor(clock, out, s.motor_s_per_percent, position=self.command)
         if not self.crack_test.running:
             LOG.warning("Afterheat valve: opening-point measurement %s", self.crack_test.status)
             self.law.reset(keep_motor=True)
@@ -1904,6 +1985,9 @@ class ValveSupervisor:
 
     def _idle_reason(self, block: str | None, waiting: str | None, clock: float) -> str:
         if self.state == STATE_LATCHED:
+            if self.retry_at is not None:
+                left = max(1, math.ceil((self.retry_at - clock) / 60))
+                return f"Frostsikring: prøver Shelly igen om {left} min ({self.handback_reason or 'fejl'})"
             return f"Slået fra til næste gem: {self.handback_reason or 'for mange fejl'}"
         if block is not None:
             return block
@@ -1914,7 +1998,7 @@ class ValveSupervisor:
 
     def retry_seconds(self, clock: float) -> int | None:
         """Seconds until the Shelly may take over again (cooldown or a frost hold), None when not waiting."""
-        until = [t for t in (self.retry_at if self.state == STATE_COOLDOWN else None,
+        until = [t for t in (self.retry_at if self.state in (STATE_COOLDOWN, STATE_LATCHED) else None,
                              self.frost_hold_until, self.cold_hold_until) if t is not None and t > clock]
         if not until:
             return None

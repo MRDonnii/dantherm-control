@@ -68,6 +68,27 @@ def status_frost(code: object) -> bool | None:
     return True if int(value) == STATUS_FROST else False if int(value) == STATUS_NORMAL else None
 
 
+def readback_frost(written: tuple[int, int] | None, actual: tuple[int, int] | None, state: dict[str, object]) -> bool:
+    """True when registers 66/67 (``actual``) show the unit's own reduction rather than a lost write to 67."""
+    if written is None or actual is None or actual[0] != written[0] or not 0 < actual[1] < written[1]:
+        return False
+    flag = status_frost(state.get("status_code"))
+    if flag is True:
+        return True
+    t4, t1 = _num(state.get("exhaust_temp")), _num(state.get("outdoor_temp"))
+    if flag is False:
+        # During the status 5 -> 2 transition, register 67 may still be catching up: keep treating it
+        # as frost only while unit_frost_protection was active and T4 is still cool or held is active.
+        was_frost = state.get("unit_frost_protection") is True or state.get("unit_frost_readback") is True
+        held = state.get("unit_frost_held") is True
+        return was_frost and ((t4 is not None and t4 <= WARM_T4_C) or held)
+    if t4 is not None:
+        return t4 <= WARM_T4_C
+    if t1 is not None:
+        return t1 <= COLD_T1_C
+    return state.get("unit_frost_held") is True or state.get("unit_frost_rpm") is True
+
+
 def reference_line(rpm_ref: dict[str, dict[str, float]] | None) -> dict[str, float]:
     """rpm = rpm_at_0 + rpm_per_percent x percent, from the extract fan's learned speeds.
 

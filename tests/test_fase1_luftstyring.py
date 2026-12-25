@@ -157,7 +157,11 @@ def test_restart_during_fireplace_is_cleared_or_adopted():
     g = gateway_with_unit(1, (0, 43))
     g.adopt_or_clear_saved_fireplace(None, keep=True)
     assert g.fireplace_gateway_active and g.fireplace_restore == (0, 0, 43, 43)
-    g = gateway_with_unit(1, (0, 0))  # standby pattern: left alone
+    g = gateway_with_unit(1, (0, 0))  # leftover standby pattern is cleared when gateway standby is off
+    g.adopt_or_clear_saved_fireplace(None, keep=False)
+    assert (76, 0) in g.writes
+    g = gateway_with_unit(1, (0, 0))  # active gateway standby is left alone
+    g.standby_gateway_active = True
     g.adopt_or_clear_saved_fireplace(None, keep=False)
     assert g.writes == []
 

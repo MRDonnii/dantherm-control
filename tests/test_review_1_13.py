@@ -222,7 +222,7 @@ class RetryCapTests(ReviewTestCase):
     def test_frost_caps_an_already_scheduled_retry(self):
         engine = self.engine()
         calls = []
-        now = time.time()
+        now = time.monotonic()
         engine._failure_values["afterheat_setpoint"] = 20
         engine._failure_counts["afterheat_setpoint"] = 6
         engine._retry_at["afterheat_setpoint"] = now + 290  # planned before the frost lock engaged
@@ -232,9 +232,9 @@ class RetryCapTests(ReviewTestCase):
 
     def test_a_retry_never_waits_beyond_the_maximum(self):
         engine = self.engine()
-        now = time.time()
+        now = time.monotonic()
         engine._failure_values["fan"] = 1
-        engine._retry_at["fan"] = now + 86400  # e.g. the clock was stepped back
+        engine._retry_at["fan"] = now + 86400  # e.g. a far-future retry timestamp
         engine._call("fan", 1, lambda *_: None, 1)
         self.assertEqual(engine.last_applied.get("fan"), None)
         self.assertLessEqual(engine._retry_at["fan"] - now, RETRY_MAX_SECONDS + 1)

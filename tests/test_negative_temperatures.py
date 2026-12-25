@@ -67,11 +67,16 @@ class _FakeGateway:
 def test_unit_frost_protection_is_reported_not_an_error():
     update = dantherm_gateway.Gateway.update_unit_frost_protection
     gw = _FakeGateway((70, 35))
+    gw.state["status_code"] = 5  # unit frost status
     assert update(gw, (70, 16)) is True
     assert gw.state["unit_frost_protection"] is True and gw.state["unit_frost_supply_percent"] == 16
     assert update(gw, (70, 35)) is False
     assert gw.state["unit_frost_protection"] is False and gw.state["unit_frost_supply_percent"] is None
+    # Warm normal running with lowered supply readback is a lost write to register 67, not frost.
+    gw.state["status_code"] = 2
+    assert update(gw, (70, 16)) is False
     # Anything else than a lowered supply fan is still a real mismatch.
+    gw.state["status_code"] = 5
     assert update(gw, (40, 35)) is False
     assert update(gw, (70, 50)) is False
     assert update(gw, None) is False

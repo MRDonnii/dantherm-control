@@ -18,6 +18,10 @@ from afterheat_control import LEVEL_MAX, SOFT_FLOOR_K, CoilModel, OutputSpec, nu
 
 SAMPLE_EVERY_S = 55.0
 KEEP_S = 24 * 3600
+SAMPLES_SAVE_MAX = 1440
+AIR_RANGE_C = (-40.0, 80.0)
+POWER_RANGE_W = (0.0, 50000.0)
+BACKWARD_MIDNIGHT_GRACE_S = 3600.0
 GAP_S = 180.0  # a longer hole in the samples or the heat is not bridged
 WINDOWS = {"1h": 3600.0, "24h": 86400.0}
 STATS_CACHE_S = 30.0
@@ -56,17 +60,22 @@ class Telemetry:
     # ------------------------------------------------------------ samples
     def sample(self, now: float, air: float | None, target: float | None, level: float | None,
                vent_step: float | None = None) -> None:
-        if num(air) is None or num(target) is None:
+        air_f, target_f = num(air), num(target)
+        if (air_f is None or target_f is None
+                or not (AIR_RANGE_C[0] <= air_f <= AIR_RANGE_C[1])
+                or not (AIR_RANGE_C[0] <= target_f <= AIR_RANGE_C[1])):
             return
         if self.samples and now < self.samples[-1][0]:
-            self.samples.clear()
+            while self.samples and self.samples[-1][0] > now:
+                self.samples.pop()
             self._step_anchor = None
             self._step_learned_at = None
+            self._stats = None
         if self.samples and now - self.samples[-1][0] < SAMPLE_EVERY_S:
             return
         if self.samples and now - self.samples[-1][0] > 2 * SAMPLE_EVERY_S:
             self._step_anchor = None
-        air_f, target_f, level_f = float(air), float(target), num(level)
+        level_f = num(level)
         self.samples.append((now, air_f, target_f, level_f))
         while self.samples and self.samples[0][0] < now - KEEP_S:
             self.samples.popleft()
@@ -173,7 +182,7 @@ class Telemetry:
             return self._stats[1]
         result: dict[str, dict[str, float | None]] = {}
         for name, span in WINDOWS.items():
-            rows = [s for s in self.samples if s[0] >= now - span]
+            rows = [s for s in self.samples if now - span <= s[0] <= now]
             item: dict[str, float | None] = {"mean_error_k": None, "air_min_c": None, "under_percent": None,
                                              "changes_per_hour": None, "minutes": len(rows)}
             if rows:
@@ -196,7 +205,8 @@ class Telemetry:
     def add_power(self, now: float, power_w: float | None) -> None:
         """The coil's heat now (W, None unknown): integrate the one before over the time since."""
         today = time.strftime("%Y-%m-%d", time.localtime(now))
-        if today != self.energy_date:
+        small_backward = self._power_at is not None and 0 < self._power_at - now <= BACKWARD_MIDNIGHT_GRACE_S
+        if today != self.energy_date and not (small_backward and today < (self.energy_date or "")):
             self.energy_date, self.energy_kwh = today, 0.0
             self._power_at = self._power_kw = None
         if self._power_at is not None and now < self._power_at:
@@ -207,7 +217,9 @@ class Telemetry:
             self.energy_kwh += self._power_kw * (now - self._power_at) / 3600.0
         self._power_at = now
         watts = num(power_w)
-        self._power_kw = None if watts is None else max(0.0, watts) / 1000.0
+        if watts is not None and not (POWER_RANGE_W[0] <= watts <= POWER_RANGE_W[1]):
+            watts = None
+        self._power_kw = None if watts is None else watts / 1000.0
 
     def energy_today(self, now: float) -> float | None:
         if self.energy_date != time.strftime("%Y-%m-%d", time.localtime(now)):
@@ -223,6 +235,63 @@ class Telemetry:
         kwh = num(data.get("kwh"))
         if isinstance(data.get("date"), str) and kwh is not None and 0 <= kwh < 1000:
             self.energy_date, self.energy_kwh = data["date"], kwh
+
+    def samples_list(self) -> list[list[float | None]]:
+        if not self.samples:
+            return []
+        cutoff = self.samples[-1][0] - KEEP_S
+        rows = [s for s in self.samples if s[0] >= cutoff][-SAMPLES_SAVE_MAX:]
+        return [[round(ts, 1), round(air, 2), round(target, 2),
+                 None if level is None else round(level, 2)] for ts, air, target, level in rows]
+
+    def load_samples(self, data: object) -> None:
+        if not isinstance(data, list):
+            return
+        parsed: list[tuple[float, float, float, float | None]] = []
+        for item in data[-SAMPLES_SAVE_MAX:]:
+            if not isinstance(item, (list, tuple)) or len(item) != 4:
+                continue
+            ts = num(item[0])
+            air = num(item[1])
+            target = num(item[2])
+            level = None if item[3] is None else num(item[3])
+            if (ts is None or air is None or target is None
+                    or not (AIR_RANGE_C[0] <= air <= AIR_RANGE_C[1])
+                    or not (AIR_RANGE_C[0] <= target <= AIR_RANGE_C[1])
+                    or (item[3] is not None and (level is None or not 0 <= level <= LEVEL_MAX))):
+                continue
+            parsed.append((ts, air, target, level))
+        if not parsed:
+            return
+        parsed.sort(key=lambda row: row[0])
+        cutoff = parsed[-1][0] - KEEP_S
+        deduped: deque[tuple[float, float, float, float | None]] = deque()
+        for row in parsed:
+            if row[0] < cutoff:
+                continue
+            if deduped and row[0] <= deduped[-1][0]:
+                continue
+            deduped.append(row)
+        while len(deduped) > SAMPLES_SAVE_MAX:
+            deduped.popleft()
+        self.samples = deduped
+        self._step_anchor = None
+        self._step_learned_at = None
+        self._stats = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "samples": self.samples_list(),
+            "energy": self.energy_dict(),
+            "step_errors": self.step_errors_dict(),
+        }
+
+    def restore(self, data: object) -> None:
+        if not isinstance(data, dict):
+            return
+        self.load_samples(data.get("samples"))
+        self.load_energy(data.get("energy"))
+        self.load_step_errors(data.get("step_errors"))
 
 
 class MpcWatch:
@@ -245,6 +314,8 @@ class MpcWatch:
         if num(air) is None or num(target) is None:
             return
         if self.samples and (now < self.samples[-1][0] or now - self.samples[-1][0] > GAP_S):
+            if now < self.samples[-1][0]:
+                self.checked_at = None
             self.samples.clear()  # a hole or clock step back: the 2 h must be the MPC's own, unbroken
         if not self.samples or now - self.samples[-1][0] >= SAMPLE_EVERY_S:
             self.samples.append((now, float(air), float(target)))
@@ -264,6 +335,8 @@ class MpcWatch:
                 "air_max_c": round(max(r[1] for r in rows), 1)}
 
     def check(self, now: float) -> None:
+        if self.checked_at is not None and now < self.checked_at:
+            self.checked_at = None
         if self.checked_at is not None and now - self.checked_at < WATCH_EVERY_S:
             return
         stats = self.stats()

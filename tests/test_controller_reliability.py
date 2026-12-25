@@ -58,7 +58,7 @@ class ReliabilityTests(unittest.TestCase):
         for attempt in range(8):
             engine._retry_at.clear()
             with self.assertRaises(OSError): engine._call('fan_pair',(30,30),broken,30,30)
-            self.assertLessEqual(engine._retry_at['fan_pair']-time.time(),300)
+            self.assertLessEqual(engine._retry_at['fan_pair']-time.monotonic(),300)
         recovered=[]
         # A different successful write cannot hide the still failing fan command.
         engine._call('bypass','auto',lambda *_:None,'auto')
