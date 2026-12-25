@@ -254,6 +254,7 @@ export function valveInfo(controller: Dict, settings?: Dict | null): ValveInfo {
   let duty = num(controller.afterheat_valve_pulse_duty);
   if (duty !== null) duty = Math.max(0, Math.min(100, duty));
   const periodS =
+    num(controller.afterheat_valve_pulse_period_now_s) ??
     num(controller.afterheat_valve_pulse_period_s) ?? num(settings?.afterheat_valve_pulse_period_s) ?? 120;
   const pulsing = ctl === "shelly" && controller.afterheat_valve_pulse_active === true && eq !== null;
   const pulse: ValvePulse | null =

@@ -334,6 +334,17 @@ function ShellyValveCard({ form, controller, csrf, onUpdated }: HardwareCardProp
           <input type="checkbox" checked={boolVal("afterheat_valve_pulse_enabled", false)} onChange={e => setField("afterheat_valve_pulse_enabled", e.target.checked)} />
         </label>
         {boolVal("afterheat_valve_pulse_enabled", false) && (
+          <label className="switch-row">
+            <div>
+              <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Vælg selv, hvor ofte varmestødene kommer</div>
+              <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                Ventilen hviler så længe som muligt (20 til 60 sekunder), uden at luften svinger mere end ca. 0,6 grader. Er luften langt fra målet, kommer stødene oftere.
+              </div>
+            </div>
+            <input type="checkbox" checked={boolVal("afterheat_valve_pulse_auto", false)} onChange={e => setField("afterheat_valve_pulse_auto", e.target.checked)} />
+          </label>
+        )}
+        {boolVal("afterheat_valve_pulse_enabled", false) && (
           <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
             <div className="field">
               <label htmlFor="tech-pulse-low">Lukket (%)</label>
@@ -345,11 +356,13 @@ function ShellyValveCard({ form, controller, csrf, onUpdated }: HardwareCardProp
               <input id="tech-pulse-high" type="number" min={2} max={40} step={1} value={numInputVal("afterheat_valve_pulse_high_percent", 16)} onChange={e => setNumberField("afterheat_valve_pulse_high_percent", e.target.value)} />
               <small>Sikkert over det sted, hvor ventilen åbner. Mindst 2 % over lukket.</small>
             </div>
-            <div className="field">
-              <label htmlFor="tech-pulse-period">Varmestød hvert (sek.)</label>
-              <input id="tech-pulse-period" type="number" min={20} max={300} step={1} value={numInputVal("afterheat_valve_pulse_period_s", 120)} onChange={e => setNumberField("afterheat_valve_pulse_period_s", e.target.value)} />
-              <small>20 til 300 sekunder. Kort tid giver mange små stød i stedet for få store.</small>
-            </div>
+            {!boolVal("afterheat_valve_pulse_auto", false) && (
+              <div className="field">
+                <label htmlFor="tech-pulse-period">Varmestød hvert (sek.)</label>
+                <input id="tech-pulse-period" type="number" min={20} max={300} step={1} value={numInputVal("afterheat_valve_pulse_period_s", 120)} onChange={e => setNumberField("afterheat_valve_pulse_period_s", e.target.value)} />
+                <small>20 til 300 sekunder. Kort tid giver mange små stød i stedet for få store.</small>
+              </div>
+            )}
             <div className="field">
               <label htmlFor="tech-motor-speed">Ventilens motor (sek. pr. %)</label>
               <input id="tech-motor-speed" type="number" min={0} max={10} step={0.1} value={numInputVal("afterheat_valve_motor_s_per_percent", 0.3)} onChange={e => setNumberField("afterheat_valve_motor_s_per_percent", e.target.value)} />

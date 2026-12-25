@@ -95,6 +95,29 @@ class Block(unittest.TestCase):
         self.assertAlmostEqual(perf["changes_per_hour"], 5.1, places=1)
         self.assertIsNone(mean_abs_error(AlgorithmControl(HAC1_SPEC).model))
 
+    def test_changes_count_the_shelly_valves_real_movements(self):
+        def drive(t, start, seconds):
+            for i in range(0, seconds, 2):  # a pulse of 4 s every 40 s: 90 pulses, 180 movements an hour
+                now = start + i
+                t.note_valve(now, 16.0 if i % 40 < 4 else 11.0)
+                t.sample(now, 22.5, 22.5, 1.17)  # the averaged opening: no changes there
+        t = Telemetry()
+        drive(t, NOON, 600)
+        self.assertIsNone(t.performance(NOON + 600)["1h"]["changes_per_hour"])  # too little seen, never a false 0
+        drive(t, NOON + 600, 3000)
+        self.assertAlmostEqual(t.performance(NOON + 3600)["1h"]["changes_per_hour"], 180, delta=3)
+        again = Telemetry()  # kept over a restart, the stop itself not counted
+        again.restore(json.loads(json.dumps(t.to_dict())))
+        self.assertAlmostEqual(again.performance(NOON + 3600)["24h"]["changes_per_hour"], 180, delta=3)
+        t.note_valve(NOON + 3600, None)  # HAC1 took over: the change of driver is no movement
+        before = sum(m[1] for m in t.moves)
+        t.note_valve(NOON + 3602, 30.0)
+        self.assertEqual(sum(m[1] for m in t.moves), before)
+        t.note_valve(NOON + 60, 11.0)  # the clock was set back
+        self.assertTrue(all(m[0] <= NOON + 60 for m in t.moves))
+        again.load_moves([[1, 2], "x", [NOON, -1, 10], [NOON, 1, 1e9], [NOON, 4, 200.0]])
+        self.assertEqual(list(again.moves), [[NOON, 4, 200.0]])
+
     def test_step_error_learning_gentle_and_stable_only(self):
         t = Telemetry()
         # Unstable output / step changes should not learn.

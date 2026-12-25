@@ -44,9 +44,18 @@ STEP_LEARN_MAX_STEP_K = 0.15
 STEP_LEARN_MIN_SAMPLES = 5
 
 
+# The Shelly valve's own movements (the openings sent), counted per five minutes: the samples above hold the
+# opening averaged over the pulses once a minute, so pulses at the seat never show as changes there.
+MOVES_BUCKET_S = 300.0
+MOVES_MIN_COVER_S = 900.0
+MOVES_SAVE_MAX = int(KEEP_S // MOVES_BUCKET_S) + 1
+
+
 class Telemetry:
     def __init__(self) -> None:
         self.samples: deque[tuple[float, float, float, float | None]] = deque()  # ts, air, target, level
+        self.moves: deque[list[float]] = deque()  # bucket start, movements, seconds the Shelly drove
+        self._valve_seen: tuple[float, float] | None = None  # last look: ts, opening sent (%)
         self.energy_date: str | None = None
         self.energy_kwh = 0.0
         self._power_at: float | None = None
@@ -80,6 +89,32 @@ class Telemetry:
         while self.samples and self.samples[0][0] < now - KEEP_S:
             self.samples.popleft()
         self._learn_step_error(now, air_f, target_f, level_f, num(vent_step))
+
+    def note_valve(self, now: float, percent: float | None) -> None:
+        """One look at the opening the Pi sends the Shelly (%, None: the Shelly does not drive the valve)."""
+        opening, seen = num(percent), self._valve_seen
+        if opening is None:
+            self._valve_seen = None
+            return
+        self._valve_seen = (now, opening)
+        if self.moves and now < self.moves[-1][0]:  # the clock was set back
+            while self.moves and self.moves[-1][0] > now:
+                self.moves.pop()
+            return
+        if seen is None or not 0 < now - seen[0] <= GAP_S:
+            return
+        start = now - now % MOVES_BUCKET_S
+        if not self.moves or self.moves[-1][0] != start:
+            self.moves.append([start, 0, 0.0])
+            while self.moves[0][0] < now - KEEP_S:
+                self.moves.popleft()
+        self.moves[-1][1] += opening != seen[1]
+        self.moves[-1][2] += now - seen[0]
+
+    def moves_per_hour(self, now: float, span: float) -> float | None:
+        rows = [m for m in self.moves if now - span <= m[0] <= now]
+        covered = sum(m[2] for m in rows)
+        return round(sum(m[1] for m in rows) / (covered / 3600.0), 1) if covered >= MOVES_MIN_COVER_S else None
 
     def _learn_step_error(self, now: float, air: float, target: float, level: float | None,
                           vent_step: float | None) -> None:
@@ -195,7 +230,9 @@ class Telemetry:
                         covered += b[0] - a[0]
                         if a[3] is not None and b[3] is not None and round(a[3]) != round(b[3]):
                             changes += 1
-                if covered >= 900:
+                if self.moves and self.moves[-1][0] >= now - span:
+                    item["changes_per_hour"] = self.moves_per_hour(now, span)  # the valve really moved this often
+                elif covered >= 900:
                     item["changes_per_hour"] = round(changes / (covered / 3600.0), 1)
             result[name] = item
         self._stats = (now, result)
@@ -279,9 +316,24 @@ class Telemetry:
         self._step_learned_at = None
         self._stats = None
 
+    def load_moves(self, data: object) -> None:
+        if not isinstance(data, list):
+            return
+        rows: list[list[float]] = []
+        for item in data[-MOVES_SAVE_MAX:]:
+            if not isinstance(item, (list, tuple)) or len(item) != 3:
+                continue
+            start, count, covered = map(num, item)
+            if (start is None or count is None or covered is None or count < 0
+                    or not 0 < covered <= MOVES_BUCKET_S + GAP_S or (rows and start <= rows[-1][0])):
+                continue
+            rows.append([start, int(count), covered])
+        self.moves, self._valve_seen, self._stats = deque(rows), None, None
+
     def to_dict(self) -> dict[str, object]:
         return {
             "samples": self.samples_list(),
+            "moves": [[round(m[0]), int(m[1]), round(m[2], 1)] for m in list(self.moves)[-MOVES_SAVE_MAX:]],
             "energy": self.energy_dict(),
             "step_errors": self.step_errors_dict(),
         }
@@ -290,6 +342,7 @@ class Telemetry:
         if not isinstance(data, dict):
             return
         self.load_samples(data.get("samples"))
+        self.load_moves(data.get("moves"))
         self.load_energy(data.get("energy"))
         self.load_step_errors(data.get("step_errors"))
 

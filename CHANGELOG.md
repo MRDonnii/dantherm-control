@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.14.0-beta.53 — 2026-12-25
+- Ventilens skift tælles rigtigt: "Eftervarme skift pr. time" viste 0, når Shelly-ventilen kørte med korte varmestød, fordi tallet kom fra den gennemsnitlige åbning én gang i minuttet. Nu tælles hver gang, ventilen får besked på en ny åbning, så et varmestød giver to skift (op og ned). Tallet huskes over en genstart og er tomt, indtil der er målt i et kvarter.
+- Roligere ventil: Styringen kan nu selv vælge, hvor ofte varmestødene kommer (*Opsætning → Eftervarme & ventil → Vælg selv, hvor ofte varmestødene kommer*). Den bruger den samme lærte model af varmefladen som MPC'en og måler det rigtige udsving undervejs. Ventilen hviler så længe som muligt (20-60 sekunder), uden at luften efter fladen svinger mere end ca. 0,6 grader. Kommer luften langt fra målet, eller er der fare for frost, går den straks tilbage til 20 sekunder. Slået fra som standard, og så virker alt som før.
+- Nyt felt i `/api/controller/state`: `afterheat_valve_pulse_period_now_s` (den periode, der bruges lige nu). Ny indstilling: `afterheat_valve_pulse_auto`, kun for administratorer.
+
 ## 1.14.0-beta.52 — 2026-12-25
 - Frostsikring og eftervarme: direkte Shelly-styring holder nu frostbeskyttelsen aktiv, hvis HAC 1 er fraværende eller offline, forsøger igen ved tidligere Shelly-fejl-latch under frostlås, undgår 30 minutters spærre på et enkelt koldt måledyk (60 s debounce) og overgiver ikke ventilen til HAC 1, mens Shelly allerede står fuldt åben og dokumenteret varmer luften.
 - Monoton tid overalt i styringen: `ValveLaw`, `ControllerEngine._call()`, `AfterheatPilot`, `WaterSide`, `CoilModel` og `MpcWatch` er beskyttet mod baglæns NTP-urspring.

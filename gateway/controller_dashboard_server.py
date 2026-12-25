@@ -53,7 +53,7 @@ API_ADMIN_ONLY_KEYS = frozenset({
     "afterheat_shelly_watchdog_s", "afterheat_shelly_renew_s", "afterheat_shelly_relay_min_w",
     "afterheat_valve_min_percent", "afterheat_valve_max_percent",
     "afterheat_valve_pulse_enabled", "afterheat_valve_pulse_low_percent", "afterheat_valve_pulse_high_percent",
-    "afterheat_valve_pulse_period_s", "afterheat_air_source",
+    "afterheat_valve_pulse_period_s", "afterheat_valve_pulse_auto", "afterheat_air_source",
     "afterheat_valve_motor_s_per_percent", "afterheat_valve_crack_percent", "afterheat_valve_crack_test",
     "afterheat_model_relearn", "afterheat_control_mode", "afterheat_algorithm",
     "fan_commissioning_capture", "fan_commissioning_save", "fan_settings", "profiles",

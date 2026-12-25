@@ -106,7 +106,8 @@ class SettingsTests(unittest.TestCase):
 
 
 PULSE_KEYS = ("afterheat_valve_pulse_enabled", "afterheat_valve_pulse_low_percent",
-              "afterheat_valve_pulse_high_percent", "afterheat_valve_pulse_period_s")
+              "afterheat_valve_pulse_high_percent", "afterheat_valve_pulse_period_s",
+              "afterheat_valve_pulse_auto")
 PULSE_GAP_ERROR = "Shelly: varmestødets åbning skal være mindst 2 % over den lukkede"
 
 
@@ -121,7 +122,7 @@ class PulseSettingsTests(unittest.TestCase):
 
     def test_defaults_ship_off_and_are_admin_only(self):
         from controller_dashboard_server import API_ADMIN_ONLY_KEYS
-        self.assertEqual([self.state.data[key] for key in PULSE_KEYS], [False, 11, 16, 120])
+        self.assertEqual([self.state.data[key] for key in PULSE_KEYS], [False, 11, 16, 120, False])
         self.assertTrue(set(PULSE_KEYS) <= set(ControllerState.ADVANCED_KEYS))
         self.assertTrue(set(PULSE_KEYS) <= ControllerState.VALVE_KEYS)
         self.assertTrue(set(PULSE_KEYS) <= API_ADMIN_ONLY_KEYS)
@@ -144,21 +145,21 @@ class PulseSettingsTests(unittest.TestCase):
             with self.subTest(patch=patch), self.assertRaises(ControllerError) as caught:
                 self.state.configure(patch)
             self.assertEqual(str(caught.exception), text)
-        self.assertEqual([self.state.data[key] for key in PULSE_KEYS], [False, 11, 16, 120])
+        self.assertEqual([self.state.data[key] for key in PULSE_KEYS], [False, 11, 16, 120, False])
 
     def test_save_load_and_count_as_a_valve_save(self):
         self.state.configure({"afterheat_valve_pulse_enabled": True, "afterheat_valve_pulse_low_percent": 12,
                               "afterheat_valve_pulse_high_percent": 17, "afterheat_valve_pulse_period_s": 90})
         self.assertEqual(self.state.valve_saves, 1)
         loaded = ControllerState(self.dir / "controller.json").data
-        self.assertEqual([loaded[key] for key in PULSE_KEYS], [True, 12, 17, 90])
+        self.assertEqual([loaded[key] for key in PULSE_KEYS], [True, 12, 17, 90, False])
 
     def test_odd_saved_values_fall_back(self):
         path = self.dir / "edited.json"
         path.write_text(json.dumps({"afterheat_valve_pulse_enabled": True, "afterheat_valve_pulse_low_percent": 20,
                                     "afterheat_valve_pulse_high_percent": 21, "afterheat_valve_pulse_period_s": 9}))
         data = ControllerState(path).data
-        self.assertEqual([data[key] for key in PULSE_KEYS], [False, 11, 16, 20])
+        self.assertEqual([data[key] for key in PULSE_KEYS], [False, 11, 16, 20, False])
 
 
 class EngineTests(unittest.TestCase):

@@ -46,6 +46,7 @@ from afterheat_control import (HARD_FLOOR_DEFAULT_K, SOFT_FLOOR_DEFAULT_K, WARM_
 from afterheat_pilot import (FROST_TARGET_MARGIN_K, LEVEL_MAX, PI_GAIN_DEFAULT, PI_INTEGRAL_MINUTES_DEFAULT,
                              SETPOINT_MAX, SETPOINT_MIN, STALE_S, SUMMER_EXTRACT_C, SUMMER_OUTDOOR_C, AfterheatPilot,
                              PilotInputs, hac1_action, hac1_setpoint)
+from afterheat_pulse_auto import PERIOD_START_S as PULSE_AUTO_START_S, PulseTuner
 from shelly_valve import WHOLE_HYSTERESIS, round_whole
 from valve_crack_test import ABORT_OVER_TARGET_K, FAN_CHANGE_PERCENT, START_OVER_TARGET_K, CrackTest
 
@@ -223,11 +224,13 @@ SETTING_DEFAULTS = {
     "afterheat_valve_pulse_low_percent": PULSE_DEFAULTS["low"],
     "afterheat_valve_pulse_high_percent": PULSE_DEFAULTS["high"],
     "afterheat_valve_pulse_period_s": PULSE_DEFAULTS["period_s"],
+    "afterheat_valve_pulse_auto": False,
     "afterheat_valve_motor_s_per_percent": MOTOR_DEFAULT_S_PER_PERCENT,
     "afterheat_valve_crack_percent": CRACK_AUTO,
 }
 PULSE_KEYS = ("afterheat_valve_pulse_enabled", "afterheat_valve_pulse_low_percent",
-              "afterheat_valve_pulse_high_percent", "afterheat_valve_pulse_period_s")
+              "afterheat_valve_pulse_high_percent", "afterheat_valve_pulse_period_s",
+              "afterheat_valve_pulse_auto")
 MOTOR_KEYS = ("afterheat_valve_motor_s_per_percent", "afterheat_valve_crack_percent")
 CRACK_TEST_KEY = "afterheat_valve_crack_test"  # an action, never saved: "start" / "stop"
 CRACK_TEST_ACTIONS = ("start", "stop")
@@ -269,12 +272,13 @@ class ValveSettings:
     pulse_low: int = PULSE_DEFAULTS["low"]
     pulse_high: int = PULSE_DEFAULTS["high"]
     pulse_period_s: int = PULSE_DEFAULTS["period_s"]
+    pulse_auto: bool = False  # the Pi chooses the period itself (afterheat_pulse_auto)
     motor_s_per_percent: float = MOTOR_DEFAULT_S_PER_PERCENT
     crack_percent: float = CRACK_AUTO
 
     @property
     def pulse_key(self) -> tuple[bool, int, int, int]:
-        return self.pulse, self.pulse_low, self.pulse_high, self.pulse_period_s
+        return self.pulse, self.pulse_low, self.pulse_high, 0 if self.pulse_auto else self.pulse_period_s
 
     @classmethod
     def from_config(cls, data: dict) -> "ValveSettings":
@@ -307,6 +311,7 @@ class ValveSettings:
             ble_mac=mac if isinstance(mac, str) else "",
             coil_c=number("frost_lock_coil_c", 8.0),
             pulse=pulse, pulse_low=pulse_low, pulse_high=pulse_high, pulse_period_s=period,
+            pulse_auto=data.get("afterheat_valve_pulse_auto") is True,
             motor_s_per_percent=clamp(number("afterheat_valve_motor_s_per_percent", MOTOR_DEFAULT_S_PER_PERCENT),
                                       *MOTOR_S_PER_PERCENT_RANGE),
             crack_percent=clamp(number("afterheat_valve_crack_percent", CRACK_AUTO), *CRACK_RANGE))
@@ -512,6 +517,9 @@ class ValveLaw:
         # ``output`` at the first update is the opening really in force (the simulator, a direct law) and
         # may start a takeover; the supervisor clears it: there it is HAC1's level (see _start_opening).
         self.start_from_output = True
+        self.tuner = PulseTuner()
+        self.pulse_auto = False
+        self.p_period: float | None = None  # the period now running (s)
         # How far the pulse's `low` was lowered because the valve did not close there (kept over a
         # reset; cleared by forget_pulse_low when the pulse settings change).
         self.pulse_low_drop = 0
@@ -721,7 +729,8 @@ class ValveLaw:
                pulse_period_s: float = PULSE_DEFAULTS["period_s"], air_high: float | None = None,
                air_low: float | None = None, motor_s_per_percent: float = 0.0,
                crack_percent: float = CRACK_AUTO, resume: float | None = None,
-               air_source: str | None = None, water_source: str | None = None) -> dict[str, object]:
+               air_source: str | None = None, water_source: str | None = None,
+               pulse_auto: bool = False) -> dict[str, object]:
         """One look at the coil; ``output`` is the opening in force (%). The result holds the one to send.
 
         ``hac1_mean`` (the first update only): HAC1's mean opening while it drove the valve lately, a
@@ -729,6 +738,7 @@ class ValveLaw:
         ``step``: the Shelly's resolution, OUTPUT_STEP (0.1 %) or WHOLE_STEP (whole percent only).
         ``pulse``: pulses at the seat between ``pulse_low`` and ``pulse_high`` (whole %) every
         ``pulse_period_s`` (``_pulsed``); False is the law exactly as before.
+        ``pulse_auto`` (1.14.0-beta.53): the Pi chooses the period itself (afterheat_pulse_auto).
         ``air_high`` / ``air_low`` (1.14.0-beta.13): the warmer / colder of the fresh after-coil readings
         (HAC1's T2AH and the own 1-Wire sensor). The air ceiling looks at the warmer, the frost raise at
         the colder, whichever reading ``air`` is; None: ``air`` alone.
@@ -744,6 +754,7 @@ class ValveLaw:
         A coil reading is taken only while water flows (see WATER_FF_TAU_S).
         """
         spp = clamp(float(motor_s_per_percent), *MOTOR_S_PER_PERCENT_RANGE)
+        self.pulse_auto = bool(pulse_auto)
         self._track_opening(float(now), spp)
         self._motor_now(float(now), spp, num(output))
         result = self._update(now=now, air=air, output=output, target=target, fan=fan, water=water, air_in=air_in,
@@ -827,6 +838,8 @@ class ValveLaw:
     def _pulse_stop(self) -> None:
         self.pulsing = False
         self.p_start = None
+        self.p_period = None
+        self.tuner.reset()
         self.p_acc = 0.0
         self.p_on = 0.0
         self.p_plan = None
@@ -909,6 +922,9 @@ class ValveLaw:
             if self.pulsing and self.p_start is not None and now < self.p_start:
                 self.p_start = now
                 self.p_off_at = None
+            if self.pulse_auto:
+                self.tuner.note(now, y)
+                period = self.p_period if self.pulsing and self.p_period is not None else PULSE_AUTO_START_S
             if not self.pulsing or self.p_start is None or now - self.p_start >= period - 1e-9:
                 old_start = self.p_start if self.pulsing else None
                 self._carry_real_on(now, old_start)
@@ -917,6 +933,9 @@ class ValveLaw:
                 if now - self.p_start >= period:  # a gap: start the clock afresh
                     self.p_start = now
                 self.p_duty = clamp((self.u - low_eff) / (high - low_eff), 0.0, 1.0)
+                if self.pulse_auto:
+                    period = self._next_period(now, y, low_eff, high, args)
+                self.p_period = period
                 wanted = min(self.p_acc + self.p_duty * period, period)  # seconds of an instant valve at `high`
                 c = crack if crack > CRACK_AUTO else low_eff + CRACK_ABOVE_LOW
                 c = clamp(c, low_eff, high - 0.5)
@@ -949,6 +968,7 @@ class ValveLaw:
                    else f"Holder ventilen lukket ({low_eff:g} %) · {where}")
             result.update(output_percent=out, override="pulse", why=why, pulse_active=True,
                           pulse_duty=round(100.0 * self.p_duty, 1), pulse_on_s=round(self.p_on, 1),
+                          pulse_period_s=round(period),
                           pulse_crack_percent=round(self.p_crack, 1) if self.p_crack is not None else None)
         if self.pulsing:
             self.eq_map = (low_eff, high, self.p_crack if self.p_crack is not None else low_eff + CRACK_ABOVE_LOW)
@@ -961,6 +981,15 @@ class ValveLaw:
                       pulse_low_lowered=self.pulse_low_drop, continuous_percent=(
                           round(self.u, 2) if self.u is not None else result.get("continuous_percent")))
         return result
+
+    def _next_period(self, now: float, y: float, low: float, high: float, args: dict) -> float:
+        """The period the coil model and the measured swing allow (afterheat_pulse_auto)."""
+        model = args["model"] if args["model"] is not None else self.model
+        lift = model.scale(num(args["fan"]), num(args["water"]), num(args["air_in"])) * max(
+            0.0, self._lift(model, high) - self._lift(model, low))
+        return self.tuner.next_period(now, lift=lift, tau=min(model.tau_up, model.tau_down), duty=self.p_duty,
+                                      error=y - float(self.r if self.r is not None else args["target"]),
+                                      hold_short=bool(args["frost_lock"] or args["frost_guard"]))
 
     def _check_low(self, now: float, sent: float, low: float, low_eff: float, air_in: object, override: str,
                    result: dict) -> None:
@@ -1488,7 +1517,8 @@ class ValveSupervisor:
     @staticmethod
     def _saved_key(s: ValveSettings) -> list:
         """The settings a saved opening belongs to: another actuator or other limits/pulses start afresh."""
-        return [s.actuator, bool(s.pulse), int(s.pulse_low), int(s.pulse_high), int(s.pulse_period_s),
+        return [s.actuator, bool(s.pulse), int(s.pulse_low), int(s.pulse_high),
+                "auto" if s.pulse_auto else int(s.pulse_period_s),
                 round(float(s.min_percent), 1), round(float(s.max_percent), 1),
                 round(float(s.motor_s_per_percent), 2), round(float(s.crack_percent), 1)]
 
@@ -1823,7 +1853,7 @@ class ValveSupervisor:
             pulse_high=s.pulse_high, pulse_period_s=s.pulse_period_s,
             air_high=num(inp.air_high), air_low=num(inp.air_low),
             motor_s_per_percent=s.motor_s_per_percent, crack_percent=s.crack_percent, resume=resume,
-            air_source=inp.air_source, water_source=inp.water_source)
+            air_source=inp.air_source, water_source=inp.water_source, pulse_auto=s.pulse_auto)
         output = num(result.get("output_percent"))
         if output is None or not OUTPUT_MIN_PERCENT <= output <= 100.0:
             raise ValueError(f"ugyldig åbning {result.get('output_percent')!r}")
@@ -2074,6 +2104,9 @@ class ValveSupervisor:
                                                        if self.driving else None),
             "afterheat_valve_pulse_on_s": (num(result.get("pulse_on_s"))
                                            if pulse and result.get("pulse_active") is True else None),
+            # The period in force (s): the owner's, or the one the Pi chose itself (1.14.0-beta.53).
+            "afterheat_valve_pulse_period_now_s": (num(result.get("pulse_period_s"))
+                                                   if pulse and result.get("pulse_active") is True else None),
             "afterheat_valve_pulse_crack_percent": (num(result.get("pulse_crack_percent"))
                                                     if pulse and result.get("pulse_active") is True else None),
             "afterheat_valve_crack_test": {**self.crack_test.view(), "blocked_reason": self.crack_blocked},

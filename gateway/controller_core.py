@@ -991,7 +991,7 @@ class ControllerState:
                  "top_level_limit_enabled", "dry_release_steps_enabled", "vacation_afterheat_enabled",
                  "cooling_afterheat_hold_enabled", "dry_dynamic_enabled",
                  "dry_co2_soft_enabled", "afterheat_shelly_ble", "afterheat_valve_pulse_enabled",
-                 "balance_calibration_monthly", "balance_calibration_auto_apply",
+                 "afterheat_valve_pulse_auto", "balance_calibration_monthly", "balance_calibration_auto_apply",
                  "overpressure_enabled", "house_pressure_invert",
                  "peak_price_limit_enabled", "peak_price_window_enabled")
     TIME_KEYS = (
@@ -1949,7 +1949,7 @@ class ControllerState:
         "afterheat_valve_min_percent", "afterheat_valve_max_percent", "afterheat_shelly_relay_min_w",
         "afterheat_shelly_ble", "afterheat_shelly_ble_mac",
         "afterheat_valve_pulse_enabled", "afterheat_valve_pulse_low_percent", "afterheat_valve_pulse_high_percent",
-        "afterheat_valve_pulse_period_s", "afterheat_air_source", "afterheat_installed",
+        "afterheat_valve_pulse_period_s", "afterheat_valve_pulse_auto", "afterheat_air_source", "afterheat_installed",
         "afterheat_valve_motor_s_per_percent", "afterheat_valve_crack_percent", "afterheat_valve_crack_test",
         "afterheat_model_relearn",
         "afterheat_room_integral_minutes", "afterheat_room_max_step", "afterheat_room_weighted",
@@ -2022,6 +2022,7 @@ class ControllerState:
         "afterheat_valve_pulse_low_percent": "Shelly: lukket under varmestød (%)",
         "afterheat_valve_pulse_high_percent": "Shelly: åben under varmestød (%)",
         "afterheat_valve_pulse_period_s": "Shelly: varmestød hvert (sekunder)",
+        "afterheat_valve_pulse_auto": "Shelly: styringen vælger selv, hvor ofte varmestødene kommer",
         "afterheat_valve_motor_s_per_percent": "Shelly: ventilens motor (sekunder pr. %)",
         "afterheat_valve_crack_percent": "Shelly: vandet begynder at løbe ved (%)",
         "afterheat_valve_crack_test": "Shelly: find ventilens åbningspunkt",
@@ -4176,6 +4177,7 @@ class ControllerEngine:
             self.last_pilot = dict(pilot)
             valve["afterheat_step_trim_k"] = trim if valve_driving else 0.0
             self.last_valve = dict(valve)
+            control.telemetry.note_valve(now, valve.get("afterheat_valve_command"))
             afterheat_command = afterheat_setpoint if afterheat_on else None
             if valve_driving and self.afterheat_valve.shadow is not None:
                 # HAC1 is cut off from the valve: its setpoint only keeps its own level near the opening.
