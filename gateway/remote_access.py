@@ -511,15 +511,22 @@ class RemoteAccessService:
 
     def _read_up(self, proc: Any) -> None:
         stream = getattr(proc, "stdout", None)
-        if stream is None:
-            return
-        with contextlib.suppress(Exception):
-            for raw in stream:
-                m = URL_RE.search(raw.decode("utf-8", "replace"))
-                if m:
-                    self.auth_url = m.group(0)
-                    if self.state in ("starting", "needs_login", "error"):
-                        self.state = "needs_login"
+        try:
+            if stream is None:
+                return
+            with contextlib.suppress(Exception):
+                for raw in stream:
+                    m = URL_RE.search(raw.decode("utf-8", "replace"))
+                    if m:
+                        self.auth_url = m.group(0)
+                        if self.state in ("starting", "needs_login", "error"):
+                            self.state = "needs_login"
+        finally:
+            if stream is not None:
+                with contextlib.suppress(Exception):
+                    stream.close()
+            with contextlib.suppress(Exception):
+                proc.wait(timeout=2)
 
     def _stop_up(self) -> None:
         p, self._up = self._up, None
@@ -548,13 +555,20 @@ class RemoteAccessService:
 
     def _read_consent(self, proc: Any) -> None:
         stream = getattr(proc, "stdout", None)
-        if stream is None:
-            return
-        with contextlib.suppress(Exception):
-            for raw in stream:
-                m = URL_RE.search(raw.decode("utf-8", "replace"))
-                if m and m.group(0).startswith("https://login.tailscale.com/"):
-                    self.https_url = m.group(0)
+        try:
+            if stream is None:
+                return
+            with contextlib.suppress(Exception):
+                for raw in stream:
+                    m = URL_RE.search(raw.decode("utf-8", "replace"))
+                    if m and m.group(0).startswith("https://login.tailscale.com/"):
+                        self.https_url = m.group(0)
+        finally:
+            if stream is not None:
+                with contextlib.suppress(Exception):
+                    stream.close()
+            with contextlib.suppress(Exception):
+                proc.wait(timeout=2)
 
     def _stop_consent(self) -> None:
         p, self._consent = self._consent, None

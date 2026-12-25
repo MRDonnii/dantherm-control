@@ -38,9 +38,16 @@ class ControlHistory:
         except (OSError, sqlite3.Error) as error:
             self._fail(error, time.time())
 
+    def _connect(self, timeout: float = 2.0):
+        db = sqlite3.connect(self.path, timeout=timeout)
+        if str(self.path) != ":memory:":
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
+        return db
+
     def _prepare(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.path, timeout=1)) as db, db:
+        with closing(self._connect()) as db, db:
             db.execute('CREATE TABLE IF NOT EXISTS observations (ts INTEGER PRIMARY KEY, payload TEXT NOT NULL)')
         self.ready = True
 
@@ -78,7 +85,7 @@ class ControlHistory:
                 # A retry recreates the table too: a deleted file comes back empty from SQLite.
                 if not self.ready or not self.available:
                     self._prepare()
-                with closing(sqlite3.connect(self.path, timeout=1)) as db, db:
+                with closing(self._connect()) as db, db:
                     db.execute('INSERT OR REPLACE INTO observations VALUES (?, ?)', (int(now), payload))
                     db.execute('DELETE FROM observations WHERE ts < ?', (int(now) - 3*86400,))
                     db.execute('DELETE FROM observations WHERE ts NOT IN (SELECT ts FROM observations ORDER BY ts DESC LIMIT ?)', (MAX_RECORDS,))

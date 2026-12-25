@@ -89,6 +89,8 @@ export const CONTROLLER_NUMERIC_KEYS: ReadonlySet<string> = new Set<string>([
   "t2_offset_k",
   "overpressure_target_pa",
   "overpressure_max_minutes",
+  "house_pressure_stack_height_m",
+  "house_pressure_zero_offset_pa",
   "night_cool_forecast_c",
   "night_cool_today_c",
   "night_cool_season_c",

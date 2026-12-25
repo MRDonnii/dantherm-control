@@ -3119,6 +3119,11 @@ class ControllerEngine:
         if (d["mode"] != "manual" or source != "manual") and source != "cool_boost":
             auto_floor = 1 if flags["vacation_active"] else int(d["local_min_level"])
             level = min(int(d["local_max_level"]), max(auto_floor, int(level)))
+            if d.get("sizing_enabled") and not flags["vacation_active"]:
+                br18_floor = int(self.config.airflow_plan()["min_level"])
+                if level < br18_floor:
+                    level = br18_floor
+                    flags["sizing_floor_active"] = True
         standby_until = d.get("standby_until")
         flags["standby_active"] = d.get("standby") is True and (standby_until is None or float(standby_until) > now_ts)
         if flags["standby_active"]:
@@ -4311,60 +4316,63 @@ class ControllerEngine:
         keep_retrying: bool = False,
     ) -> None:
         now = time.monotonic()
-        unchanged = self.last_applied.get(key) == value
-        refreshed_recently = (
-            key in self.last_applied_at
-            and 0.0 <= now - self.last_applied_at[key] < (refresh_seconds or 0.0)
-        )
-        if unchanged and (refresh_seconds is None or refreshed_recently):
-            # A failed newer request may have been cancelled back to the
-            # already acknowledged value. It is no longer a pending fault.
+        with self.lock:
+            unchanged = self.last_applied.get(key) == value
+            refreshed_recently = (
+                key in self.last_applied_at
+                and 0.0 <= now - self.last_applied_at[key] < (refresh_seconds or 0.0)
+            )
+            if unchanged and (refresh_seconds is None or refreshed_recently):
+                # A failed newer request may have been cancelled back to the
+                # already acknowledged value. It is no longer a pending fault.
+                if self._failure_values.get(key) != value:
+                    self.command_errors.pop(key, None)
+                    self._retry_at.pop(key, None)
+                    self._failure_counts.pop(key, None)
+                    self.last_error = next(iter(self.command_errors.values()), None)
+                return
             if self._failure_values.get(key) != value:
-                self.command_errors.pop(key, None)
-                self._retry_at.pop(key, None)
-                self._failure_counts.pop(key, None)
-                self.last_error = next(iter(self.command_errors.values()), None)
-            return
-        if self._failure_values.get(key) != value:
-            self._failure_values[key] = value
-            self._failure_counts[key] = 0
-            self._retry_at[key] = 0.0
-        # A retry planned earlier never waits longer than the current cap: the
-        # frost lock's 60 s also applies to a retry scheduled before it engaged,
-        # and a wall clock stepped back cannot push a retry far out.
-        cap = FROST_LOCK_RETRY_MAX_SECONDS if keep_retrying else RETRY_MAX_SECONDS
-        if self._retry_at.get(key, 0.0) > now + cap:
-            self._retry_at[key] = now + cap
-        if now < self._retry_at.get(key, 0.0):
-            return
-        if fn is None:
-            error = RuntimeError(f"Hardware binding mangler: {key}")
-            self.last_error = str(error)
-            self.command_errors[key] = self.last_error
-            self.write_failures += 1
-            self._failure_counts[key] = self._failure_counts.get(key, 0) + 1
-            self._retry_at[key] = now + min(RETRY_MAX_SECONDS, self.retry_base_seconds * 2 ** min(6, self._failure_counts[key] - 1))
-            raise error
+                self._failure_values[key] = value
+                self._failure_counts[key] = 0
+                self._retry_at[key] = 0.0
+            # A retry planned earlier never waits longer than the current cap: the
+            # frost lock's 60 s also applies to a retry scheduled before it engaged,
+            # and a wall clock stepped back cannot push a retry far out.
+            cap = FROST_LOCK_RETRY_MAX_SECONDS if keep_retrying else RETRY_MAX_SECONDS
+            if self._retry_at.get(key, 0.0) > now + cap:
+                self._retry_at[key] = now + cap
+            if now < self._retry_at.get(key, 0.0):
+                return
+            if fn is None:
+                error = RuntimeError(f"Hardware binding mangler: {key}")
+                self.last_error = str(error)
+                self.command_errors[key] = self.last_error
+                self.write_failures += 1
+                self._failure_counts[key] = self._failure_counts.get(key, 0) + 1
+                self._retry_at[key] = now + min(RETRY_MAX_SECONDS, self.retry_base_seconds * 2 ** min(6, self._failure_counts[key] - 1))
+                raise error
         try:
             fn(*args)
         except Exception as error:
-            self.last_error = f"{key}: {error}"
-            self.command_errors[key] = self.last_error
-            self.write_failures += 1
-            self._failure_counts[key] = self._failure_counts.get(key, 0) + 1
-            delay = min(RETRY_MAX_SECONDS, self.retry_base_seconds * 2 ** min(6, self._failure_counts[key] - 1))
-            if keep_retrying:
-                delay = min(delay, FROST_LOCK_RETRY_MAX_SECONDS)
-            self._retry_at[key] = now + delay
+            with self.lock:
+                self.last_error = f"{key}: {error}"
+                self.command_errors[key] = self.last_error
+                self.write_failures += 1
+                self._failure_counts[key] = self._failure_counts.get(key, 0) + 1
+                delay = min(RETRY_MAX_SECONDS, self.retry_base_seconds * 2 ** min(6, self._failure_counts[key] - 1))
+                if keep_retrying:
+                    delay = min(delay, FROST_LOCK_RETRY_MAX_SECONDS)
+                self._retry_at[key] = now + delay
             raise
         else:
-            self.last_applied[key] = value
-            self.last_applied_at[key] = time.monotonic()
-            self.last_write_at = time.time()
-            self.command_errors.pop(key, None)
-            self.last_error = next(iter(self.command_errors.values()), None)
-            self._failure_counts[key] = 0
-            self._retry_at.pop(key, None)
+            with self.lock:
+                self.last_applied[key] = value
+                self.last_applied_at[key] = time.monotonic()
+                self.last_write_at = time.time()
+                self.command_errors.pop(key, None)
+                self.last_error = next(iter(self.command_errors.values()), None)
+                self._failure_counts[key] = 0
+                self._retry_at.pop(key, None)
 
     def want_valve(self, off_reason: str | None = None, keep_hold: bool = False) -> None:
         """Hand the Shelly valve's wish to the driver thread (memory only, never blocks on the network).
@@ -4451,7 +4459,8 @@ class ControllerEngine:
                 frost_error = error
         # Standby and bonfire both switch the unit off with the standby pattern.
         standby = snapshot.get("standby_active") is True or snapshot.get("bonfire_active") is True
-        previous_standby = self.last_applied.get("standby")
+        with self.lock:
+            previous_standby = self.last_applied.get("standby")
         gw_standby_fn = getattr(self.hardware, "standby_active", None)
         gw_standby = bool(gw_standby_fn()) if callable(gw_standby_fn) else bool(gw_standby_fn)
         if standby or previous_standby is True or gw_standby:
@@ -4459,9 +4468,11 @@ class ControllerEngine:
             # previous pair in the gateway, then the wanted pair is written again.
             self._call("standby", standby, self.hardware.set_standby, standby)
             if (previous_standby is True or gw_standby) and not standby:
-                self.last_applied.pop("fan_pair", None)
+                with self.lock:
+                    self.last_applied.pop("fan_pair", None)
         fireplace = bool(snapshot["fireplace"]) and not standby
-        previous_fireplace = self.last_applied.get("fireplace")
+        with self.lock:
+            previous_fireplace = self.last_applied.get("fireplace")
         bypass = str(snapshot.get("effective_bypass", snapshot["bypass"]))
         if fireplace and self.hardware.set_bypass is not None:
             # Close an open bypass before starting fireplace so reg 68=255 does not reject it.
@@ -4472,12 +4483,13 @@ class ControllerEngine:
         self._call("fireplace", fireplace, self.hardware.set_fireplace, fireplace,
                    refresh_seconds=FIREPLACE_REFRESH_SECONDS if fireplace else None)
         if previous_fireplace is True and not fireplace:
-            self.last_applied.pop("fan_pair", None)
+            with self.lock:
+                self.last_applied.pop("fan_pair", None)
         self._apply_fireplace_supply(fireplace)
         if not fireplace and self.hardware.set_bypass is not None:
             self._call("bypass", bypass, self.hardware.set_bypass, bypass)
         profile = snapshot.get("effective_profile")
-        if profile and not standby and not (fireplace and self.last_applied.get("fireplace") is True):
+        if profile and not standby and not fireplace:
             pair = (int(profile["extract"]), int(profile["supply"]))
             self._call("fan_pair", pair, self.hardware.write_fan_pair, *pair)
         if snapshot.get("afterheat_frost_lock") is True:

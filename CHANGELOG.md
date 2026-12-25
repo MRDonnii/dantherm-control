@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.14.0-beta.57 — 2026-12-25
+- Styringsmotor og prioriteter: BR18-minimumstrin (`sizing_enabled`) kan ikke længere underskrides af `local_max_level`, aktiv badeværelsesudtørring og fugtbehov bevarer fuld forrang selv når et andet rum samtidig har højere CO₂, trådsikker låsning i `ControllerEngine._call()`/`apply()`, låst seriel master-observation og ingen blæserskrivning under pejse-backoff.
+- Eftervarme og Shelly 0–10 V: Shellyens løbende åbning fodrer ikke længere HAC 1's diskrete ping-pong-vagt, pumpehvile bevares sikkert over genstart og nulstiller først pumpe-tvivl når pumpen melder drift igen, hurtigere genforsøg i cooldown under frostlås uden HAC 1, og Shellyens 1 %-kapabilitet huskes på disk over genstarter (nulstilles automatisk ved ny Shelly-firmware).
+- RS485, Pi-drift, SD-kort og sikkerhed: afventende RS485-kommandoer tømmes rent før nedlukning ved genstart, SQLite-historik skiftet til `WAL` + `synchronous=NORMAL` for markant mindre SD-kort-slid, `update.sh` opdaterer og genstarter nu også eksisterende `dantherm-passivelink-onewire.service`, færre baggrunds-`systemctl`-kald og sikker procesoprydning, 2FA-gendannelseskoder kontrolleres uden global lås med forsøgsgrænse pr. login-udfordring, samt udvidet `API_ADMIN_ONLY_KEYS`.
+- WebUI Studio v3: rettet feltnavne i HCH5 3D og Komfort-kortet for varmefladetype, aktiv pejs, sommerstop og veksler-frostsikring, tilføjet hustryk-kompensationsfelter til formularvalidering, sikret mod flex-scroll-klipning på iPhone/WebKit inkl. landskabs-safe-area samt tydeligere forbindelsesstatus.
+
 ## 1.14.0-beta.56 — 2026-12-25
 - Nyt app-ikon med varmegenvinding (hus med krydsende kold og varm luftstrøm) på telefonens hjemmeskærm, i browserfanen, på loginsiden, i push-beskeder og øverst i venstremenuen. Tilføjet 192×192 og 512×512 PWA-ikoner i `manifest.webmanifest`.
 

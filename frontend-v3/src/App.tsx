@@ -134,7 +134,10 @@ export function App() {
     }
   }, []);
 
+  const syncInFlight = useRef(false);
   const sync = useCallback(async (manual = false) => {
+    if (syncInFlight.current && !manual) return;
+    syncInFlight.current = true;
     if (manual) setRefreshing(true);
     try {
       const data = await fetchLive();
@@ -146,6 +149,7 @@ export function App() {
     } catch {
       setOnline(false);
     } finally {
+      syncInFlight.current = false;
       if (manual) setRefreshing(false);
     }
   }, []);
@@ -323,7 +327,7 @@ export function App() {
           <div className="status-hero">
             <span className={`live-pill${!online || !rs485Ok ? " warn" : ""}`}>
               <span className="live-dot" />
-              {!online ? "Forbinder…" : rs485Ok ? "Live · RS485" : "Tjek RS485"}
+              {!online ? (loaded ? "Ingen kontakt · seneste tal" : "Forbinder…") : rs485Ok ? "Live · RS485" : "Tjek RS485"}
             </span>
             <span style={{ fontSize: "0.9rem", fontWeight: 540 }}>
               {level !== null && <strong className="tabular">Trin {fmtInt(level)} · </strong>}
@@ -404,9 +408,14 @@ export function App() {
         </header>
 
         {awaitingRole && (
-          <section className="s-card role-pending" aria-busy="true" aria-live="polite">
-            <RefreshCw size={16} className="spin" aria-hidden="true" />
-            <span>Henter siden…</span>
+          <section className="s-card role-pending" aria-busy={online} aria-live="polite">
+            <RefreshCw size={16} className={online ? "spin" : ""} aria-hidden="true" />
+            <span>{online ? "Henter siden…" : "Ingen kontakt til anlægget endnu."}</span>
+            {!online && (
+              <button type="button" className="btn-secondary" onClick={() => void sync(true)}>
+                Prøv igen
+              </button>
+            )}
           </section>
         )}
         {shownView === "overview" && (

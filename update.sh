@@ -214,6 +214,11 @@ tar -czf "${backup}/app-code.tar.gz" --exclude='venv' -C "${app}" .
 [[ -f /etc/systemd/system/dantherm-webui-gateway.service ]] && cp -a /etc/systemd/system/dantherm-webui-gateway.service "${backup}/"
 [[ -f /etc/systemd/system/dantherm-webui-admin.service ]] && cp -a /etc/systemd/system/dantherm-webui-admin.service "${backup}/"
 [[ -f /etc/systemd/system/dantherm-webui-onewire.service ]] && cp -a /etc/systemd/system/dantherm-webui-onewire.service "${backup}/"
+if [[ -d /opt/dantherm-passivelink && -f /opt/dantherm-passivelink/onewire_temperature_server.py ]]; then
+  install -d -m 0755 "${backup}/passivelink-onewire"
+  cp -a /opt/dantherm-passivelink/onewire_temperature_server.py "${backup}/passivelink-onewire/"
+  [[ -f /opt/dantherm-passivelink/journal_logging.py ]] && cp -a /opt/dantherm-passivelink/journal_logging.py "${backup}/passivelink-onewire/"
+fi
 # The API key files (the old token and the hashed keys) go into the root-only
 # backup too. The gateway never changes controller-token.json when it moves
 # the old token, so a rollback to 1.8.x keeps working with it.
@@ -250,6 +255,10 @@ rollback() {
   [[ -f ${backup}/dantherm-webui-gateway.service ]] && install -o root -g root -m 0644 "${backup}/dantherm-webui-gateway.service" /etc/systemd/system/
   [[ -f ${backup}/dantherm-webui-admin.service ]] && install -o root -g root -m 0644 "${backup}/dantherm-webui-admin.service" /etc/systemd/system/
   [[ -f ${backup}/dantherm-webui-onewire.service ]] && install -o root -g root -m 0644 "${backup}/dantherm-webui-onewire.service" /etc/systemd/system/
+  if [[ -d ${backup}/passivelink-onewire && -d /opt/dantherm-passivelink ]]; then
+    cp -a "${backup}/passivelink-onewire/onewire_temperature_server.py" /opt/dantherm-passivelink/
+    [[ -f ${backup}/passivelink-onewire/journal_logging.py ]] && cp -a "${backup}/passivelink-onewire/journal_logging.py" /opt/dantherm-passivelink/
+  fi
   # The previous build reads controller-token.json; put it back if it is gone.
   if [[ -f ${backup}/state/controller-token.json && ! -f ${state_dir}/controller-token.json ]]; then
     cp -a "${backup}/state/controller-token.json" "${state_dir}/controller-token.json"
@@ -263,6 +272,9 @@ rollback() {
   systemctl start dantherm-webui-gateway.service
   if [[ -f /etc/systemd/system/dantherm-webui-onewire.service ]] && systemctl is-enabled --quiet dantherm-webui-onewire.service 2>/dev/null; then
     systemctl restart dantherm-webui-onewire.service || true
+  fi
+  if [[ -f /etc/systemd/system/dantherm-passivelink-onewire.service ]] && systemctl is-active --quiet dantherm-passivelink-onewire.service 2>/dev/null; then
+    systemctl restart dantherm-passivelink-onewire.service || true
   fi
   sleep 2
   if systemctl is-active --quiet dantherm-webui-gateway.service \
@@ -306,6 +318,13 @@ install -o root -g root -m 0644 "${source_dir}/systemd/dantherm-webui-gateway.se
 install -o root -g root -m 0644 "${source_dir}/systemd/dantherm-webui-admin.service" /etc/systemd/system/
 if [[ -f ${source_dir}/systemd/dantherm-webui-onewire.service && -f /etc/systemd/system/dantherm-webui-onewire.service ]]; then
   install -o root -g root -m 0644 "${source_dir}/systemd/dantherm-webui-onewire.service" /etc/systemd/system/
+fi
+if [[ -d /opt/dantherm-passivelink && -f /opt/dantherm-passivelink/onewire_temperature_server.py ]]; then
+  ow_owner="root"
+  id -u passivelink >/dev/null 2>&1 && ow_owner="passivelink"
+  install -o "${ow_owner}" -g "${ow_owner}" -m 0755 "${source_dir}/gateway/onewire_temperature_server.py" /opt/dantherm-passivelink/onewire_temperature_server.py
+  install -o "${ow_owner}" -g "${ow_owner}" -m 0644 "${source_dir}/gateway/journal_logging.py" /opt/dantherm-passivelink/journal_logging.py
+  /usr/bin/python3 -m py_compile /opt/dantherm-passivelink/onewire_temperature_server.py /opt/dantherm-passivelink/journal_logging.py
 fi
 
 echo "[5/6] Validating installed files before restart..."
@@ -468,6 +487,9 @@ print(f"Obsolete Python files pruned: {removed_py} (.pyc: {removed_pyc})")
 PY
 if [[ -f /etc/systemd/system/dantherm-webui-onewire.service ]] && systemctl is-active --quiet dantherm-webui-onewire.service 2>/dev/null; then
   systemctl restart dantherm-webui-onewire.service || echo "OneWire helper restart failed; it picks up the new unit at the next start." >&2
+fi
+if [[ -f /etc/systemd/system/dantherm-passivelink-onewire.service ]] && systemctl is-active --quiet dantherm-passivelink-onewire.service 2>/dev/null; then
+  systemctl restart dantherm-passivelink-onewire.service || echo "PassiveLink OneWire restart failed; it picks up the new code at the next start." >&2
 fi
 python3 - "${app}/webui" "${source_dir}/gateway/webui" "${backup}/app-code.tar.gz" <<'PY' \
   || echo "Old WebUI bundles could not be pruned; the update itself is fine." >&2

@@ -170,14 +170,17 @@ class AlgorithmControl:
 
     def observe(self, now: float, air: float | None, output: float | None, fan: float | None,
                 water: float | None, air_in: float | None, target: float | None, lag: float = 0.0,
-                source: str | None = None, learn: bool = True) -> None:
+                source: str | None = None, learn: bool = True, observe_safety: bool = True) -> None:
         if num(air) is None or num(output) is None:
             return
         if learn:
             self.model.observe(now, float(air), float(output), fan, water, air_in, lag, source=source)
         else:
             self.model.pause()  # no water moves through the coil (or it is warming up again)
-        self.safety.observe(now, float(output), self.spec.period, air, target, self.tolerance["warm_bias_k"])
+        if observe_safety:
+            self.safety.observe(now, float(output), self.spec.period, air, target, self.tolerance["warm_bias_k"])
+        else:
+            self.safety.reset()
 
     def decide(self, view: ControlView, facts: SafetyFacts) -> tuple[Decision, SafetyResult] | None:
         """The algorithm's choice through the safety layer; None: fall back (fault or paused)."""
@@ -481,7 +484,7 @@ class AlgorithmPilot(AfterheatPilot):
         self.control.observe(inp.now, self._raw(inp), output, inp.fan_supply,
                              supply if supply is not None else inp.water_flow,
                              inp.before_heater, target, lag, source=getattr(inp, "air_source", None),
-                             learn=not still)
+                             learn=not still, observe_safety=not bool(getattr(inp, "valve_driving", False)))
         if still:
             self.prediction = {}
             return

@@ -127,7 +127,12 @@ class HistoryStore:
                 "next_retry_at": None if self.available else self.retry_at, "recovered_at": self.recovered_at,
                 "last_recorded_at": self.last_recorded_at, "read_error": self.read_error,
                 "sample_seconds": self.sample_seconds, "retention_days": self.retention_seconds // 86400}
-    def _connect(self): return sqlite3.connect(self.path, timeout=3)
+    def _connect(self):
+        db = sqlite3.connect(self.path, timeout=3)
+        if str(self.path) != ":memory:":
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
+        return db
     def record(self, state: dict[str, object], now: float | None = None) -> None:
         now = now or time.time()
         if not self.available and not self._retry_due(now): return
@@ -377,34 +382,43 @@ class DashboardHttpServer:
         except OSError: pass
         root = next((line.split() for line in (self._read("/proc/mounts") or "").splitlines() if len(line.split()) > 3 and line.split()[1] == "/"), None)
         if root: data.update({"system_root_source": root[0], "system_rootfs_type": root[2], "system_root_read_only": "ro" in root[3].split(",")})
-        route_text = self._run("/usr/sbin/ip", "-j", "route", "show", "default") or self._run("/usr/bin/ip", "-j", "route", "show", "default")
-        try: route = json.loads(route_text or "[]")[0]
-        except (ValueError, IndexError): route = {}
-        interface = route.get("dev"); data["network_interface"] = interface; data["network_gateway"] = route.get("gateway"); data["network_default_route"] = bool(route)
-        if interface and all(ch.isalnum() or ch in "_.-" for ch in interface):
-            addr_text = self._run("/usr/sbin/ip", "-j", "address", "show", "dev", interface) or self._run("/usr/bin/ip", "-j", "address", "show", "dev", interface)
-            try: link = json.loads(addr_text or "[]")[0]
-            except (ValueError, IndexError): link = {}
-            ipv4 = next((item for item in link.get("addr_info", []) if item.get("family") == "inet"), {})
-            base = f"/sys/class/net/{interface}"
-            data.update({"network_link_status": link.get("operstate"), "network_mac": link.get("address"), "network_ipv4": ipv4.get("local"), "network_prefix": ipv4.get("prefixlen"), "network_link_speed_mbps": self._read(f"{base}/speed"), "network_rx_bytes": self._read(f"{base}/statistics/rx_bytes"), "network_tx_bytes": self._read(f"{base}/statistics/tx_bytes"), "network_rx_errors": self._read(f"{base}/statistics/rx_errors"), "network_tx_errors": self._read(f"{base}/statistics/tx_errors")})
-        resolv = self._read("/etc/resolv.conf") or ""; data["network_dns"] = ", ".join(line.split()[1] for line in resolv.splitlines() if line.startswith("nameserver ")) or None
-        stack = "unknown"
-        for service, label in (("NetworkManager", "NetworkManager"), ("systemd-networkd", "systemd-networkd"), ("dhcpcd", "dhcpcd"), ("networking", "ifupdown")):
-            if self._run("/usr/bin/systemctl", "is-active", service) == "active": stack = label; break
-        data["network_stack"] = stack
-        onewire_service = os.getenv("DANTHERM_ONEWIRE_SERVICE")
-        if not onewire_service:
-            candidates = ("dantherm-passivelink-onewire.service", "dantherm-webui-onewire.service")
-            onewire_service = next((name for name in candidates if self._run("/usr/bin/systemctl", "is-active", name) == "active"), candidates[0])
-        for service, prefix in ((os.getenv("DANTHERM_GATEWAY_SERVICE","dantherm-webui-gateway.service"), "gateway"), (onewire_service, "onewire"), (os.getenv("DANTHERM_ADMIN_SERVICE","dantherm-webui-admin.service"), "admin"), ("ssh.service", "ssh")):
-            output = self._run("/usr/bin/systemctl", "show", service, "-p", "ActiveState", "-p", "SubState", "-p", "MainPID", "-p", "NRestarts", "-p", "MemoryCurrent") or ""
-            values = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
-            for key, value in values.items(): data[f"service_{prefix}_{key.lower()}"] = value
-        try:
-            with socket.create_connection(("127.0.0.1", 22), timeout=.3): data["diagnostic_ssh_port_listening"] = True
-        except OSError: data["diagnostic_ssh_port_listening"] = False
-        data["diagnostic_failed_units"] = self._run("/usr/bin/systemctl", "--failed", "--no-legend", "--plain") or "Ingen"
+        sub_cache = getattr(self, "_system_subproc_cache", None)
+        sub_at = getattr(self, "_system_subproc_at", 0.0)
+        if sub_cache is not None and 0.0 <= now - sub_at < 60.0:
+            data.update(sub_cache)
+        else:
+            sub_data: dict[str, object] = {}
+            route_text = self._run("/usr/sbin/ip", "-j", "route", "show", "default") or self._run("/usr/bin/ip", "-j", "route", "show", "default")
+            try: route = json.loads(route_text or "[]")[0]
+            except (ValueError, IndexError): route = {}
+            interface = route.get("dev"); sub_data["network_interface"] = interface; sub_data["network_gateway"] = route.get("gateway"); sub_data["network_default_route"] = bool(route)
+            if interface and all(ch.isalnum() or ch in "_.-" for ch in interface):
+                addr_text = self._run("/usr/sbin/ip", "-j", "address", "show", "dev", interface) or self._run("/usr/bin/ip", "-j", "address", "show", "dev", interface)
+                try: link = json.loads(addr_text or "[]")[0]
+                except (ValueError, IndexError): link = {}
+                ipv4 = next((item for item in link.get("addr_info", []) if item.get("family") == "inet"), {})
+                base = f"/sys/class/net/{interface}"
+                sub_data.update({"network_link_status": link.get("operstate"), "network_mac": link.get("address"), "network_ipv4": ipv4.get("local"), "network_prefix": ipv4.get("prefixlen"), "network_link_speed_mbps": self._read(f"{base}/speed"), "network_rx_bytes": self._read(f"{base}/statistics/rx_bytes"), "network_tx_bytes": self._read(f"{base}/statistics/tx_bytes"), "network_rx_errors": self._read(f"{base}/statistics/rx_errors"), "network_tx_errors": self._read(f"{base}/statistics/tx_errors")})
+            resolv = self._read("/etc/resolv.conf") or ""; sub_data["network_dns"] = ", ".join(line.split()[1] for line in resolv.splitlines() if line.startswith("nameserver ")) or None
+            stack = "unknown"
+            for service, label in (("NetworkManager", "NetworkManager"), ("systemd-networkd", "systemd-networkd"), ("dhcpcd", "dhcpcd"), ("networking", "ifupdown")):
+                if self._run("/usr/bin/systemctl", "is-active", service) == "active": stack = label; break
+            sub_data["network_stack"] = stack
+            onewire_service = os.getenv("DANTHERM_ONEWIRE_SERVICE")
+            if not onewire_service:
+                candidates = ("dantherm-passivelink-onewire.service", "dantherm-webui-onewire.service")
+                onewire_service = next((name for name in candidates if self._run("/usr/bin/systemctl", "is-active", name) == "active"), candidates[0])
+            for service, prefix in ((os.getenv("DANTHERM_GATEWAY_SERVICE","dantherm-webui-gateway.service"), "gateway"), (onewire_service, "onewire"), (os.getenv("DANTHERM_ADMIN_SERVICE","dantherm-webui-admin.service"), "admin"), ("ssh.service", "ssh")):
+                output = self._run("/usr/bin/systemctl", "show", service, "-p", "ActiveState", "-p", "SubState", "-p", "MainPID", "-p", "NRestarts", "-p", "MemoryCurrent") or ""
+                values = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+                for key, value in values.items(): sub_data[f"service_{prefix}_{key.lower()}"] = value
+            try:
+                with socket.create_connection(("127.0.0.1", 22), timeout=.3): sub_data["diagnostic_ssh_port_listening"] = True
+            except OSError: sub_data["diagnostic_ssh_port_listening"] = False
+            sub_data["diagnostic_failed_units"] = self._run("/usr/bin/systemctl", "--failed", "--no-legend", "--plain") or "Ingen"
+            self._system_subproc_cache = dict(sub_data)
+            self._system_subproc_at = now
+            data.update(sub_data)
         self._system_cache, self._system_last_fetch = data, now; return dict(data)
     def start(self) -> None:
         dashboard = self

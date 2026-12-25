@@ -61,9 +61,13 @@ API_ADMIN_ONLY_KEYS = frozenset({
     "balance_calibration_action", "balance_calibration_monthly", "balance_calibration_auto_apply",
     "t2_offset_k", "duct_t3_offset_k", "duct_extract_source",
     "house_pressure_invert", "house_pressure_stack_height_m", "house_pressure_zero_offset_pa",
-    "afterheat_pi_gain", "afterheat_soft_floor_k", "afterheat_hard_floor_k",
+    "afterheat_pi_gain", "afterheat_soft_floor_k", "afterheat_hard_floor_k", "afterheat_warm_bias_k",
+    "afterheat_override_setpoint", "afterheat_override_minutes",
     "pressure_baseline_pa", "fireplace_cold_guard_enabled", "overpressure_max_minutes",
     "fireplace_auto_enabled", "fireplace_auto_source", "six_step_profiles",
+    "sizing_enabled", "house_area_m2", "ceiling_height_m", "house_bathrooms",
+    "house_utility_rooms", "airflow_max_m3h", "airflow_measured", "sizing_reduced_percent",
+    "week_schedule",
 })
 
 # Sign-in from Kontrolrum is an extra. If the module cannot be loaded the WebUI
@@ -293,6 +297,7 @@ class ControllerDashboardHttpServer(DashboardHttpServer):
         # Pulses at the seat (1.14.0-beta.11).
         "afterheat_valve_pulse_active", "afterheat_valve_pulse_duty", "afterheat_valve_pulse_low_percent",
         "afterheat_valve_pulse_high_percent", "afterheat_valve_pulse_low_lowered",
+        "afterheat_valve_pulse_period_s", "afterheat_valve_pulse_auto", "afterheat_valve_pulse_period_now_s",
         "afterheat_valve_equivalent_percent", "afterheat_valve_air_glitches",
         # The motor and its speed measurement (1.14.0-beta.19).
         "afterheat_valve_motor_position_percent", "afterheat_valve_pulse_on_s",

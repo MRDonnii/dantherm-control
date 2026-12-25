@@ -666,6 +666,7 @@ class AuthManager:
                 "username": real_name,
                 "remember": bool(remember),
                 "expires": now + 300.0,
+                "attempts": 0,
             }
         return token
 
@@ -673,9 +674,10 @@ class AuthManager:
         now = time.time()
         with self.lock:
             chal = self.twofa_challenges.get(token)
-            if not chal or chal["expires"] < now:
+            if not chal or chal["expires"] < now or int(chal.get("attempts", 0)) >= 5:
                 self.twofa_challenges.pop(token, None)
                 return None
+            chal["attempts"] = int(chal.get("attempts", 0)) + 1
             username = chal["username"]
             remember = bool(chal["remember"])
             data = self.load()
@@ -696,15 +698,42 @@ class AuthManager:
                 self.twofa_challenges.pop(token, None)
                 return username, remember, False
             rec_hashes = list(tf.get("recovery_hashes") or [])
-            idx = twofa.verify_recovery_code(code, rec_hashes)
-            if idx is not None:
-                rec_hashes.pop(idx)
-                tf["recovery_hashes"] = rec_hashes
-                user["two_factor"] = tf
-                self._write(data)
+            if int(chal.get("attempts", 0)) >= 5 and not rec_hashes:
                 self.twofa_challenges.pop(token, None)
-                return username, remember, True
+                return None
+        if not rec_hashes:
+            with self.lock:
+                cur = self.twofa_challenges.get(token)
+                if cur and int(cur.get("attempts", 0)) >= 5:
+                    self.twofa_challenges.pop(token, None)
             return None
+        with self.hash_slots:
+            idx = twofa.verify_recovery_code(code, rec_hashes)
+        with self.lock:
+            cur = self.twofa_challenges.get(token)
+            if not cur or cur["expires"] < time.time():
+                self.twofa_challenges.pop(token, None)
+                return None
+            if idx is None:
+                if int(cur.get("attempts", 0)) >= 5:
+                    self.twofa_challenges.pop(token, None)
+                return None
+            matched_hash = rec_hashes[idx]
+            data = self.load()
+            user = self._find(data, username)
+            if not self._active(user):
+                self.twofa_challenges.pop(token, None)
+                return None
+            tf = user.get("two_factor") or {}
+            live_hashes = list(tf.get("recovery_hashes") or [])
+            if matched_hash not in live_hashes:
+                return None
+            live_hashes.remove(matched_hash)
+            tf["recovery_hashes"] = live_hashes
+            user["two_factor"] = tf
+            self._write(data)
+            self.twofa_challenges.pop(token, None)
+            return username, remember, True
 
     def begin_two_factor_setup(self, username: str) -> dict:
         data = self.load()

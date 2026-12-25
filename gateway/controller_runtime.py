@@ -106,7 +106,11 @@ class ControllerRuntime:
         self.engine = ControllerEngine(self.config, hardware)
         # The Shelly valve's driver thread (shelly_valve.py). ``valve_transport`` is the transport
         # factory, factory(host, ble_mac) -> [transport, ...] (None: WiFi RPC, plus Bluetooth if present).
-        self.valve_driver = ShellyValveDriver(self.engine.valve_link, transport_factory=valve_transport)
+        self.valve_driver = ShellyValveDriver(
+            self.engine.valve_link,
+            transport_factory=valve_transport,
+            state_path=self.config.path.parent / "shelly_capabilities.json",
+        )
         self.tick_seconds = max(1.0, float(tick_seconds))
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
@@ -248,11 +252,23 @@ class ControllerRuntime:
     def observe_serial_bytes(self, data: bytes) -> None:
         if not data:
             return
-        previous = self.master.master
-        for frame in self.master_stream.feed(data):
-            self.master.observe_frame(frame)
-        if self.master.master != previous:
-            self._on_master_transition(previous, self.master.master)
+        eval_lock = getattr(self, "_master_eval_lock", None)
+        eval_ctx = eval_lock if eval_lock is not None else contextlib.nullcontext()
+        master_lock = getattr(self.master, "_lock", None)
+        master_ctx = master_lock if master_lock is not None else contextlib.nullcontext()
+        with eval_ctx:
+            with master_ctx:
+                previous = self.master.master
+                for frame in self.master_stream.feed(data):
+                    self.master.observe_frame(frame)
+                after = self.master.master
+                old_seen = self._last_master
+                transition = after != previous or after != old_seen
+                old = previous if after != previous else old_seen
+                if transition:
+                    self._last_master = after
+            if transition:
+                self._on_master_transition(old, after)
 
     def note_own_frame(self, frame: bytes) -> None:
         self.master.note_own_frame(frame)
@@ -1886,6 +1902,8 @@ class ControllerRuntime:
             if key not in seen_bands:
                 del self._band_levels[key]
         if not candidates:
+            self._any_bathroom_drying = False
+            self._any_humidity_demand = False
             return normal, "normal", "No enabled control measurements", None, None
 
         def rank(candidate: tuple[int, int, float, str, str, str]) -> tuple[int, int, float]:
@@ -1893,6 +1911,12 @@ class ControllerRuntime:
             kind = "bathroom" if metric == "humidity" and room in self._bathroom_episodes else metric
             return level, self.METRIC_RANK.get(kind, 0), value
 
+        self._any_bathroom_drying = any(
+            c[4] == "humidity" and c[3] in self._bathroom_episodes for c in candidates
+        )
+        self._any_humidity_demand = any(
+            c[4] in ("humidity", "rh_rise") and c[0] > normal for c in candidates
+        )
         # Every reason that wanted air, not only the winner (the PM2.5 floor once showed as the only reason).
         self.smart_candidates = [
             {"level": c[0], "room": c[3], "metric": c[4], "reason": c[5]}
@@ -1990,6 +2014,8 @@ class ControllerRuntime:
     def _enforce_air_quality_max(self, decision: tuple[int, str, str, str | None, str | None]) -> None:
         """A lowered air-quality ceiling must not wait for boost/downshift hold."""
         _level, _demand, _reason, room, metric = decision
+        if getattr(self, "_any_bathroom_drying", False):
+            return
         if metric in (None, "co2", "rh_rise") or (metric == "humidity" and room not in self._bathroom_episodes):
             cap = max(self.config.normal_level(), int(self.config.data["air_quality_max_level"]))
             current = self.engine.current_auto_level
@@ -2005,13 +2031,21 @@ class ControllerRuntime:
         self.smart_reason = decision[2]
         self.smart_controlling_room = decision[3]
         self.smart_controlling_metric = decision[4]
+        bathroom_drying = bool(
+            getattr(self, "_any_bathroom_drying", False)
+            or (decision[4] == "humidity" and decision[3] in self._bathroom_episodes)
+        )
+        humidity_demand = bool(
+            getattr(self, "_any_humidity_demand", False)
+            or (decision[4] in ("humidity", "rh_rise") and decision[0] > self.config.normal_level())
+        )
         self.config.heartbeat(
             self.smart_demand,
             requested_level=self.smart_requested_level,
             valid_for_s=self.smart_inputs_valid_for,
             reason=self.smart_reason,
-            bathroom_drying=decision[4] == "humidity" and decision[3] in self._bathroom_episodes,
-            humidity_demand=decision[4] in ("humidity", "rh_rise") and decision[0] > self.config.normal_level(),
+            bathroom_drying=bathroom_drying,
+            humidity_demand=humidity_demand,
         )
 
     def _smart_input_snapshot(self) -> dict[str, object]:
@@ -3088,6 +3122,7 @@ class ControllerRuntime:
             if self.config.data.get("mode") == "smart_auto" and self._smart_inputs_fresh():
                 self._recalculate_smart_demand()
             self._evaluate_master()
+            self.engine.resolve()
             self._update_overpressure()
             if not self.master.writes_allowed():
                 self.engine.resolve()

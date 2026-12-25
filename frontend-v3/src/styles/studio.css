@@ -2075,7 +2075,7 @@ button.cutaway-tile:hover {
 .valve-takeover--compact { padding: 8px 10px; font-size: 0.8rem; gap: 8px; }
 
 /* Den udvidede Shelly-visning */
-.valve-details { border-radius: 12px; border: 1px solid var(--border-subtle); background: var(--bg-inset); overflow: hidden; }
+.valve-details { flex: 0 0 auto; border-radius: 12px; border: 1px solid var(--border-subtle); background: var(--bg-inset); overflow: hidden; }
 .valve-details__toggle {
   width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 9px 12px; background: none; border: 0; cursor: pointer; text-align: left;
@@ -2125,20 +2125,27 @@ button.cutaway-tile:hover {
 /* The drawer starts below the status bar, so its scrolling content never passes behind the clock. */
 .drawer-backdrop {
   padding-top: var(--safe-top);
-  padding-right: var(--safe-right);
 }
 .drawer-panel {
   height: calc(100dvh - var(--safe-top));
+  padding-right: calc(24px + var(--safe-right));
   padding-bottom: calc(24px + var(--safe-bottom));
 }
 .chart-modal-backdrop,
 .modal-backdrop {
   padding-top: calc(18px + var(--safe-top));
+  padding-right: calc(18px + var(--safe-right));
   padding-bottom: calc(18px + var(--safe-bottom));
+  padding-left: calc(18px + var(--safe-left));
 }
 .chart-modal-panel,
 .modal-card {
   max-height: calc(100dvh - 36px - var(--safe-top) - var(--safe-bottom));
+}
+.drawer-panel > *,
+.chart-modal-panel > *,
+.modal-card > * {
+  flex: 0 0 auto;
 }
 
 /* Commissioning guide (FanCommissioningGuide): phone first, never wider than the screen. */
@@ -2154,7 +2161,7 @@ button.cutaway-tile:hover {
 .fc-dots { display: flex; gap: 5px; }
 .fc-dots i { flex: 1 1 0; height: 4px; border-radius: 4px; background: var(--border-subtle); }
 .fc-dots i.on { background: var(--accent-blue); }
-.fc-figure { border-radius: 12px; overflow: hidden; border: 1px solid var(--border-subtle); background: #fff; }
+.fc-figure { flex: 0 0 auto; border-radius: 12px; overflow: hidden; border: 1px solid var(--border-subtle); background: #fff; }
 .fc-figure svg { display: block; width: 100%; height: auto; }
 /* The HCP 4's rear right above the two knob choices (the guide is at most 560 px wide). */
 .fc-knobs { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
@@ -2803,6 +2810,7 @@ html.is-hidden *::after {
   position: fixed;
   inset: 0;
   z-index: 60;
+  padding-top: var(--safe-top);
   background: rgba(0, 0, 0, 0.35);
   display: flex;
   align-items: flex-end;

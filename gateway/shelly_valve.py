@@ -42,6 +42,8 @@ import re
 import threading
 import time
 from dataclasses import dataclass
+import os
+from pathlib import Path
 from socket import timeout as SocketTimeout
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, build_opener
@@ -406,10 +408,13 @@ class ValveLink:
 class ShellyValveDriver:
     """The thread that carries out the link's wish on the Shelly (see module doc)."""
 
-    def __init__(self, link: ValveLink, transport_factory=None, clock=None) -> None:
+    def __init__(self, link: ValveLink, transport_factory=None, clock=None,
+                 state_path: Path | str | None = None) -> None:
         self.link = link
         self.factory = transport_factory or default_transports
         self.clock = clock or link.clock
+        self.state_path = Path(state_path) if state_path is not None else None
+        self._saved_caps: dict[str, dict[str, object]] = self._load_caps()
         self.thread: threading.Thread | None = None
         self.stop_event = threading.Event()
         self.call_lock = threading.Lock()
@@ -421,6 +426,31 @@ class ShellyValveDriver:
         self.session: int | None = None
         self.wish_on = False
         self.last_ble: str | None = None
+
+    def _load_caps(self) -> dict[str, dict[str, object]]:
+        if self.state_path is None:
+            return {}
+        try:
+            raw = json.loads(self.state_path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, OSError, ValueError):
+            return {}
+        return raw if isinstance(raw, dict) else {}
+
+    def _save_caps(self) -> None:
+        if self.state_path is None or not self.key or not self.key[0]:
+            return
+        host = self.key[0]
+        entry = {"ver": self.fw_ver, "whole": bool(self.whole)}
+        if self._saved_caps.get(host) == entry:
+            return
+        self._saved_caps[host] = entry
+        try:
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.state_path.with_name(self.state_path.name + ".tmp")
+            tmp.write_text(json.dumps(self._saved_caps, separators=(",", ":")), encoding="utf-8")
+            os.replace(tmp, self.state_path)
+        except OSError:
+            LOG.debug("Could not persist Shelly capability cache", exc_info=True)
 
     def _reset_shelly(self) -> None:
         """Forget what was known about the Shelly (a new address)."""
@@ -525,6 +555,16 @@ class ShellyValveDriver:
             self.transports = []
         self.key = key
         self._reset_shelly()
+        cap = self._saved_caps.get(host) if host else None
+        if isinstance(cap, dict):
+            ver = cap.get("ver")
+            if isinstance(ver, str) and ver.strip():
+                self.fw_ver = ver.strip()
+            if cap.get("whole") is True:
+                self.whole = True
+                for transport in self.transports:
+                    if getattr(transport, "whole_percent", None) is False:
+                        transport.whole_percent = True
         self.failures, self.retry_at, self.session, self.wish_on = 0, None, None, False
         self.last_ble = None
         self.link.report(**{**ValveLink.REPORT_DEFAULTS, "host": host or None, "ble_mac": ble_mac,
@@ -596,6 +636,7 @@ class ShellyValveDriver:
         if not self.whole and any(getattr(t, "whole_percent", False) is True for t in self.transports):
             self.whole = True
             LOG.warning("Shelly valve: the Shelly takes whole percent only; the valve is set in 1 % steps")
+            self._save_caps()
         if self.whole:
             for transport in self.transports:
                 if getattr(transport, "whole_percent", None) is False:
@@ -675,6 +716,7 @@ class ShellyValveDriver:
             for transport in self.transports:
                 if getattr(transport, "whole_percent", None) is not None:
                     transport.whole_percent = False
+            self._save_caps()
 
     def _read(self, now: float) -> dict | None:
         ok, status = self._call("status")

@@ -301,7 +301,11 @@ export function FireplaceCard({ form, controller }: ComfortCardProps) {
       tone="amber"
       enabled={enabled}
       onToggle={next => form.setField("fireplace_auto_enabled", next)}
-      status={enabled && controller.fireplace_active === true ? <StatusChip tone="warn">Pejs kører</StatusChip> : undefined}
+      status={
+        enabled && (controller.actual_fireplace === true || controller.fireplace === true)
+          ? <StatusChip tone="warn">Pejs kører</StatusChip>
+          : undefined
+      }
       offHint="Pejsefunktionen starter kun, når du selv tænder den."
     >
       <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" }}>

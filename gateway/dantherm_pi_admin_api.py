@@ -745,6 +745,8 @@ def _install_update(channel: str, force: bool = False) -> None:
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 20
+
     def reply(self, status, payload):
         body = json.dumps(payload).encode()
         self.send_response(status)

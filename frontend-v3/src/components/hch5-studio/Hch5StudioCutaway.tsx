@@ -70,7 +70,9 @@ export function Hch5StudioCutaway({
 
   const hw = hardwareProfile(controller);
   const showAfterheat = hw.afterheat;
-  const showWater = str(controller.afterheat_coil_type) !== "electric";
+  const showWater =
+    str(controller.afterheat_coil) !== "electric" &&
+    str(controller.afterheat_coil_type) !== "electric";
 
   // Build the static SVG shell once per hardware capability so animations never reset on live polls.
   const svgMarkup = useMemo(
@@ -180,7 +182,12 @@ export function Hch5StudioCutaway({
   const effBypassOpen = simBypass || bypassOpen;
   const effBypassMoving = !simBypass && bypassMoving;
   const effBypassShare = simBypass ? 1 : realBypassShare;
-  const effFireplace = simMode === "fireplace" || controller.fireplace_active === true;
+  const effFireplace =
+    simMode === "fireplace" ||
+    controller.actual_fireplace === true ||
+    controller.fireplace === true ||
+    unit.fireplace === true ||
+    controller.fireplace_active === true;
 
   const standby = controller.standby_active === true;
   const running =
@@ -206,13 +213,13 @@ export function Hch5StudioCutaway({
     (controller.actual_afterheat === true ||
       unit.afterheat_active === true ||
       (valve.pct !== null && valve.pct > 1));
-  const lockout = controller.afterheat_summer_lockout === true;
+  const lockout =
+    controller.actual_afterheat_outdoor_lockout === true ||
+    controller.afterheat_summer_lockout === true;
   const rs485Healthy = controller.rs485_healthy !== false;
   const hxFrost =
     !effBypassOpen &&
-    str(controller.unit_frost_protection_state).toLowerCase() !== "" &&
-    str(controller.unit_frost_protection_state).toLowerCase() !== "ok" &&
-    controller.actual_unit_frost_protection === true;
+    (controller.actual_unit_frost_protection === true || unit.unit_frost_protection === true);
 
   const realFilterBad = filterRemainingPct !== null && filterRemainingPct <= 10;
   const realFilterWarn = !realFilterBad && filterRemainingPct !== null && filterRemainingPct <= 30;

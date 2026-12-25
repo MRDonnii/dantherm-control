@@ -1503,7 +1503,8 @@ class ValveSupervisor:
             del self.events[:-20]
             self.state = state
 
-    def _handback(self, reason: str, clock: float, wall: float, fault: bool) -> None:
+    def _handback(self, reason: str, clock: float, wall: float, fault: bool, *,
+                  fast_retry: bool = False) -> None:
         old = self.state
         self.handback_reason, self.handback_at = reason, wall
         self._clear_saved()
@@ -1520,7 +1521,8 @@ class ValveSupervisor:
                 self.retry_at = None
                 self._set_state(STATE_LATCHED, f"{reason} · slået fra til næste gem", wall)
             else:
-                self.retry_at = clock + FAULT_COOLDOWN_S
+                cooldown = min(FAULT_COOLDOWN_S, FROST_LATCH_RETRY_S) if fast_retry else FAULT_COOLDOWN_S
+                self.retry_at = clock + cooldown
                 self._set_state(STATE_COOLDOWN, reason, wall)
         else:
             self.retry_at = None
@@ -1611,12 +1613,14 @@ class ValveSupervisor:
         frost rules have not raised the floor, and the opening is on disk for the new process. The opening
         held is the lower of the one in force and the law's continuous one: never more than the law had."""
         s = self.settings
+        u_ref = self.pump_u if self.pump_pause else self.law.u
+        steady = (self.law.started and self.law.u is not None) or (self.pump_pause and self.pump_u is not None)
         if (self.state != STATE_SHELLY or self.crack_test.running or self.frost_floor_up
-                or s.actuator != "shelly" or self.command is None or self.law.u is None or not self.law.started):
+                or s.actuator != "shelly" or self.command is None or u_ref is None or not steady):
             return None
         if not self._save(wall, hold_until=wall + STOP_HOLD_S):
             return None
-        percent = clamp(min(float(self.command), float(self.law.u)), OUTPUT_MIN_PERCENT, 100.0)
+        percent = clamp(min(float(self.command), float(u_ref)), OUTPUT_MIN_PERCENT, 100.0)
         LOG.warning("Afterheat valve: the Shelly keeps %.1f %% for at most %d s over the restart", percent,
                     STOP_HOLD_S)
         return percent, STOP_HOLD_S
@@ -1733,7 +1737,7 @@ class ValveSupervisor:
         if self.driving:
             fault = self._fault(link, s, clock, wall)
             if fault is not None:
-                self._handback(fault, clock, wall, fault=True)
+                self._handback(fault, clock, wall, fault=True, fast_retry=bool(inp.frost_lock and not hac1_alive))
             elif block is not None:
                 self._handback(block, clock, wall, fault=False)
             elif s.host != self.host:
@@ -1920,7 +1924,8 @@ class ValveSupervisor:
         Never at frost risk: then the valve must stand open for the moment the water comes. A reading that
         says "stopped" while the air stays warm is wrong and is ignored until it says "runs" again."""
         if not inp.pump_stopped:
-            self.pump_doubt = False
+            if inp.pump_running is True:
+                self.pump_doubt = False
             if inp.pump_running and not self.pump_pause:
                 self.pump_u = self.pump_since = None
         frost_risk = (inp.frost_lock or inp.unit_frost or (frost is not None and frost <= s.coil_c + FROST_GUARD_K)
@@ -1952,10 +1957,11 @@ class ValveSupervisor:
             return None
         low = float(max(OUTPUT_MIN_PERCENT, s.pulse_low - self.law.pulse_low_drop))
         # At the seat (the pulses): closed. Above it: the opening in force stays.
-        if self.pump_u is None or self.command is None or (s.pulse and self.pump_u < s.pulse_high):
+        if self.pump_u is None or (s.pulse and self.pump_u < s.pulse_high):
             out = low if s.pulse else s.min_percent
         else:
-            out = clamp(min(self.command, self.pump_u), s.min_percent, s.max_percent)
+            ref = float(self.pump_u) if self.command is None else min(float(self.command), float(self.pump_u))
+            out = clamp(ref, s.min_percent, s.max_percent)
         self.pump_age = max(0.0, now - (self.pump_since if self.pump_since is not None else now))
         out = round(max(out, s.min_percent), 1)
         position = self.law.track_motor(now, out, s.motor_s_per_percent, position=self.command)

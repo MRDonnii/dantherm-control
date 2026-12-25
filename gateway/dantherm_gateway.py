@@ -3545,10 +3545,10 @@ class Gateway:
                         ):
                             self.poll_bypass_request(ser)
                             self.last_bypass_request_poll = time.monotonic()
-                    except (serial.SerialTimeoutException, RuntimeError) as error:
+                    except RuntimeError as error:
                         self.warn_main_loop(f"Seriel hovedløkke-fejl (fortsætter): {error}")
                         time.sleep(0.2)
-                    except (serial.SerialException, OSError) as error:
+                    except (serial.SerialTimeoutException, serial.SerialException, OSError) as error:
                         self.warn_main_loop(f"Seriel hovedløkke-fejl (fortsætter): {error}")
                         now = time.monotonic()
                         serial_failed_since = now if serial_failed_since is None else serial_failed_since
@@ -3571,6 +3571,18 @@ class Gateway:
                         self.publish_filter_status()
             finally:
                 main_loop_watchdog.set()
+                self.controller.stop_event.set()
+                drain_deadline = time.monotonic() + getattr(self.controller, "tick_seconds", 2.0) + 2.0
+                while (
+                    self.controller.thread is not None
+                    and self.controller.thread.is_alive()
+                    and time.monotonic() < drain_deadline
+                ):
+                    try:
+                        self.process_controller_hardware(ser)
+                    except Exception:
+                        break
+                    time.sleep(0.02)
                 self.controller.stop()
                 self.direction_capture.stop()
                 self.restore_on_exit(ser)

@@ -12,7 +12,7 @@ import socket
 import threading
 import time
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import shutil
 from typing import Any
@@ -67,7 +67,7 @@ class SnifferManager:
     def _ensure_capture_dir(self) -> None:
         if self._raw_fh is not None:
             return
-        ts = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         self._capture_dir = (self.base_dir / ts)
         suffix = 1
         while self._capture_dir.exists():  # a restart within the same second

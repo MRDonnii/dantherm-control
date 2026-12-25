@@ -17,7 +17,6 @@ PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
 StateDirectory=dantherm-passivelink
-ReadWritePaths=/var/lib/dantherm-passivelink
 
 [Install]
 WantedBy=multi-user.target
