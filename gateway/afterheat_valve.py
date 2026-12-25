@@ -1380,7 +1380,11 @@ class ValveSupervisor:
         self.resume_percent: float | None = None  # the law's opening before the measurement
         # The rest while the heating pump stands still (see PUMP_REST_MAX_RESUME_S).
         self.pump_pause = False
-        self.pump_since: float | None = None      # the rest began (clock)
+        # The law's opening before the pump stopped, and when: kept until the pump is told to run again, also over
+        # an interrupted rest (frost, a lost reading), where the law winds open with no water moving.
+        self.pump_u: float | None = None
+        self.pump_since: float | None = None
+        self.pump_age = 0.0
         self.pump_hot_since: float | None = None  # the air stays warm in spite of it since
         self.pump_doubt = False                   # ... so the reading is wrong: ignored until the pump "runs"
         self.pump_supply: float | None = None     # the supply before the rest, used until the pipe is warm again
@@ -1526,7 +1530,7 @@ class ValveSupervisor:
     def _start(self, inp: PilotInputs, s: ValveSettings, clock: float, wall: float) -> None:
         self.law.reset()
         self.pump_pause = self.pump_doubt = False
-        self.pump_since = self.pump_hot_since = self.pump_supply = self.pump_supply_until = None
+        self.pump_u = self.pump_since = self.pump_hot_since = self.pump_supply = self.pump_supply_until = None
         self.resume_percent = None  # a new session never takes up an opening from an earlier one ...
         saved, self.saved = self.saved, None
         if (saved is not None and 0.0 <= wall - saved["at"] <= SAVED_MAX_AGE_S
@@ -1534,8 +1538,6 @@ class ValveSupervisor:
             # ... except the law's own opening from just before a restart of the gateway (same settings).
             self.resume_percent = saved["u"]
             self.law.resume_source = "saved"
-            if saved.get("supply") is not None:
-                self.law.w_ff, self.law.w_ff_src, self.law.w_ff_flowing = saved["supply"], "coil", True
             if s.pulse:
                 self.law.pulse_low_drop = saved["low_drop"]
             LOG.warning("Afterheat valve: goes on from %.1f %% saved %.0f s before the restart",
@@ -1575,23 +1577,20 @@ class ValveSupervisor:
         if u is None or at is None or not math.isfinite(u) or not math.isfinite(at):
             return None
         hold = num(data.get("hold_until"))
-        supply = num(data.get("supply"))
         return {"u": clamp(u, OUTPUT_MIN_PERCENT, 100.0), "at": at, "key": data["key"],
-                "supply": supply if supply is not None and 5.0 <= supply <= 95.0 else None,
                 "low_drop": int(clamp(drop or 0, 0, PULSE_LOW_MAX_DROP)),
                 "hold_until": hold if hold is not None and math.isfinite(hold) else None}
 
     def _save(self, wall: float, hold_until: float | None = None) -> bool:
         """Keep the law's continuous opening on disk (at most every SAVED_EVERY_S; a hold always)."""
-        if self.state_path is None or self.law.u is None or not self.law.started:
+        u, age = (self.pump_u, self.pump_age) if self.pump_pause else (self.law.u, 0.0)
+        if self.state_path is None or u is None or not (self.law.started or self.pump_pause):
             return False
         if hold_until is None and self.saved_at is not None and 0.0 <= wall - self.saved_at < SAVED_EVERY_S:
             return False
         self.saved_at = wall
-        data = {"version": 1, "at": round(wall, 1), "u": round(float(self.law.u), 2),
+        data = {"version": 1, "at": round(wall - age, 1), "u": round(float(u), 2),
                 "low_drop": int(self.law.pulse_low_drop), "key": self._saved_key(self.settings)}
-        if self.law.w_ff is not None and self.law.w_ff_src in ("coil", "held"):
-            data["supply"] = round(self.law.w_ff, 2)  # after a restart the sensor may stand on cooled, still water
         if hold_until is not None:
             data["hold_until"] = round(hold_until, 1)
         try:
@@ -1922,6 +1921,8 @@ class ValveSupervisor:
         says "stopped" while the air stays warm is wrong and is ignored until it says "runs" again."""
         if not inp.pump_stopped:
             self.pump_doubt = False
+            if inp.pump_running and not self.pump_pause:
+                self.pump_u = self.pump_since = None
         frost_risk = (inp.frost_lock or inp.unit_frost or (frost is not None and frost <= s.coil_c + FROST_GUARD_K)
                       or _air_low(raw, num(inp.air_low)) < PUMP_COLD_AIR_C)
         ceiling = _air_high(raw, inp.air_high) >= AIR_STEER_DOWN_C
@@ -1930,7 +1931,11 @@ class ValveSupervisor:
                 self._pump_end(now, water_back=not inp.pump_stopped)
             return None
         if not self.pump_pause:
-            self.pump_pause, self.pump_since, self.pump_hot_since = True, now, None
+            self.pump_pause, self.pump_hot_since = True, None
+            if self.pump_since is None or now < self.pump_since:
+                self.pump_u = self.law.u if self.law.started else self.resume_percent
+                self.pump_since = now
+            self.resume_percent = None
             self.pump_supply = self.law.w_ff if self.law.w_ff is not None else num(inp.water_flow)
             self.pump_supply_until = None
             self.law._pulse_stop()
@@ -1947,10 +1952,11 @@ class ValveSupervisor:
             return None
         low = float(max(OUTPUT_MIN_PERCENT, s.pulse_low - self.law.pulse_low_drop))
         # At the seat (the pulses): closed. Above it: the opening in force stays.
-        if s.pulse and (self.command is None or self.law.u is None or self.law.u < s.pulse_high):
-            out = low
+        if self.pump_u is None or self.command is None or (s.pulse and self.pump_u < s.pulse_high):
+            out = low if s.pulse else s.min_percent
         else:
-            out = clamp(self.command if self.command is not None else s.min_percent, s.min_percent, s.max_percent)
+            out = clamp(min(self.command, self.pump_u), s.min_percent, s.max_percent)
+        self.pump_age = max(0.0, now - (self.pump_since if self.pump_since is not None else now))
         out = round(max(out, s.min_percent), 1)
         position = self.law.track_motor(now, out, s.motor_s_per_percent, position=self.command)
         return {"output_percent": out, "wanted_percent": None, "override": "pump",
@@ -1963,14 +1969,14 @@ class ValveSupervisor:
     def _pump_end(self, now: float, water_back: bool) -> None:
         """The rest is over. With the water back the law starts again from its opening before a short rest
         (after a long one from the model's), else it simply goes on."""
-        since, self.pump_since = self.pump_since, None
         self.pump_pause, self.pump_hot_since = False, None
         if not water_back:
             self.pump_supply = None
             return
-        if (self.law.started and self.law.u is not None and since is not None
-                and 0 <= now - since <= PUMP_REST_MAX_RESUME_S):
-            self.resume_percent = round(float(self.law.u), 2)
+        if (self.pump_u is not None and self.pump_since is not None
+                and 0 <= now - self.pump_since <= PUMP_REST_MAX_RESUME_S):
+            self.resume_percent = round(float(self.pump_u), 2)
+        self.start_mean = None  # HAC1's opening before the takeover says nothing about now
         if self.command is not None:
             self.start_output = self.command
         self.law.reset(keep_motor=True)

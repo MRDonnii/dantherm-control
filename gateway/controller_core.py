@@ -3970,7 +3970,7 @@ class ControllerEngine:
             t2ah=values.get("t2ah"), t2ah_age=age("t2ah_at"), t2ah_raw=values.get("t2ah_raw"),
             fan_supply=values.get("fan_supply"), unit_frost=values.get("unit_frost") is True,
             water_flow=water, water_source=water_source,
-            pump_stopped=self.pump_watch.stopped, pump_settling=self.pump_watch.settling,
+            pump_running=self.pump_watch.running, pump_stopped=self.pump_watch.stopped, pump_settling=self.pump_watch.settling,
             water_return=values.get("water_return") if _is_number(values.get("water_return")) else None,
             before_heater=values.get("before_heater"), frost_sensor=values.get("frost_sensor"),
             air_high=values.get("air_high"), air_low=values.get("air_low"),

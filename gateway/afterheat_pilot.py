@@ -534,6 +534,7 @@ class PilotInputs:
     water_flow: float | None = None
     water_source: str | None = None
     # The heating pump stands still / started a moment ago (afterheat_water.PumpWatch); both False when unknown.
+    pump_running: bool | None = None  # the reading itself
     pump_stopped: bool = False
     pump_settling: bool = False
     # The coil's own fresh return reading (1-Wire role water_return), None when missing.

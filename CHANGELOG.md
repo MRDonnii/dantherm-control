@@ -3,7 +3,7 @@
 ## 1.14.0-beta.54 — 2026-12-25
 - Ventilen hviler, når varmens cirkulationspumpe er stoppet (valgfrit). Uden vand i bevægelse kan ventilen ikke varme luften, og styringen kunne før åbne helt op, så luften blev alt for varm, når pumpen startede igen. Vælg pumpens sensor i Home Assistant-integrationen (0.9.0-beta.41 eller nyere). Uden sensor ændres intet. Ved frostfare hviler ventilen aldrig, og siger sensoren "stoppet", mens luften bliver ved med at være for varm, ses der bort fra den.
 - Varmefladens model lærer ikke, mens pumpen står stille, og de første 7 minutter efter, at den er startet.
-- Fremløbstemperaturen: Bliver vandet varmere, mens ventilen næsten er lukket, ser styringen det nu med det samme (før kunne det tage en halv time). Modellen lærer med fremløbet fra vand i bevægelse og ikke fra afkølet vand i et stillestående rør. Fremløbet huskes over en genstart.
+- Fremløbstemperaturen: Bliver vandet varmere, mens ventilen næsten er lukket, ser styringen det nu med det samme (før kunne det tage en halv time). Modellen lærer med fremløbet fra vand i bevægelse og ikke fra afkølet vand i et stillestående rør.
 - Nye felter i `/api/controller/state`: `afterheat_heating_pump_running` og `afterheat_valve_pump_pause`.
 
 ## 1.14.0-beta.53 — 2026-12-25
